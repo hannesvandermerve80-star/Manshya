@@ -34,10 +34,9 @@ const onFigma = Boolean(
     process.env.FIGMA_PROJECT_ID,
 )
 
-const secret = process.env.PAYLOAD_SECRET
-if (!onFigma && !secret && process.env.NODE_ENV === 'production' && process.env.NEXT_PHASE !== 'phase-production-build') {
-  throw new Error('PAYLOAD_SECRET must be set in production.')
-}
+// In production the secret must come from the environment. Payload refuses to start
+// without one, but the build step loads this file before any secret exists, so do not throw here.
+const secret = process.env.PAYLOAD_SECRET || (process.env.NODE_ENV === 'production' ? undefined : 'development-only-secret-change-me')
 
 const databaseUrl = process.env.DATABASE_URL || 'file:./data/manshya.db'
 if (!onFigma && databaseUrl.startsWith('file:')) {
@@ -80,7 +79,7 @@ export default onFigma
   ? buildFigmaConfig({ ...baseConfig, figma: {} })
   : buildConfig({
       ...baseConfig,
-      secret: secret || 'development-only-secret-change-me',
+      secret: secret as string,
       db: sqliteAdapter({ client: { url: databaseUrl }, prodMigrations: migrations }),
       editor: lexicalEditor(),
     })
