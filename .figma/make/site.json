@@ -1,0 +1,10 @@
+{
+  "description": "Explore personal and business banking, compare financial services, manage accounts and payments, and get clear, AI-assisted guidance in one secure digital bank.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

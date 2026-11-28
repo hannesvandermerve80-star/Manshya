@@ -1,0 +1,46 @@
+export const accountOptions = ['Everyday', 'Savings', 'Business'] as const
+export const provinces = ['Central', 'Copperbelt', 'Eastern', 'Luapula', 'Lusaka', 'Muchinga', 'Northern', 'North-Western', 'Southern', 'Western']
+export const applicationFields = ['accountType', 'fullName', 'phone', 'birthDate', 'nationality', 'idType', 'idNumber', 'address', 'city', 'province', 'employment', 'sourceOfFunds', 'monthlyIncome', 'politicallyExposed', 'termsAccepted', 'privacyAccepted'] as const
+export type ApplicationValues = {
+  accountType: string; fullName: string; phone: string; birthDate: string; nationality: string;
+  idType: string; idNumber: string; address: string; city: string; province: string;
+  employment: string; sourceOfFunds: string; monthlyIncome: number; politicallyExposed: boolean;
+  termsAccepted: boolean; privacyAccepted: boolean;
+}
+export const emptyApplication: ApplicationValues = {
+  accountType: 'Everyday', fullName: '', phone: '', birthDate: '', nationality: 'Zambian',
+  idType: 'NRC', idNumber: '', address: '', city: '', province: 'Lusaka',
+  employment: 'Employed', sourceOfFunds: 'Salary', monthlyIncome: 0, politicallyExposed: false,
+  termsAccepted: false, privacyAccepted: false,
+}
+export function validateApplication(input: Partial<ApplicationValues>, complete = false) {
+  // Stored documents return null for fields that were never filled in. Treat
+  // those as "not provided" so a partial save (or a staff status change) of a
+  // draft is not rejected for fields the applicant has not reached yet.
+  const data = Object.fromEntries(Object.entries(input).filter(([, value]) => value !== null)) as Partial<ApplicationValues>
+  const errors: Record<string, string> = {}
+  const textFields = ['fullName', 'phone', 'birthDate', 'nationality', 'idType', 'idNumber', 'address', 'city', 'province', 'employment', 'sourceOfFunds'] as const
+  for (const field of textFields) {
+    const value = data[field]
+    if (value !== undefined && (typeof value !== 'string' || value.length > 250)) errors[field] = 'Use no more than 250 characters.'
+    if (complete && (!value || !String(value).trim())) errors[field] = 'This field is required.'
+  }
+  if (data.accountType !== undefined && !accountOptions.includes(data.accountType as typeof accountOptions[number])) errors.accountType = 'Choose a valid account.'
+  if (data.phone && !/^\+260[0-9]{9}$/.test(data.phone.replace(/[ ()-]/g, ''))) errors.phone = 'Enter +260 followed by your 9-digit phone number.'
+  if (data.birthDate) {
+    const dob = new Date(data.birthDate)
+    const cutoff = new Date()
+    cutoff.setFullYear(cutoff.getFullYear() - 18)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(data.birthDate) || Number.isNaN(dob.getTime()) || dob.toISOString().slice(0, 10) !== data.birthDate || dob > cutoff || dob.getFullYear() < 1900) errors.birthDate = 'Enter a valid date of birth. You must be at least 18 for this application.'
+  }
+  if (data.province && !provinces.includes(data.province)) errors.province = 'Choose a province.'
+  if (data.idType && !['NRC', 'Passport'].includes(data.idType)) errors.idType = 'Choose NRC or Passport.'
+  if (data.idNumber && data.idType === 'NRC' && !/^\d{6}\/\d{2}\/\d$/.test(data.idNumber)) errors.idNumber = 'Use NRC format: 123456/78/9.'
+  if (data.employment && !['Employed', 'Self-employed', 'Student', 'Retired', 'Other'].includes(data.employment)) errors.employment = 'Choose an employment status.'
+  if (data.sourceOfFunds && !['Salary', 'Business income', 'Savings', 'Pension', 'Family support', 'Other'].includes(data.sourceOfFunds)) errors.sourceOfFunds = 'Choose a source of funds.'
+  if (data.monthlyIncome !== undefined && (typeof data.monthlyIncome !== 'number' || !Number.isFinite(data.monthlyIncome) || data.monthlyIncome < 0 || data.monthlyIncome > 1e10)) errors.monthlyIncome = 'Enter a valid non-negative amount in ZMW.'
+  for (const field of ['termsAccepted', 'privacyAccepted', 'politicallyExposed'] as const) if (data[field] !== undefined && typeof data[field] !== 'boolean') errors[field] = 'Choose a valid option.'
+  if (complete && data.termsAccepted !== true) errors.termsAccepted = 'Accept the application terms to continue.'
+  if (complete && data.privacyAccepted !== true) errors.privacyAccepted = 'Confirm the privacy notice to continue.'
+  return errors
+}

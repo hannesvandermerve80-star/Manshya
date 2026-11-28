@@ -1,0 +1,86 @@
+import fs from 'fs'
+import path from 'path'
+import { buildFigmaConfig } from '@payloadcms/figma'
+import { buildConfig, type Config } from 'payload'
+import { sqliteAdapter } from '@payloadcms/db-sqlite'
+import { lexicalEditor } from '@payloadcms/richtext-lexical'
+import { mcpPlugin } from '@payloadcms/plugin-mcp'
+import { en as adminLanguage } from '@payloadcms/translations/languages/en'
+import { fileURLToPath } from 'url'
+import { migrations } from './migrations'
+import { Admins } from './collections/Admins'
+import { Media } from './collections/Media'
+import { Folders } from './collections/Folders'
+import { Tags } from './collections/Tags'
+import { Users } from './collections/Users'
+import { Applications } from './collections/Applications'
+import { ApplicationDocuments } from './collections/ApplicationDocuments'
+import { SupportRequests } from './collections/SupportRequests'
+
+const filename = fileURLToPath(import.meta.url)
+const dirname = path.dirname(filename)
+
+/**
+ * The project runs in two modes:
+ *  - Figma Make hosting: the platform injects FIGMA_* variables and supplies the
+ *    database, storage and admin sign-in.
+ *  - Standalone (local, Docker, any Node host): a SQLite file (or any libSQL URL)
+ *    plus PAYLOAD_SECRET. Admin signs in with email and password.
+ */
+const onFigma = Boolean(
+  process.env.FIGMA_EID ||
+    process.env.FIGMA_CONTENT_API_ACCESS_KEY ||
+    process.env.FIGMA_CONTENT_API_CONTENT_SYSTEM_ID ||
+    process.env.FIGMA_PROJECT_ID,
+)
+
+const secret = process.env.PAYLOAD_SECRET
+if (!onFigma && !secret && process.env.NODE_ENV === 'production' && process.env.NEXT_PHASE !== 'phase-production-build') {
+  throw new Error('PAYLOAD_SECRET must be set in production.')
+}
+
+const databaseUrl = process.env.DATABASE_URL || 'file:./data/manshya.db'
+if (!onFigma && databaseUrl.startsWith('file:')) {
+  // SQLite cannot create missing parent directories on first run.
+  fs.mkdirSync(path.dirname(path.resolve(databaseUrl.slice('file:'.length))), { recursive: true })
+}
+
+const baseConfig: Omit<Config, 'db' | 'editor' | 'secret'> = {
+  admin: {
+    user: Admins.slug,
+    constrainWidth: true,
+    dashboard: {
+      widgets: [],
+      defaultLayout: [
+        { widgetSlug: 'activity', width: 'full' },
+        { widgetSlug: 'collections', width: 'full' },
+      ],
+    },
+    importMap: {
+      baseDir: path.resolve(dirname),
+    },
+  },
+  i18n: {
+    fallbackLanguage: 'en',
+    supportedLanguages: { 'en': adminLanguage },
+  },
+  collections: [Admins, Media, Folders, Tags, Users, Applications, ApplicationDocuments, SupportRequests],
+  typescript: {
+    outputFile: path.resolve(dirname, 'payload-types.ts'),
+  },
+  localization: {
+    locales: [{ code: 'en', label: 'English' }],
+    fallback: true,
+    defaultLocale: 'en',
+  },
+  plugins: [mcpPlugin({})],
+}
+
+export default onFigma
+  ? buildFigmaConfig({ ...baseConfig, figma: {} })
+  : buildConfig({
+      ...baseConfig,
+      secret: secret || 'development-only-secret-change-me',
+      db: sqliteAdapter({ client: { url: databaseUrl }, prodMigrations: migrations }),
+      editor: lexicalEditor(),
+    })

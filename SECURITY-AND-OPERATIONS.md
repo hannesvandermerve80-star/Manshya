@@ -1,0 +1,99 @@
+# Manshya application portal — operations and launch boundaries
+
+## What works
+
+- Public banking information pages and responsive light/dark interfaces.
+- Separate applicant email/password authentication using Payload-native password
+  hashing and sessions. CMS staff continue to use the existing `/admin` login.
+- Saved applications, private document uploads, review messages, and a persistent
+  **demo** account number after submission.
+- Customer profile-name updates, password changes, active-session timestamps,
+  and sign-out-everywhere.
+- Contact, business-demo enquiries, insurance enquiries, complaints, and application
+  questions stored as private support requests with server-generated references.
+- Signed-in applicants see their own requests and customer-visible staff replies.
+
+## Staff workflow
+
+Open `/admin` through your authorised CMS account. App-user accounts cannot access
+the CMS. The **Banking applications** group contains applicants, applications,
+and private documents. The **Customer support** group contains support requests.
+
+Review an application and update its operational status. To request corrections,
+choose `needs-information` and enter an `applicantMessage`. This field is visible
+to the applicant; never include internal notes or confidential information.
+The applicant can update the returned application, add documents, and resubmit.
+The existing demo account number is preserved.
+
+Support requests have `new`, `in-progress`, and `closed` states. The `reply` field
+is customer-visible to the signed-in request owner. Anonymous requests remain
+staff-only and are not automatically linked to a later signup.
+
+## Security controls implemented
+
+- Private collection reads filtered to the authenticated owner or CMS staff.
+- Server-controlled ownership, application workflow, and reference numbers.
+- HTTP-only session cookie, secure on HTTPS, isolated from CMS sessions.
+- Current-password verification for password changes and global sign-out.
+- Payload account lockout after repeated failed password attempts.
+- Origin validation for application mutations, including malformed-origin rejection.
+- JSON content-type and object-shape checks; streamed request-body size limits.
+- Per-file size, MIME type, and signature checks; private upload cache headers.
+- A bounded **per-instance** request-rate guard and a support-form honeypot.
+- Browser security-header baseline and TypeScript validation during production builds.
+- Automated application/support validation tests.
+
+The request-rate guard is not a distributed limiter: it resets when the process
+restarts and cannot enforce one global quota across replicas. Configure managed
+edge/WAF rate limiting and bot protection before public production use.
+
+## Not a production banking system
+
+This is an application and support portal with banking demonstration surfaces.
+It does **not** hold money, maintain a financial ledger, issue real bank accounts,
+execute transfers, approve loans or insurance, verify identity, or provide live FX.
+Demo account numbers cannot receive deposits.
+
+MFA, passkeys, biometric verification, SMS/email verification, email delivery,
+email-based password recovery, malware scanning, sanctions/AML screening, and
+real-time fraud detection are not integrated. Never represent them as enabled.
+Use fictional or redacted documents until independent security review and an
+appropriate identity-document processing setup have been completed.
+
+Before launch, the bank must supply approved legal/regulatory text, licences,
+deposit-protection terms, product rates/fees, contact details, support procedures,
+and privacy/retention policies. Existing bracketed placeholders intentionally remain.
+Obtain a professional security assessment, accessibility audit, and banking/
+regulatory review. Confirm platform hosting, data residency, backup/recovery,
+audit, monitoring, retention/deletion, and incident-response arrangements.
+
+## Rendering and data freshness
+
+Public information pages plus `/apply`, `/login`, `/dashboard`, and `/contact`
+are static page shells. `/banking/*` handlers are request-time and private/no-store.
+Application and support changes are read fresh when the customer refreshes the
+dashboard or signs back in. Staff replies do not send email and are not pushed
+automatically to an already-open tab.
+
+## Verification
+
+Run `node --test tests/validation.test.mjs` and `pnpm exec tsc --noEmit`.
+Then run `figma make verify-deploy` in the managed environment and inspect its
+production route table. `payload build` automatically regenerates Payload types.
+Test sign-in, uploads, submission, review, password changes, sign-out, and
+anonymous-access denial with fictional test data. Code rollback does not roll
+back saved applications, users, files, or support requests.
+
+## Running standalone (outside Figma Make)
+
+Set the variables in `.env.example` (at minimum a long random `PAYLOAD_SECRET`), then:
+
+```
+pnpm install
+pnpm build        # needs outbound access to fonts.googleapis.com for the admin UI fonts
+pnpm start        # applies the bundled SQLite migrations on first start
+```
+
+Create the first admin at `/admin`. On Figma Make the `FIGMA_*` variables select the
+platform database and sign-in automatically, and the standalone branch is not used.
+After changing collections, run `pnpm payload migrate:create <name>` and commit the result.
