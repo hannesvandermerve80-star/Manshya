@@ -13,8 +13,8 @@ const title = makeSiteSettings.title ?? defaultTitle
 const description =
   makeSiteSettings.description ??
   "Personal, business and corporate banking. Start your Manshya application, upload documents and follow your progress in one place."
-const favicon = makeSiteSettings.icons?.icon ?? "/favicon.svg"
-const socialImage = makeSiteSettings.openGraph?.image
+const platformFavicon = makeSiteSettings.icons?.icon
+const socialImage = makeSiteSettings.openGraph?.image ?? "/og-image.png"
 const googleAnalyticsId = sanitizeHtmlAttribute(
   makeSiteSettings.analytics?.googleAnalyticsId,
 )
@@ -29,18 +29,28 @@ export const metadata: Metadata = {
     makeSiteSettings.robots?.index === false
       ? { follow: false, index: false }
       : undefined,
-  icons: favicon ? { icon: favicon } : undefined,
+  // The Manshya logo tile is the default browser icon; a platform-provided icon takes precedence.
+  icons: platformFavicon
+    ? { icon: platformFavicon }
+    : {
+        icon: [
+          { url: "/favicon.ico", sizes: "any" },
+          { url: "/icon-192.png", type: "image/png", sizes: "192x192" },
+          { url: "/icon-512.png", type: "image/png", sizes: "512x512" },
+        ],
+        apple: [{ url: "/apple-touch-icon.png", sizes: "180x180" }],
+      },
   openGraph: {
     title,
     description,
     images: socialImage ? [socialImage] : undefined,
   },
-  twitter: socialImage
-    ? {
-        card: "summary_large_image",
-        images: [socialImage],
-      }
-    : undefined,
+  twitter: {
+    card: "summary_large_image",
+    title,
+    description,
+    images: [socialImage],
+  },
 }
 
 export default function RootLayout({

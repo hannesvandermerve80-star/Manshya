@@ -1,0 +1,242 @@
+/**
+ * Manshya Terms and Conditions (Zambia).
+ *
+ * DRAFT FOR LEGAL REVIEW: this text was prepared as a working draft against the Zambian
+ * statutes named below. It must be reviewed and approved by a Zambian advocate (and
+ * checked against the Bank of Zambia's licensing conditions) before it is relied on.
+ * Points that are drafting choices rather than statutory requirements are marked
+ * "DRAFTING CHOICE" in comments so counsel can adjust them.
+ *
+ * Statutes referred to (confirm commencement status and current text with counsel):
+ *  - Banking and Financial Services Act, 2017, and the Banking and Financial Services Act, 2026
+ *    (Act No. 9 of 2026), which on its commencement replaces the 2017 Act
+ *  - Zambia Deposit Insurance Corporation Act, 2026 (Act No. 11 of 2026), once in force
+ *  - Data Protection Act, 2021 (Act No. 3 of 2021)
+ *  - Electronic Communications and Transactions Act, 2021 (Act No. 4 of 2021)
+ *  - Financial Intelligence Centre Act, 2010 (Act No. 46 of 2010), as amended
+ *  - Prohibition and Prevention of Money Laundering Act, 2001 (Act No. 14 of 2001)
+ *  - Cyber Security Act, 2025 and Cyber Crimes Act, 2025
+ *  - Competition and Consumer Protection Act, 2010
+ */
+export const termsMeta = { version: '1.0', updated: '28 November 2026' }
+
+export type TermsSection = { title: string; clauses: string[] }
+
+export const termsSummary = [
+  'We are in the process of registering as a bank. Until we hold a banking licence from the Bank of Zambia we do not take deposits or lend money.',
+  'Your application records your interest. It does not open an account or oblige either of us.',
+  'We must verify who you are under Zambian anti-money-laundering law, and we may be unable to tell you why if we refuse or report something.',
+  'We handle your personal data under the Data Protection Act, 2021, and you have rights over it.',
+  'Zambian law governs these Terms, and you can complain to us first and then to the authorities.',
+]
+
+export const termsSections: TermsSection[] = [
+  {
+    title: 'Introduction and acceptance',
+    clauses: [
+      'These Terms and Conditions (“Terms”) govern your access to and use of the Manshya website, application portal and any services we make available through them (together, the “Services”) and, once we are licensed, the accounts and products we provide to you.',
+      'By creating a login, submitting an application or continuing to use the Services, you agree to these Terms. If you do not agree, please do not use the Services.',
+      'Product terms, fee schedules and pricing guides that we publish or give to you form part of these Terms. If they conflict with these Terms, the product terms apply to that product.',
+      'In these Terms, a reference to a law includes that law as amended, re-enacted or replaced from time to time, and “including” means “including without limitation”.',
+    ],
+  },
+  {
+    title: 'Who we are',
+    clauses: [
+      'Manshya Bank Ltd (“Manshya”, “we”, “us”, “our”) is a division of VINK Group Pty Ltd, registration number 2018/079316/07.',
+      'Our registered office is iMpandala Farmhouse, Shiwa Ng’andu Estate, Off Great North Road, Shiwa Ng’andu District, Muchinga Province, Zambia. You can reach us on +260 955 548 500 or through the Contact page on our website.',
+    ],
+  },
+  {
+    title: 'Our regulatory status',
+    clauses: [
+      'Our application for a banking licence is in progress. Until the Bank of Zambia grants us a licence under the Banking and Financial Services Act, 2017 or, from its commencement, the Banking and Financial Services Act, 2026 (Act No. 9 of 2026), we do not carry on banking business, we do not accept deposits and we do not provide credit. Nothing on the Services is an offer to do so.',
+      'Until we are licensed, the Services are limited to providing information, receiving enquiries and applications, and communicating with you. Submitting an application records your interest. It does not open a bank account and does not oblige us to provide any product or you to take one.',
+      'When we are licensed, we will publish our licence details on our website and tell you how these Terms and our product terms apply to the accounts and products we offer.',
+      'Descriptions of products on our website show what we intend to offer. They are subject to our licence, to regulatory approval and to our approval of your application. Some features described may not yet be available.',
+    ],
+  },
+  {
+    title: 'Eligibility and your login',
+    clauses: [
+      'You must be at least 18 years old and able to enter into a binding contract under Zambian law. If you apply for a business, you must have authority to bind that business.',
+      'The information you give us must be true, complete and up to date. Please tell us promptly if it changes.',
+      'Keep your login details secret. You are responsible for activity under your login unless it results from our failure to protect your information. Tell us immediately on +260 955 548 500 if you suspect that someone else has used your login.',
+      'Apply only for yourself or for a business you are authorised to represent.',
+    ],
+  },
+  {
+    title: 'Applications and documents',
+    clauses: [
+      'We may ask for proof of identity and address, information about your income and the source of your funds, and, for businesses, company and ownership documents.',
+      'Documents you upload are used to assess your application, to verify your identity and to meet our legal obligations. You may upload PDF, JPG or PNG files of up to 5 MB each.',
+      'We may approve or decline an application, or ask for more information. We will act reasonably and in line with the law. We may be unable to give reasons where the law prevents us.',
+      'Your application reference identifies your application only. It is not a bank account number.',
+      'Approval of any product depends on our licensing status, our risk and affordability assessment, and the compliance checks described in clause 6.',
+    ],
+  },
+  {
+    title: 'Identification and financial crime compliance',
+    clauses: [
+      'We must comply with the Financial Intelligence Centre Act, 2010 (as amended), the Prohibition and Prevention of Money Laundering Act, 2001 and related laws, regulations and directives. This includes identifying and verifying our customers and, where relevant, their beneficial owners, and identifying politically exposed persons.',
+      'You agree to give us the information and documents we reasonably request, and you agree that we may verify them with official and other sources as the law permits.',
+      'We may delay, refuse, suspend, restrict or close an application, service or account, and may refuse or reverse a payment where the law permits, if we need to do so to comply with a law, court order, sanction or regulatory direction, or if we reasonably suspect unlawful activity.',
+      'The law may require us to report suspicious activity to the Financial Intelligence Centre and other authorities without telling you. We may be prohibited from telling you that we have done so or why we have acted.',
+      'You must not use the Services for any unlawful purpose, including money laundering, the financing of terrorism, fraud or evading sanctions.',
+    ],
+  },
+  {
+    title: 'Acceptable use of the Services',
+    clauses: [
+      'You must not interfere with the Services or try to gain unauthorised access to them, introduce malicious code, copy or scrape the Services by automated means, impersonate another person, or abuse our staff.',
+      'Unauthorised access to systems, online fraud and similar conduct may be offences under the Cyber Crimes Act, 2025 and other laws. We may report them to the authorities.',
+      'We may suspend or restrict your access if we reasonably believe you have breached these Terms or that your login or our systems are at risk.',
+    ],
+  },
+  {
+    title: 'Electronic communications and signatures',
+    clauses: [
+      'In line with the Electronic Communications and Transactions Act, 2021, you agree that we and you may enter into agreements, give notices and give instructions, consents and signatures electronically, and that these have legal effect as the Act allows.',
+      'We may give you notices by email, text message, the contact details you gave us, or a message in the portal. A notice we send electronically is treated as received when we send it, unless we receive a message that it failed to deliver. A notice we post is treated as received seven days after posting. [DRAFTING CHOICE]',
+      'Please keep your contact details up to date. We are not responsible if you do not receive a notice because the details you gave us were out of date.',
+      'Where the law requires a document to be on paper or signed by hand, we will tell you.',
+    ],
+  },
+  {
+    title: 'Accounts and services once we are licensed',
+    clauses: [
+      'Once we are licensed and have approved your application, your account and each product will also be governed by the product terms we give you. Accounts are held in Zambian kwacha (ZMW) unless we agree otherwise.',
+      'We act on instructions given through our approved channels and verified under our security procedures. We may refuse an instruction that is unclear, unlawful or not properly authorised. Cut-off times for payments will be published.',
+      'Please check your statements and notifications promptly and tell us about errors or unauthorised transactions as soon as you can. Nothing in this clause limits your rights under the law.',
+      'We will correct our own errors. If we credit an amount to you in error, you must repay it and we may reverse it.',
+      'Accounts with no customer-initiated activity for the period stated in the product terms may be treated as dormant. Unclaimed balances will be dealt with as Zambian law requires.',
+      'Where the law and the product terms allow, we may set off amounts you owe us against money we hold for you, after giving you notice where the law requires it.',
+      'You may close an account by giving us notice. We may close an account on reasonable notice, or immediately where the law, a financial crime risk or a serious breach requires it. Joint account holders are jointly and severally liable unless we agree otherwise in writing.',
+    ],
+  },
+  {
+    title: 'Fees, interest and charges',
+    clauses: [
+      'Fees, interest rates and charges will be published in our fee schedule before a product launches, and shown to you before you commit.',
+      'We will not introduce or increase a consumer charge without any approval or notice that the law or the Bank of Zambia requires. Where the law sets no period, we will give you at least 30 days’ notice. [DRAFTING CHOICE]',
+      'You are responsible for taxes and duties that apply to your account or transactions. We will deduct or collect them where the law requires.',
+      'The way interest is calculated and paid will be set out in the product terms.',
+    ],
+  },
+  {
+    title: 'Credit products',
+    clauses: [
+      'All credit is subject to approval, an assessment of your ability to repay, and our credit policy. Before you accept an offer we will show you the interest rate, fees, the total amount payable and the repayment schedule.',
+      'We may obtain information about you from, and share information about your credit with, licensed credit reference agencies as the law permits, and with your consent where the law requires it.',
+      'When we collect a debt we will not harass or abuse you or use deceptive or misleading practices.',
+      'You may repay early. Any early-repayment terms will be stated in your credit agreement.',
+      'If you are struggling to repay, please contact us early so that we can discuss the options with you. We cannot promise any particular outcome.',
+    ],
+  },
+  {
+    title: 'Security, cards and digital channels',
+    clauses: [
+      'Never share your PIN, password or one-time codes with anyone. We will never ask for your password or PIN by phone, email or message.',
+      'Tell us immediately on +260 955 548 500 if a card, device or credential is lost, stolen or compromised. We will block it as soon as reasonably practicable after you tell us.',
+      'You are not liable for transactions made after you have told us about the loss or compromise. Before then, you are liable only if you acted fraudulently or with gross negligence, or failed to follow these security duties, subject to the law and the product terms. [DRAFTING CHOICE]',
+      'We may apply security measures such as identity checks, device checks and limits to protect you and us.',
+    ],
+  },
+  {
+    title: 'Your information and privacy',
+    clauses: [
+      'We are a data controller under the Data Protection Act, 2021. We process your personal data to assess and manage your application and relationship with us, to meet our legal obligations, to prevent fraud and financial crime, and to run and improve our services. We rely on the lawful grounds the Act provides, including your consent, performance of a contract, compliance with a legal obligation and our legitimate interests.',
+      'Under the Act you have rights over your personal data, including to be told how we use it, to access it, to have it corrected, to object to certain uses and, where the Act allows, to have it erased. To use these rights, contact us. You may also complain to the Data Protection Commissioner.',
+      'We keep your personal data secure and only for as long as we need it, including for any period the law requires us to keep records.',
+      'We may share your information with service providers working for us under contract, with regulators and authorities such as the Bank of Zambia, the Financial Intelligence Centre, the Zambia Revenue Authority and the courts, with credit reference agencies, and with other companies in our group, in each case only as the law permits. We will transfer personal data outside Zambia only as the Act allows.',
+      'We keep information about your affairs confidential. We disclose it only where you agree, where the law requires or permits it, or where it is otherwise lawful to do so.',
+      'We use essential cookies to run the Services and optional cookies only with your choice. You can change your cookie choices at any time.',
+    ],
+  },
+  {
+    title: 'Deposit protection',
+    clauses: [
+      'Once we are licensed, eligible deposits will be protected under the deposit insurance scheme established by Zambian law, including the Zambia Deposit Insurance Corporation Act, 2026 once it is in force, up to the coverage limit set under that law. We will tell you the current limit and what is covered before you open an account.',
+      'No deposit protection applies to anything you do through the Services before we are licensed and have opened an account for you.',
+    ],
+  },
+  {
+    title: 'Intellectual property',
+    clauses: [
+      'The content of the Services, including our name, logo, designs and text, belongs to us, our group or our licensors. You may view and print it for your own personal use. You may not copy, adapt or use it commercially without our written consent.',
+    ],
+  },
+  {
+    title: 'Availability, accuracy and our responsibility',
+    clauses: [
+      'We aim to keep the Services available, but we cannot promise they will be uninterrupted or error-free. We may suspend them for maintenance or security.',
+      'Information on the Services is general. It is not financial, legal or tax advice. Calculators and illustrations are estimates only and are not offers.',
+      'Nothing in these Terms excludes or limits any liability that cannot be excluded or limited under Zambian law, including liability for fraud, or any right you have under the Competition and Consumer Protection Act, 2010.',
+      'Subject to the previous clause, we are not liable for indirect or consequential loss, for loss of profit, for loss caused by events beyond our reasonable control, or for loss caused by your breach of these Terms.',
+      'The Services may link to other websites. We are not responsible for their content.',
+    ],
+  },
+  {
+    title: 'Suspension and ending',
+    clauses: [
+      'You may stop using the Services at any time and ask us to close your login, subject to any records we must keep by law.',
+      'We may suspend or end your access on reasonable notice, or immediately where the law, a risk to security or your breach of these Terms requires it.',
+      'Clauses that by their nature should continue after these Terms end will continue.',
+    ],
+  },
+  {
+    title: 'Changes to the Services and these Terms',
+    clauses: [
+      'We may change these Terms to reflect changes in the law, regulatory requirements, our products or our security, or to make them clearer. We will publish the new version on our website with its date.',
+      'If a change is to your disadvantage, we will tell you at least 30 days before it takes effect unless the law or a regulator requires it sooner. You may close your account before the change takes effect without penalty, subject to amounts you owe us. [DRAFTING CHOICE]',
+      'If you keep using the Services after a change takes effect, you accept the change.',
+    ],
+  },
+  {
+    title: 'Complaints',
+    clauses: [
+      'If you are unhappy with our Services, please tell us first. Call +260 955 548 500, use the Contact page and choose “Complaint” as the topic, or write to our registered office.',
+      'We will acknowledge your complaint, look into it fairly and reply in writing, and explain how you can take it further if you are still not satisfied.',
+      'If we do not resolve your complaint, you may take it to the Bank of Zambia, which supervises banks, to the Competition and Consumer Protection Commission, to the Data Protection Commissioner for personal data matters, or to the courts of Zambia.',
+    ],
+  },
+  {
+    title: 'Events beyond our control',
+    clauses: [
+      'We are not in breach of these Terms if we are delayed or prevented from performing because of an event beyond our reasonable control, such as a power or network failure, natural disaster, strike, or act of government, as long as we take reasonable steps to limit the effect.',
+    ],
+  },
+  {
+    title: 'General',
+    clauses: [
+      'These Terms, the product terms and any privacy notice we publish are the whole agreement between us about the Services.',
+      'If any part of these Terms is found to be unenforceable, the rest continues to apply. If we do not enforce a right straight away, we do not give it up.',
+      'You may not transfer your rights under these Terms without our written consent. We may transfer ours to another company in our group or to a successor, as the law permits and with notice to you.',
+      'These Terms are written in English, and we will communicate with you in English.',
+    ],
+  },
+  {
+    title: 'Governing law and jurisdiction',
+    clauses: [
+      'These Terms, and any dispute arising out of or in connection with them or the Services, are governed by the laws of the Republic of Zambia.',
+      'Subject to clause 19 and any rights you have that cannot be excluded, the courts of the Republic of Zambia have jurisdiction over any dispute. We are willing to consider mediation before either of us goes to court.',
+    ],
+  },
+  {
+    title: 'Contact us',
+    clauses: [
+      'Manshya Bank Ltd, a division of VINK Group Pty Ltd, iMpandala Farmhouse, Shiwa Ng’andu Estate, Off Great North Road, Shiwa Ng’andu District, Muchinga Province, Zambia. Telephone: +260 955 548 500.',
+    ],
+  },
+]
+
+/** Plain text of the full Terms, used for the downloadable copy and for review. */
+export function termsAsText(): string {
+  const out: string[] = [`MANSHYA TERMS AND CONDITIONS · Version ${termsMeta.version} · Last updated ${termsMeta.updated}`, '']
+  termsSections.forEach((section, i) => {
+    out.push(`${i + 1}. ${section.title.toUpperCase()}`)
+    section.clauses.forEach((clause, j) => out.push(`${i + 1}.${j + 1} ${clause}`))
+    out.push('')
+  })
+  return out.join('\n')
+}

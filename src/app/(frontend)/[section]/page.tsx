@@ -4,7 +4,7 @@ import { notFound } from 'next/navigation'
 const pages: Record<string, string> = {
   personal: 'Personal', business: 'Business', corporate: 'Corporate', borrow: 'Borrow',
   wealth: 'Wealth', insure: 'Insure', technology: 'Technology', security: 'Security',
-  help: 'Help', about: 'About', contact: 'Contact', apply: 'Onboarding', login: 'Login', dashboard: 'Dashboard',
+  help: 'Help', about: 'About', contact: 'Contact', apply: 'Onboarding', login: 'Login', dashboard: 'Dashboard', terms: 'Terms',
 }
 export const dynamicParams = false
 export function generateStaticParams() {
