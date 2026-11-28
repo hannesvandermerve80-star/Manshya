@@ -97,3 +97,11 @@ pnpm start        # applies the bundled SQLite migrations on first start
 Create the first admin at `/admin`. On Figma Make the `FIGMA_*` variables select the
 platform database and sign-in automatically, and the standalone branch is not used.
 After changing collections, run `pnpm payload migrate:create <name>` and commit the result.
+
+## Railway
+
+1. Add a **Volume** to the service, mounted at `/data`.
+2. Set variables: `PAYLOAD_SECRET` (long random string), `DATABASE_URL=file:/data/manshya.db`,
+   `UPLOAD_DIR=/data/uploads`, and `NEXT_PUBLIC_SITE_URL=https://<your-domain>` (set before the build; it is inlined at build time).
+3. Generate a public domain under Settings → Networking, deploy, then create the first admin at `/admin`.
+SQLite means one replica only; use a hosted database before scaling out.

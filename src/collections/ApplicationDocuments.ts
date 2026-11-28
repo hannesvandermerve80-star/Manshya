@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { APIError, type CollectionConfig } from 'payload'
 import { noField, ownerOrStaff } from './banking-access'
 
@@ -11,6 +12,8 @@ export const ApplicationDocuments: CollectionConfig = {
     delete: () => false,
   },
   upload: {
+    // Set UPLOAD_DIR to a persistent volume (for example /data/uploads) on hosts with ephemeral disks.
+    ...(process.env.UPLOAD_DIR ? { staticDir: path.join(process.env.UPLOAD_DIR, 'application-documents') } : {}),
     mimeTypes: ['application/pdf', 'image/jpeg', 'image/png'],
     modifyResponseHeaders: ({ headers }) => { headers.set('Cache-Control', 'private, no-store'); headers.set('X-Content-Type-Options', 'nosniff'); headers.set('Content-Disposition', 'attachment'); return headers },
   },
