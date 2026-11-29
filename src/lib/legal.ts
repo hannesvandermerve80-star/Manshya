@@ -1,5 +1,5 @@
 /**
- * Privacy Notice, Cookie Notice and Responsible AI statement for Manshya.
+ * Privacy Notice, Cookie Notice, Responsible AI, Modern Slavery Statement and Whistleblowing Policy for Manshya.
  *
  * DRAFT FOR LEGAL REVIEW: prepared against the Data Protection Act, 2021 (Act No. 3 of 2021)
  * and the Electronic Communications and Transactions Act, 2021 (Act No. 4 of 2021). Have a
@@ -155,4 +155,125 @@ export const responsibleAiDoc: LegalDoc = {
   ],
 }
 
-export const legalDocs: Record<string, LegalDoc> = { Privacy: privacyDoc, Cookies: cookiesDoc, 'Responsible AI': responsibleAiDoc }
+export const modernSlaveryDoc: LegalDoc = {
+  slug: 'modern-slavery-statement', title: 'Modern Slavery and Human Trafficking Statement', eyebrow: 'MANSHYA PRINCIPLES', version, updated,
+  intro: 'Our commitment to preventing slavery, forced labour, child labour and human trafficking in our business, our supply chain and the financial services we provide.',
+  summaryTitle: 'Our position in brief',
+  summary: [
+    'We have zero tolerance for slavery, servitude, forced or compulsory labour, child labour and human trafficking in any form.',
+    'Manshya is a new bank, still in the process of licence registration. This statement describes the controls we are putting in place before we open for business, and we will not describe anything as done until it is.',
+    'We will use our position as a bank to detect and report the financial flows that fund trafficking, and we will protect anyone who raises a concern.',
+  ],
+  sections: [
+    { title: 'Who we are and scope of this statement', clauses: [
+      'Manshya is a division of VINK Group Pty Ltd, with its office at iMpandala Farmhouse, Shiwa Ng’andu Estate, Off Great North Road, Shiwa Ng’andu District, Muchinga Province, Zambia. The banking licence is in the process of registration.',
+      'This statement covers Manshya and the people who work for us, our suppliers and contractors, and our customers’ accounts to the extent that they are used to move the proceeds of exploitation. It is published voluntarily. We are guided by the standard of the United Kingdom Modern Slavery Act, 2015 (section 54) and the Australian Modern Slavery Act, 2018, although we are not currently required to publish under either.',
+      'It will be reviewed and approved by our board, and re-published at least once a year once we are operating.',
+    ] },
+    { title: 'The standards we follow', clauses: [
+      'Zambian law: Article 14 of the Constitution of Zambia (protection from slavery and forced labour), the Anti-Human Trafficking Act, 2008, the Employment Code Act, 2019 (including its rules on child labour, forced labour and discrimination), the Financial Intelligence Centre Act, 2010 and the Prohibition and Prevention of Money Laundering Act, 2001.',
+      'International standards: the International Labour Organization (ILO) core conventions, including Forced Labour (No. 29) and its 2014 Protocol, Abolition of Forced Labour (No. 105), Minimum Age (No. 138), Worst Forms of Child Labour (No. 182), Freedom of Association (No. 87), Right to Organise and Collective Bargaining (No. 98), Equal Remuneration (No. 100) and Discrimination (No. 111).',
+      'Also: the Universal Declaration of Human Rights, the UN Protocol to Prevent, Suppress and Punish Trafficking in Persons (the Palermo Protocol), the UN Guiding Principles on Business and Human Rights, and the OECD Due Diligence Guidance for Responsible Business Conduct.',
+    ] },
+    { title: 'Our business and where the risks are', clauses: [
+      'Our own workforce. We will employ people in Zambia on written contracts under the Employment Code Act. Direct risk is low, but we recognise that recruitment agencies, outsourced services and overseas or migrant workers can carry higher risk.',
+      'Our supply chain. The suppliers a bank typically relies on are cleaning, security, catering, construction and fit-out, printing, card manufacture, technology and call-centre services. We treat cleaning, security, construction, catering and outsourced labour as higher risk. We have not yet appointed most of these suppliers, so we can apply these controls from the first contract.',
+      'Our products. Financial services can be misused to launder the money earned from trafficking, to pay recruiters or traffickers, or to hold victims’ earnings. Common warning signs include one person controlling several accounts or cards, accounts opened for people who do not seem to know about them, wages paid and withdrawn straight away by a third party, and unusual payments for travel and accommodation.',
+    ] },
+    { title: 'Our policies', clauses: [
+      'We will adopt and keep under review: this statement; a Supplier Code of Conduct; a Recruitment and Employment Policy; an Anti-Money-Laundering and Counter-Terrorist-Financing Policy; and a Whistleblowing Policy (published on this website).',
+      'Our Recruitment and Employment Policy prohibits charging recruitment fees to workers, keeping workers’ identity documents, deducting wages as a penalty or to create debt, and employing anyone under the legal minimum age. Every worker must be free to leave and to end their employment on notice.',
+      'Our board holds overall responsibility. A named senior officer will be accountable for carrying these commitments out, and we will report to the board at least once a year.',
+    ] },
+    { title: 'Due diligence on suppliers', clauses: [
+      'Before we sign a contract we will check who the supplier is, where it works and who owns it, and we will ask about its employment practices. Higher-risk suppliers will complete a short questionnaire and, where appropriate, we will ask for evidence such as payroll and registration with the National Pension Scheme Authority.',
+      'Our standard contract terms will require suppliers to comply with the law and with our Supplier Code of Conduct, to pass the same requirements on to their own suppliers, to tell us promptly of any concern, to allow us to check compliance, and will give us the right to end the contract if they do not meet them.',
+      'Where we find a problem we will first work with the supplier to put it right, with a deadline. We will end the relationship if it is not corrected, or if the problem is serious. Where a victim is identified, the victim’s safety and wellbeing come before our commercial interests.',
+    ] },
+    { title: 'Our role as a bank: financial crime and trafficking', clauses: [
+      'We will carry out customer due diligence on every customer before opening an account. Our account opening already requires verified identity documents, a selfie, and confirmed email and mobile number, and staff review every application.',
+      'We will monitor accounts for suspicious activity, including the warning signs listed above. Our system already flags unusually large amounts and bursts of transfers for staff review, and staff can restrict an account while it is investigated.',
+      'Where we suspect that an account is being used for trafficking or the laundering of its proceeds, we will report it to the Financial Intelligence Centre and, where required, to law enforcement. We may not be able to tell the customer that we have done so, because the law prohibits “tipping off”.',
+      'We will not provide financial services where we cannot satisfy ourselves about the source of funds, and we will give staff guidance on recognising and escalating the signs of trafficking.',
+    ] },
+    { title: 'Training and culture', clauses: [
+      'Everyone who joins Manshya will receive an introduction to this statement. Staff who open accounts, review applications, monitor transactions, buy goods and services, or recruit will receive deeper training on the signs of modern slavery and how to escalate a concern, repeated at least yearly.',
+      'We want people to speak up. No one will be penalised for raising a good-faith concern, even if it turns out to be mistaken. See our Whistleblowing Policy.',
+    ] },
+    { title: 'How we will measure progress', clauses: [
+      'We will track and report on measures such as: the share of higher-risk suppliers that have completed due diligence; the share of staff trained; the number of concerns raised and how they were resolved; and the number of suspicious activity reports made, without disclosing anything that the law requires us to keep confidential.',
+      'Because we have not yet opened for business, we have no results to report. We will publish them in the first annual update after we start operating, including the things that did not go to plan.',
+    ] },
+    { title: 'Reporting a concern', clauses: [
+      'If you believe that Manshya, one of our suppliers or someone using our services is involved in slavery, forced or child labour or trafficking, tell us. Call +260 955 548 500, use the Contact page, or write to the Compliance Officer at our office address. You can do this anonymously, and we will protect you. See the Whistleblowing Policy for how we handle reports.',
+      'If someone is in immediate danger, call the Zambia Police Service. You may also report trafficking to the Anti-Human Trafficking Secretariat of the Ministry of Home Affairs, or the Zambia Police Service Victim Support Unit.',
+    ] },
+    { title: 'Approval', clauses: [
+      'This statement was approved by the management of Manshya, a division of VINK Group Pty Ltd, on the date shown on this page. It has not yet been through independent legal review. It will be reviewed by the board and re-published at least once a year.',
+    ] },
+  ],
+}
+
+export const whistleblowingDoc: LegalDoc = {
+  slug: 'whistleblowing', title: 'Whistleblowing Policy', eyebrow: 'MANSHYA GOVERNANCE', version, updated,
+  intro: 'How to raise a serious concern about wrongdoing at or involving Manshya, and how we protect you when you do.',
+  summaryTitle: 'The short version',
+  summary: [
+    'Anyone can raise a concern: employees, contractors, suppliers, customers and members of the public.',
+    'You can report openly, confidentially or anonymously, by phone or in writing.',
+    'We will not tolerate retaliation. We will acknowledge your report promptly, investigate it fairly and tell you the outcome where we can.',
+  ],
+  sections: [
+    { title: 'Purpose and principles', clauses: [
+      'Manshya wants to hear about wrongdoing early, from the people best placed to see it. This policy sets out how to raise a concern, what we will do about it, and how we protect the person who raises it.',
+      'It is based on recognised good practice: ISO 37002 (Whistleblowing management systems), the principles of the EU Whistleblower Directive (2019/1937), the UK Public Interest Disclosure Act, 1998, the ILO and OECD guidance on protecting whistleblowers, and the Zambian Public Interest Disclosure (Protection of Whistleblowers) Act, 2010. We apply these standards to everyone, whether or not a particular law covers them.',
+      'We follow five principles: confidentiality, protection from retaliation, fair and impartial investigation, independence from the people involved, and proportionality.',
+    ] },
+    { title: 'Who can raise a concern', clauses: [
+      'Anyone: current and former employees, directors, job applicants, contractors, agency workers, interns, volunteers, suppliers and their workers, customers and members of the public.',
+    ] },
+    { title: 'What you can report', clauses: [
+      'Any serious suspected wrongdoing, past, present or likely, including: fraud, bribery or corruption; money laundering, terrorist financing or sanctions breaches; theft or misuse of customer money or data; breaches of banking, data-protection, consumer-protection or employment law; misreporting or concealing information from the Bank of Zambia or another regulator; modern slavery, forced or child labour and human trafficking; harassment, discrimination or abuse; threats to health, safety or the environment; conflicts of interest; deliberately hiding any of these; and retaliation against someone who has raised a concern.',
+      'You do not need proof. You only need a reasonable belief that what you are reporting is true. If you are wrong, but you reported honestly, you are still protected.',
+      'This policy is not for ordinary complaints about a product or service. Use the Contact page or call +260 955 548 500 for those. Personal grievances at work follow the staff grievance procedure, unless they involve wrongdoing of the kind listed above.',
+    ] },
+    { title: 'How to raise a concern', clauses: [
+      'By telephone: call +260 955 548 500 and ask to speak to the Compliance Officer about a confidential matter.',
+      'In writing: write to the Compliance Officer, Manshya, iMpandala Farmhouse, Shiwa Ng’andu Estate, Off Great North Road, Shiwa Ng’andu District, Muchinga Province, Zambia, marking the envelope “Private and confidential: whistleblowing”. You may also send it through the Contact page, choosing the topic that fits and marking it confidential.',
+      'If your concern is about the Compliance Officer or senior management, address it to the Chairperson of the board of VINK Group Pty Ltd at the same address.',
+      'We will set up an independent reporting line, run by a third party, before we open for business, and will publish its details here. Until then, the channels above apply.',
+      'Include what happened, when and where, who was involved, how you know, and any documents. Do not investigate it yourself, do not confront the people involved and do not break the law to obtain evidence.',
+    ] },
+    { title: 'Confidentiality and anonymity', clauses: [
+      'We will keep your identity confidential. It will be shared only with the few people who need it to deal with the report, or where the law requires it, for example to a court, regulator or the police. We will tell you first when we can.',
+      'You may report anonymously. We will act on anonymous reports as far as we can, but it is harder to investigate when we cannot ask you questions, and we cannot tell you the outcome. You may want to give us a way to reach you that does not reveal who you are.',
+      'Please keep the matter confidential yourself, so that you do not alert the people involved or prejudice the investigation.',
+    ] },
+    { title: 'Protection from retaliation', clauses: [
+      'We will not allow anyone to dismiss, demote, suspend, threaten, harass, discriminate against, cancel a contract with, or otherwise disadvantage you because you raised a concern in good faith, or helped someone else to do so. Retaliation is serious misconduct and will lead to disciplinary action, which may include dismissal, and may be a criminal offence.',
+      'If you think you are being treated badly because you raised a concern, tell the Compliance Officer or the Chairperson straight away. We will treat that as a new report.',
+      'Protection does not cover knowingly false or malicious reports. Making one is misconduct. Raising a concern does not protect you from action over your own wrongdoing, although we will take your cooperation into account.',
+    ] },
+    { title: 'What happens next', clauses: [
+      'Acknowledgement: we will confirm that we have received your report within 7 days, where we can contact you.',
+      'Assessment: the Compliance Officer will decide whether it falls under this policy and who should look into it. Someone with a conflict of interest will not be involved. Serious matters will be referred to the board.',
+      'Investigation: it will be fair, independent and proportionate. The person accused will be told of the allegations and given a chance to respond, as the law and the need to protect evidence allow. We may use outside investigators.',
+      'Feedback: within 3 months we will tell you what action we have taken or plan to take, as far as the law and the confidentiality of others allow. We cannot always share details, especially about disciplinary action against other people.',
+      'Outcome: where wrongdoing is found we will take action, which may include disciplinary action, ending a contract, repairing harm to customers and reporting to the Bank of Zambia, the Financial Intelligence Centre, the Anti-Corruption Commission, the police or another authority. We will look at what failed and fix it.',
+      'Records: we will keep a confidential record of each report and how it was handled, for as long as the law requires, and the board will receive a summary at least once a year with no names.',
+    ] },
+    { title: 'Reporting outside Manshya', clauses: [
+      'We would like the chance to put things right first, but you are free to go directly to the authorities, and you will not be penalised for doing so. Depending on the matter, these include the Bank of Zambia, the Financial Intelligence Centre, the Anti-Corruption Commission, the Zambia Police Service, the Office of the Data Protection Commissioner, the Competition and Consumer Protection Commission and the Labour Department.',
+      'If you want advice before you speak up, you can talk in confidence to an advocate or a trade union representative. This is lawful and does not breach this policy.',
+    ] },
+    { title: 'Personal data', clauses: [
+      'We will handle the personal data in a report in line with the Data Protection Act, 2021 and our Privacy Notice, and use it only to deal with the report. We will keep it for no longer than needed and restrict access to those who must see it.',
+    ] },
+    { title: 'Responsibility and review', clauses: [
+      'The board is responsible for this policy. The Compliance Officer runs it day to day and is independent of the business lines. All managers must pass on any concern they receive to the Compliance Officer at once.',
+      'We will train our people on this policy, review it every year and after any significant case, and publish the updated version here. It has not yet been through independent legal review.',
+    ] },
+  ],
+}
+
+export const legalDocs: Record<string, LegalDoc> = { Privacy: privacyDoc, Cookies: cookiesDoc, 'Responsible AI': responsibleAiDoc, 'Modern slavery statement': modernSlaveryDoc, Whistleblowing: whistleblowingDoc }
