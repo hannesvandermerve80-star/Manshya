@@ -8,6 +8,7 @@ import { addNotification, emailAlert } from './alerts'
 import { checkOtp, sendOtp, verifyOtp } from './otp'
 import { generateAccountNumber, raiseFlag, requireBankingLive, riskLimits } from './ledger'
 import { formatMoney, isValidAccountNumber, maskName, parseKwacha } from './money'
+import { COMMITMENT_PHRASE, COMMITMENT_TERMS_VERSION, commitmentFeeNgwee } from './commitment'
 import { billCategories } from '../collections/BillPayments'
 
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'private, no-store' } })
@@ -31,7 +32,7 @@ export async function spendingAccount(payload: Payload, user: User, accountNumbe
 }
 
 export const readOperations = ['beneficiaries', 'cards', 'notifications', 'bills', 'profile-info']
-export const postOperations = ['reset-request', 'reset-confirm', 'open-savings', 'savings-update', 'beneficiary-save', 'beneficiary-delete', 'bill-pay', 'card-request', 'card-action', 'notifications-read', 'prefs-save', 'address-save', 'contact-change-send', 'contact-change-verify']
+export const postOperations = ['reset-request', 'reset-confirm', 'open-savings', 'savings-update', 'beneficiary-save', 'beneficiary-delete', 'bill-pay', 'card-request', 'card-action', 'notifications-read', 'prefs-save', 'address-save', 'contact-change-send', 'contact-change-verify', 'commitment-accept']
 
 export async function handleRead(operation: string, payload: Payload, user: User) {
   const own = { owner: { equals: user.id } }
@@ -83,6 +84,17 @@ export async function handlePublic(operation: string, request: Request, payload:
 export async function handlePost(operation: string, request: Request, payload: Payload, user: User) {
   const body = await readJsonObject(request)
   const owner = { owner: { equals: user.id } }
+
+  if (operation === 'commitment-accept') {
+    if (body.understood !== true || text(body.typed, 30).toUpperCase() !== COMMITMENT_PHRASE) return json({ error: `Tick the box and type ${COMMITMENT_PHRASE} to confirm you have read this.`, errors: { typed: `Type ${COMMITMENT_PHRASE}.` } }, 400)
+    await confirm(user, body)
+    const account = (await payload.find({ collection: 'accounts', overrideAccess: false, user, depth: 0, limit: 1, sort: 'createdAt', where: { and: [owner, { type: { not_equals: 'Savings' } }] } })).docs[0]
+    if (!account || !['approved', 'active'].includes(account.status ?? '')) return json({ error: 'Your application must be approved before you can pay the founding commitment fee.' }, 409)
+    if (account.commitmentAcceptedAt) return json({ ok: true })
+    await payload.update({ collection: 'accounts', id: account.id, overrideAccess: true, depth: 0, context: { ledger: true }, data: { commitmentAcceptedAt: new Date().toISOString(), commitmentTermsVersion: COMMITMENT_TERMS_VERSION } })
+    await addNotification(payload, undefined, user.id, 'Founding commitment terms accepted', `You confirmed that the ${formatMoney(commitmentFeeNgwee())} founding commitment fee is non-refundable and that you cannot transact until we are licensed. Pay it using your account number ${account.accountNumber} as the reference.`, 'account')
+    return json({ ok: true })
+  }
 
   if (operation === 'notifications-read') {
     const ids = Array.isArray(body.ids) ? body.ids.filter((x): x is number => Number.isInteger(x)).slice(0, 100) : null

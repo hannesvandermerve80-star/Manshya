@@ -18,13 +18,13 @@
  *  - Cyber Security Act, 2025 and Cyber Crimes Act, 2025
  *  - Competition and Consumer Protection Act, 2010
  */
-export const termsMeta = { version: '1.0', updated: '28 November 2026' }
+export const termsMeta = { version: '1.1', updated: '29 November 2026' }
 
 export type TermsSection = { title: string; clauses: string[] }
 
 export const termsSummary = [
-  'We are in the process of registering as a bank. Until we hold a banking licence from the Bank of Zambia we do not take deposits or lend money.',
-  'Your application records your interest. It does not open an account or oblige either of us.',
+  'We are in the process of registering as a bank. Until we hold a banking licence from the Bank of Zambia we do not take deposits or lend money, and no account can be used for transactions.',
+  'Your application records your interest. It does not open an account or oblige either of us. Once approved, you may choose to pay a K 250 founding commitment fee. It is NON-REFUNDABLE, it is not a deposit, and you cannot transact until we are licensed.',
   'We must verify who you are under Zambian anti-money-laundering law, and we may be unable to tell you why if we refuse or report something.',
   'We handle your personal data under the Data Protection Act, 2021, and you have rights over it.',
   'Zambian law governs these Terms, and you can complain to us first and then to the authorities.',
@@ -54,6 +54,18 @@ export const termsSections: TermsSection[] = [
       'Until we are licensed, the Services are limited to providing information, receiving enquiries and applications, and communicating with you. Submitting an application records your interest. It does not open a bank account and does not oblige us to provide any product or you to take one.',
       'When we are licensed, we will publish our licence details on our website and tell you how these Terms and our product terms apply to the accounts and products we offer.',
       'Descriptions of products on our website show what we intend to offer. They are subject to our licence, to regulatory approval and to our approval of your application. Some features described may not yet be available.',
+    ],
+  },
+  {
+    title: 'Founding commitment fee (before we are licensed)',
+    clauses: [
+      'After your application is approved you may choose to pay a one-off founding commitment fee of K 250 (the “Fee”). Paying it is optional. Its purpose is to reserve your place and to show our investors and the Bank of Zambia that customers are ready for Manshya.',
+      'THE FEE IS NON-REFUNDABLE. We will not return it if you change your mind, if you never use the account, or if our licence, launch or banking system is delayed or does not proceed. [DRAFTING CHOICE: counsel to confirm that a non-refundable fee of this kind is lawful and fair under the Competition and Consumer Protection Act, 2010, and whether any refund should apply if a licence is finally refused.]',
+      'The Fee is not a deposit. It is a fee for reserving your place. It is not added to your account balance, it earns no interest, it is not covered by deposit insurance, and it cannot be withdrawn, transferred or spent. Your account balance will show K 0.00. Your dashboard shows the Fee as “paid, non-refundable” so that you can see that we received it.',
+      'You cannot make any transaction until we are granted a banking licence by the Bank of Zambia and have built and approved a banking system that complies with the law. This includes deposits, transfers, withdrawals, bill payments, savings and cards. We cannot promise when, or whether, that will happen.',
+      'We will record your acceptance of this clause, the version of these Terms and the time before we confirm any payment. We will not record a Fee unless you have accepted it. Each account carries one Fee. We will confirm to you when we receive it.',
+      'We will not use the Fee to give you any product, interest or rate. When we are licensed we will tell you how to activate your account, which will require the opening deposit described in the product terms. The Fee does not count towards it. [DRAFTING CHOICE]',
+      'If we pay you a refund in error, or you pay more than the Fee, we will return the excess.',
     ],
   },
   {
@@ -157,7 +169,7 @@ export const termsSections: TermsSection[] = [
     title: 'Deposit protection',
     clauses: [
       'Once we are licensed, eligible deposits will be protected under the deposit insurance scheme established by Zambian law, including the Zambia Deposit Insurance Corporation Act, 2026 once it is in force, up to the coverage limit set under that law. We will tell you the current limit and what is covered before you open an account.',
-      'No deposit protection applies to anything you do through the Services before we are licensed and have opened an account for you.',
+      'No deposit protection applies to anything you do through the Services before we are licensed and have opened an account for you. In particular, the founding commitment fee is not a deposit and is not protected.',
     ],
   },
   {

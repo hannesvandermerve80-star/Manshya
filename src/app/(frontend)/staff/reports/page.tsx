@@ -15,13 +15,17 @@ export default async function Reports() {
   if (!role || role === 'support') {
     return <main className="mx-auto max-w-3xl px-5 py-20"><h1 className="text-3xl font-semibold">Staff reports</h1><p className="mt-4 text-[var(--muted)]">Sign in to the <a className="underline" href="/admin">admin panel</a> with a staff account that can view reports, then return to this page.</p></main>
   }
-  const count = (collection: 'accounts' | 'withdrawal-requests' | 'bill-payments' | 'cards' | 'risk-flags' | 'applications' | 'support-requests', where: object) => payload.count({ collection, where: where as never, overrideAccess: true }).then(r => r.totalDocs)
+  const count = (collection: 'accounts' | 'withdrawal-requests' | 'bill-payments' | 'cards' | 'risk-flags' | 'applications' | 'support-requests' | 'commitment-fees', where: object) => payload.count({ collection, where: where as never, overrideAccess: true }).then(r => r.totalDocs)
   const startOfDay = new Date(); startOfDay.setUTCHours(-2, 0, 0, 0); if (startOfDay.getTime() > Date.now()) startOfDay.setUTCDate(startOfDay.getUTCDate() - 1)
   const [accounts, today, pending] = await Promise.all([
     payload.find({ collection: 'accounts', overrideAccess: true, depth: 0, limit: 5000, pagination: false }),
     payload.find({ collection: 'transactions', overrideAccess: true, depth: 0, limit: 5000, pagination: false, where: { createdAt: { greater_than_equal: startOfDay.toISOString() } } }),
     Promise.all([count('applications', { status: { in: ['submitted', 'in-review'] } }), count('withdrawal-requests', { status: { equals: 'pending' } }), count('bill-payments', { status: { equals: 'pending' } }), count('cards', { status: { equals: 'requested' } }), count('risk-flags', { status: { equals: 'open' } }), count('support-requests', { status: { equals: 'new' } })]),
   ])
+  const fees = await payload.find({ collection: 'commitment-fees', overrideAccess: true, depth: 0, limit: 5000, pagination: false })
+  const feeTotal = fees.docs.reduce((n, f) => n + (f.amount ?? 0), 0)
+  const everyday = accounts.docs.filter(a => a.type !== 'Savings')
+  const founding: [string, string][] = [['Accounts registered', String(everyday.length)], ['Approved', String(everyday.filter(a => a.status === 'approved' || a.status === 'active').length)], ['Accepted the non-refundable terms', String(everyday.filter(a => a.commitmentAcceptedAt).length)], ['Commitment fees received', `${fees.totalDocs} (${formatMoney(feeTotal)})`]]
   const byStatus: Record<string, number> = {}; let held = 0
   for (const a of accounts.docs) { byStatus[a.status ?? 'unknown'] = (byStatus[a.status ?? 'unknown'] ?? 0) + 1; if (a.status === 'active' || a.status === 'frozen') held += a.balance ?? 0 }
   const sum = (types: string[]) => today.docs.filter(t => types.includes(t.type)).reduce((n, t) => n + t.amount, 0)
@@ -36,6 +40,9 @@ export default async function Reports() {
     <div className="mt-4 grid gap-4 sm:grid-cols-3">{queue.map(([k, v]) => <div key={k} className="rounded-2xl border border-[var(--line)] p-5"><p className="text-3xl font-semibold">{v}</p><p className="mt-1 text-sm text-[var(--muted)]">{k}</p></div>)}</div>
     <h2 className="mt-10 text-xl font-semibold">Today</h2>
     <div className="mt-4 grid gap-4 sm:grid-cols-3">{cards.map(([k, v]) => <div key={k} className="rounded-2xl border border-[var(--line)] p-5"><p className="text-xl font-semibold">{v}</p><p className="mt-1 text-sm text-[var(--muted)]">{k}</p></div>)}</div>
+    <h2 className="mt-10 text-xl font-semibold">Founding members (pre-licence)</h2>
+    <p className="mt-2 text-sm text-[var(--muted)]">Commitment fees are non-refundable and are not deposits. They are not part of any account balance or the ledger.</p>
+    <div className="mt-4 grid gap-4 sm:grid-cols-4">{founding.map(([k, v]) => <div key={k} className="rounded-2xl border border-[var(--line)] p-5"><p className="text-xl font-semibold">{v}</p><p className="mt-1 text-sm text-[var(--muted)]">{k}</p></div>)}</div>
     <h2 className="mt-10 text-xl font-semibold">Accounts by status</h2>
     <ul className="mt-4 grid gap-2 sm:grid-cols-3">{Object.entries(byStatus).map(([k, v]) => <li key={k} className="rounded-xl border border-[var(--line)] px-4 py-3 text-sm"><b>{v}</b> {k}</li>)}{!accounts.docs.length && <li className="text-sm text-[var(--muted)]">No accounts yet.</li>}</ul>
     <h2 className="mt-10 text-xl font-semibold">Download</h2>

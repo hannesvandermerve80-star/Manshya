@@ -20,6 +20,7 @@ import { OtpChallenges } from './collections/OtpChallenges'
 import { Accounts } from './collections/Accounts'
 import { Transactions } from './collections/Transactions'
 import { Deposits } from './collections/Deposits'
+import { CommitmentFees } from './collections/CommitmentFees'
 import { WithdrawalRequests } from './collections/WithdrawalRequests'
 import { Notifications } from './collections/Notifications'
 import { Beneficiaries } from './collections/Beneficiaries'
@@ -74,7 +75,7 @@ const baseConfig: Omit<Config, 'db' | 'editor' | 'secret'> = {
     fallbackLanguage: 'en',
     supportedLanguages: { 'en': adminLanguage },
   },
-  collections: [Admins, Media, Folders, Tags, Users, Applications, ApplicationDocuments, SupportRequests, OtpChallenges, Accounts, Transactions, Deposits, WithdrawalRequests, Notifications, Beneficiaries, BillPayments, Cards, Adjustments, RiskFlags],
+  collections: [Admins, Media, Folders, Tags, Users, Applications, ApplicationDocuments, SupportRequests, OtpChallenges, Accounts, Transactions, Deposits, CommitmentFees, WithdrawalRequests, Notifications, Beneficiaries, BillPayments, Cards, Adjustments, RiskFlags],
   typescript: {
     outputFile: path.resolve(dirname, 'payload-types.ts'),
   },

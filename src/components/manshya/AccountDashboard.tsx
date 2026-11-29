@@ -3,12 +3,13 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import Link from 'next/link'
 import { formatMoney } from '@/lib/money'
 import { api, Banner, card, Field, PasswordField, primary, Row, secondary, when } from './banking-ui'
+import CommitmentPanel, { type Commitment } from './CommitmentPanel'
 import { Beneficiaries, Bills, Cards, Notifications, Savings, Settings, type AccountLite, type Beneficiary } from './BankingExtras'
 
 type Account = AccountLite & { currency: string; activatedAt: string | null }
 type Tx = { id: number; createdAt: string; reference: string; type: string; direction: 'credit' | 'debit'; amount: number; balanceAfter: number; narrative: string; counterpartyAccount: string | null; counterpartyName: string | null }
 type Withdrawal = { id: number; reference: string; amount: number; status: string; payoutMethod: string; createdAt: string; staffNote: string | null }
-type Data = { live: boolean; limits: { perTransfer: number; perDay: number }; depositInstructions: string | null; accounts: AccountLite[]; account: Account | null; transactions: Tx[]; totalPages: number; page: number; withdrawals: Withdrawal[] }
+type Data = { live: boolean; limits: { perTransfer: number; perDay: number }; depositInstructions: string | null; commitment: Commitment | null; accounts: AccountLite[]; account: Account | null; transactions: Tx[]; totalPages: number; page: number; withdrawals: Withdrawal[] }
 type Filters = { type: string; q: string; min: string; max: string; from: string; to: string }
 const noFilters: Filters = { type: '', q: '', min: '', max: '', from: '', to: '' }
 
@@ -35,7 +36,7 @@ export default function AccountDashboard() {
   const pick = async (number: string) => { setCurrent(number); setPage(1); setFilters(noFilters); setView('Transactions') }
   const refresh = async (open?: string) => { if (open) await pick(open); else await load(); void loadUnread() }
   return <div className="space-y-6">
-    {!data.live && <Banner>Our banking licence registration is in progress. Your account number is reserved, and deposits, transfers and withdrawals open once we are licensed.</Banner>}
+    {!data.live && <Banner>We do not hold a banking licence yet. You cannot make deposits, transfers, withdrawals or payments until the Bank of Zambia grants our licence and our banking system is approved. Your balance stays K 0.00 until then.</Banner>}
     {data.accounts.length > 1 && <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Choose an account">{data.accounts.map(a => <button key={a.accountNumber} aria-pressed={a.accountNumber === account.accountNumber} onClick={() => void pick(a.accountNumber)} className={`min-h-11 rounded-xl px-4 text-sm font-semibold ${a.accountNumber === account.accountNumber ? 'bg-[#0B1F3A] text-white' : 'border border-[var(--line)] bg-[var(--surface)]'}`}>{accountName(a)} · {formatMoney(a.balance)}</button>)}</div>}
     <div className="rounded-2xl bg-[#0B1F3A] p-7 text-white">
       <p className="text-xs font-semibold tracking-[2px] text-[#6ce0b9]">MANSHYA {account.type.toUpperCase()} ACCOUNT · {account.currency}{account.nickname ? ` · ${account.nickname.toUpperCase()}` : ''}</p>
@@ -45,7 +46,8 @@ export default function AccountDashboard() {
         <button type="button" className="min-h-11 underline" onClick={() => void navigator.clipboard?.writeText(account.accountNumber)}>Copy number</button></div>
     </div>
     {account.status === 'pending-approval' && <Banner>Your account number has been generated and your application is waiting for approval. We will email you when it is approved.</Banner>}
-    {account.status === 'approved' && <div className={card}><h2 className="text-2xl font-semibold">Make your first deposit to activate</h2>
+    {data.commitment && (account.status === 'approved' || data.commitment.paidAt) && (data.live ? !!data.commitment.paidAt : true) && <CommitmentPanel c={data.commitment} accountNumber={account.accountNumber} onDone={refresh} />}
+    {account.status === 'approved' && data.live && <div className={card}><h2 className="text-2xl font-semibold">Make your first deposit to activate</h2>
       <p className="mt-3 text-sm leading-6 text-[var(--muted)]">Your application is approved. Your account becomes active when we confirm your first deposit. Use your account number <b className="text-[var(--text)]">{account.accountNumber}</b> as the payment reference.</p>
       <p className="mt-3 text-sm leading-6">{data.depositInstructions ?? 'Call +260 955 548 500 for our deposit details and we will confirm them with you.'}</p></div>}
     {['frozen', 'closed', 'declined'].includes(account.status) && <Banner tone="error">This account is {account.status}. Call +260 955 548 500 for help.</Banner>}

@@ -35,6 +35,9 @@ export const Accounts: CollectionConfig = {
     { name: 'status', type: 'select', defaultValue: 'pending-approval', options: [...accountStatuses], index: true, admin: { position: 'sidebar', description: 'Approving the application sets this to approved. The first confirmed deposit makes it active.' } },
     { name: 'balance', type: 'number', defaultValue: 0, access: { create: noField, update: noField }, admin: { readOnly: true, description: 'In ngwee (100 ngwee = K1). Changed only by ledger postings.' } },
     { name: 'balanceDisplay', type: 'text', virtual: true, access: { create: noField, update: noField }, admin: { readOnly: true }, hooks: { afterRead: [({ siblingData }) => formatMoney(Number(siblingData?.balance ?? 0))] } },
+    { name: 'commitmentAcceptedAt', type: 'date', access: { create: noField, update: noField }, admin: { readOnly: true, description: 'When the customer accepted that the founding commitment fee is non-refundable and that they cannot transact before we are licensed.' } },
+    { name: 'commitmentTermsVersion', type: 'text', access: { create: noField, update: noField }, admin: { readOnly: true } },
+    { name: 'commitmentPaidAt', type: 'date', access: { create: noField, update: noField }, admin: { readOnly: true, description: 'Set when staff record the founding commitment fee under Commitment fees.' } },
     { name: 'activatedAt', type: 'date', access: { create: noField, update: noField }, admin: { readOnly: true } },
   ],
 }

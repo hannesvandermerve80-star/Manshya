@@ -169,6 +169,7 @@ export interface Config {
     accounts: Account;
     transactions: Transaction;
     deposits: Deposit;
+    'commitment-fees': CommitmentFee;
     'withdrawal-requests': WithdrawalRequest;
     notifications: Notification;
     beneficiaries: Beneficiary;
@@ -196,6 +197,7 @@ export interface Config {
     accounts: AccountsSelect<false> | AccountsSelect<true>;
     transactions: TransactionsSelect<false> | TransactionsSelect<true>;
     deposits: DepositsSelect<false> | DepositsSelect<true>;
+    'commitment-fees': CommitmentFeesSelect<false> | CommitmentFeesSelect<true>;
     'withdrawal-requests': WithdrawalRequestsSelect<false> | WithdrawalRequestsSelect<true>;
     notifications: NotificationsSelect<false> | NotificationsSelect<true>;
     beneficiaries: BeneficiariesSelect<false> | BeneficiariesSelect<true>;
@@ -716,6 +718,15 @@ export interface Account {
    */
   balance?: number | null;
   balanceDisplay?: string | null;
+  /**
+   * When the customer accepted that the founding commitment fee is non-refundable and that they cannot transact before we are licensed.
+   */
+  commitmentAcceptedAt?: string | null;
+  commitmentTermsVersion?: string | null;
+  /**
+   * Set when staff record the founding commitment fee under Commitment fees.
+   */
+  commitmentPaidAt?: string | null;
   activatedAt?: string | null;
   createdBy?:
     | ({
@@ -811,6 +822,43 @@ export interface Deposit {
   receivedAt?: string | null;
   note?: string | null;
   transaction?: (number | null) | Transaction;
+  createdBy?: (number | null) | Admin;
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * Non-refundable founding fees paid before we are licensed. These are not deposits and never change a balance.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "commitment-fees".
+ */
+export interface CommitmentFee {
+  id: number;
+  account: number | Account;
+  /**
+   * The fee received, in kwacha. It must equal the commitment fee exactly.
+   */
+  amountKwacha: number;
+  method: 'bank-transfer' | 'mobile-money' | 'cash';
+  /**
+   * The bank, mobile money or receipt reference. Must be unique.
+   */
+  externalReference: string;
+  receivedAt?: string | null;
+  note?: string | null;
+  /**
+   * Ngwee. Set by the system.
+   */
+  amount?: number | null;
   createdBy?: (number | null) | Admin;
   updatedBy?:
     | ({
@@ -1181,6 +1229,10 @@ export interface PayloadLockedDocument {
         value: number | Deposit;
       } | null)
     | ({
+        relationTo: 'commitment-fees';
+        value: number | CommitmentFee;
+      } | null)
+    | ({
         relationTo: 'withdrawal-requests';
         value: number | WithdrawalRequest;
       } | null)
@@ -1548,6 +1600,9 @@ export interface AccountsSelect<T extends boolean = true> {
   status?: T;
   balance?: T;
   balanceDisplay?: T;
+  commitmentAcceptedAt?: T;
+  commitmentTermsVersion?: T;
+  commitmentPaidAt?: T;
   activatedAt?: T;
   createdBy?: T;
   updatedBy?: T;
@@ -1589,6 +1644,23 @@ export interface DepositsSelect<T extends boolean = true> {
   receivedAt?: T;
   note?: T;
   transaction?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "commitment-fees_select".
+ */
+export interface CommitmentFeesSelect<T extends boolean = true> {
+  account?: T;
+  amountKwacha?: T;
+  method?: T;
+  externalReference?: T;
+  receivedAt?: T;
+  note?: T;
+  amount?: T;
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;
@@ -1814,6 +1886,7 @@ export interface CollectionQueryWidget {
       | 'accounts'
       | 'transactions'
       | 'deposits'
+      | 'commitment-fees'
       | 'withdrawal-requests'
       | 'notifications'
       | 'beneficiaries'
@@ -1855,6 +1928,7 @@ export interface ActivityWidget {
           | 'accounts'
           | 'transactions'
           | 'deposits'
+          | 'commitment-fees'
           | 'withdrawal-requests'
           | 'notifications'
           | 'beneficiaries'

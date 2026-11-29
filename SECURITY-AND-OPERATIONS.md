@@ -122,6 +122,16 @@ Submitting generates a 12-digit account number (`10` + 9 digits + Luhn check dig
 
 **Variables to set in Railway:** `BANKING_LIVE`, `RESEND_API_KEY`, `EMAIL_FROM`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` (or `TWILIO_MESSAGING_SERVICE_SID`), optionally `DEPOSIT_INSTRUCTIONS`, `TRANSFER_LIMIT_ZMW`, `TRANSFER_DAILY_LIMIT_ZMW`, `RISK_LARGE_AMOUNT_ZMW`, `RISK_BURST_COUNT`. Without the email and SMS keys, verification codes cannot be sent and applications cannot be submitted.
 
+## Founding commitment fee (before the licence)
+
+Approved customers may pay a K 250 **non-refundable** founding commitment fee while `BANKING_LIVE` is off. It is deliberately **not** a deposit: it never touches the ledger or a balance, earns nothing, and the account stays at K 0.00 with every money feature blocked.
+1. The customer opens the dashboard, reads the terms, ticks the box, types `I UNDERSTAND` and confirms with their password. The time and Terms version are stored on the account.
+2. They pay using their account number as the reference, to the details in `COMMITMENT_INSTRUCTIONS`.
+3. Staff (teller or operations) record it under **Commitment fees**. The system refuses it unless the application is approved, the customer has accepted, the amount is exactly the fee, and no fee exists yet for the account. The customer is notified and emailed.
+4. `/staff/reports` shows registered, approved, accepted and paid counts and the total, for investors and the Bank of Zambia.
+
+**Take legal advice before collecting any money.** Taking money from the public ahead of a licence, and making a fee non-refundable, carry regulatory and consumer-protection risk. Ask counsel and the Bank of Zambia to confirm the arrangement, and whether a refund is needed if the licence is refused. Terms v1.1 clause "Founding commitment fee" holds the wording.
+
 ## Banking features and staff roles
 
 **Customer features (dashboard):** everyday and savings accounts (up to 5 savings pots with goals), instant transfers between own accounts and to other Manshya customers, saved beneficiaries, withdrawals and payments to other banks or mobile money (staff-paid), bill payments (staff-paid), debit card requests with block, unblock, lost and online or international controls, in-app notifications with email alerts, transaction filters, CSV statements, profile changes (address; email and phone confirmed by a code), alert preferences, and password reset by an emailed code.
