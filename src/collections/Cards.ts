@@ -1,0 +1,31 @@
+import { APIError, type CollectionConfig } from 'payload'
+import { hasRole, noField, ownerOrStaff } from './banking-access'
+
+/**
+ * Debit card lifecycle: requested -> issued (staff add the last 4 digits and expiry) -> active (customer activates)
+ * -> blocked / lost / cancelled. Full card numbers and PINs are never stored here; they belong to the card issuer.
+ */
+export const Cards: CollectionConfig = {
+  slug: 'cards',
+  admin: { group: 'Banking operations', useAsTitle: 'reference', defaultColumns: ['reference', 'owner', 'status', 'last4', 'expiry'] },
+  access: { create: () => false, read: ownerOrStaff, update: hasRole('operations'), delete: () => false },
+  hooks: {
+    beforeChange: [({ data, originalDoc, req }) => {
+      if (!originalDoc || req.user?.collection !== 'admins') return data
+      if (data.status === 'issued' && !((data.last4 ?? originalDoc.last4) && (data.expiry ?? originalDoc.expiry))) throw new APIError('Enter the last 4 digits and the expiry (MM/YY) before marking the card as issued.', 400)
+      if (data.status && !['issued', 'cancelled', 'blocked'].includes(data.status) && data.status !== originalDoc.status) throw new APIError('Staff can set issued, blocked or cancelled. Customers activate their own card.', 400)
+      return data
+    }],
+  },
+  fields: [
+    { name: 'reference', type: 'text', unique: true, index: true, access: { create: noField, update: noField }, admin: { readOnly: true } },
+    { name: 'owner', type: 'relationship', relationTo: 'users', required: true, index: true, access: { create: noField, update: noField } },
+    { name: 'account', type: 'relationship', relationTo: 'accounts', required: true, access: { create: noField, update: noField } },
+    { name: 'status', type: 'select', defaultValue: 'requested', options: ['requested', 'issued', 'active', 'blocked', 'lost', 'cancelled'], admin: { position: 'sidebar' } },
+    { name: 'last4', type: 'text', minLength: 4, maxLength: 4, admin: { description: 'Last 4 digits of the issued card.' } },
+    { name: 'expiry', type: 'text', maxLength: 5, admin: { description: 'MM/YY' } },
+    { name: 'onlineEnabled', type: 'checkbox', defaultValue: true, access: { create: noField, update: noField } },
+    { name: 'internationalEnabled', type: 'checkbox', defaultValue: false, access: { create: noField, update: noField } },
+    { name: 'deliveryNote', type: 'text', maxLength: 200, admin: { description: 'Where and when the card will be collected or delivered. Visible to the customer.' } },
+  ],
+}

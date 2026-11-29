@@ -8,20 +8,26 @@ import { validateSupport, type SupportValues } from '@/lib/support-validation'
 import { sendOtp, verifyOtp, type Channel } from '@/lib/otp'
 import { isBankingLive, limits, postTransfer, maskName, requireBankingLive } from '@/lib/ledger'
 import { formatMoney, isValidAccountNumber, parseKwacha } from '@/lib/money'
+import { handlePost, handlePublic, handleRead, postOperations, readOperations, spendingAccount } from '@/lib/banking-ops'
+import { emailAlert } from '@/lib/alerts'
+import { raiseFlag, riskLimits } from '@/lib/ledger'
 
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'private, no-store' } })
+async function activeOwn(payload: import('payload').Payload, user: { id: number }) { return (await payload.find({ collection: 'accounts', overrideAccess: true, depth: 0, limit: 20, where: { and: [{ owner: { equals: user.id } }, { status: { equals: 'active' } }] } })).docs }
 type Context = { params: Promise<{ operation: string }> }
 export async function GET(_request: Request, context: Context) {
   const operation = (await context.params).operation
-  if (!['identity', 'session', 'security', 'accounts', 'statement'].includes(operation)) return json({ error: 'Not found.' }, 404)
+  if (!['identity', 'session', 'security', 'accounts', 'statement', ...readOperations].includes(operation)) return json({ error: 'Not found.' }, 404)
   try {
     const user = await appAuth.currentUser()
     if (!user) return operation === 'security' ? json({ error: 'Please sign in to view security settings.' }, 401) : json({ user: null, application: null, documents: [], requests: [] })
     if (operation === 'identity') return json({ user: { name: user.name } })
     const payload = await getPayload({ config })
+    if (readOperations.includes(operation)) return await handleRead(operation, payload, user)
     if (operation === 'accounts' || operation === 'statement') {
-      const accounts = await payload.find({ collection: 'accounts', overrideAccess: false, user, depth: 0, limit: 5, where: { owner: { equals: user.id } } })
-      const account = accounts.docs[0]
+      const accounts = await payload.find({ collection: 'accounts', overrideAccess: false, user, depth: 0, limit: 10, sort: 'createdAt', where: { owner: { equals: user.id } } })
+      const wanted = new URL(_request.url).searchParams.get('account')
+      const account = accounts.docs.find(a => a.accountNumber === wanted) ?? accounts.docs[0]
       const url = new URL(_request.url)
       if (operation === 'statement') {
         if (!account) return json({ error: 'You do not have an account yet.' }, 404)
@@ -33,17 +39,19 @@ export async function GET(_request: Request, context: Context) {
           ...rows.docs.map(r => [new Date(r.createdAt).toISOString(), r.reference, r.narrative, r.direction === 'credit' ? (r.amount / 100).toFixed(2) : '', r.direction === 'debit' ? (r.amount / 100).toFixed(2) : '', (r.balanceAfter / 100).toFixed(2)].map(cell).join(','))]
         return new Response(lines.join('\r\n') + '\r\n', { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="manshya-statement-${account.accountNumber}.csv"`, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } })
       }
-      const type = url.searchParams.get('type')
+      const type = url.searchParams.get('type'), q = (url.searchParams.get('q') ?? '').slice(0, 60), min = parseKwacha(url.searchParams.get('min')), max2 = parseKwacha(url.searchParams.get('max'))
+      const dFrom = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('from') ?? '') ? url.searchParams.get('from') : null, dTo = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('to') ?? '') ? url.searchParams.get('to') : null
       const page = Math.max(1, Number(url.searchParams.get('page')) || 1)
       const [transactions, withdrawals] = account ? await Promise.all([
-        payload.find({ collection: 'transactions', overrideAccess: false, user, depth: 0, limit: 20, page, sort: '-createdAt', where: { and: [{ account: { equals: account.id } }, ...(type && ['deposit', 'withdrawal', 'transfer-in', 'transfer-out'].includes(type) ? [{ type: { equals: type } }] : [])] } }),
+        payload.find({ collection: 'transactions', overrideAccess: false, user, depth: 0, limit: 20, page, sort: '-createdAt', where: { and: [{ account: { equals: account.id } }, ...(type && ['deposit', 'withdrawal', 'transfer-in', 'transfer-out', 'own-transfer-in', 'own-transfer-out', 'payment', 'fee', 'refund', 'reversal'].includes(type) ? [{ type: { equals: type } }] : []), ...(q ? [{ narrative: { contains: q } }] : []), ...(min ? [{ amount: { greater_than_equal: min } }] : []), ...(max2 ? [{ amount: { less_than_equal: max2 } }] : []), ...(dFrom ? [{ createdAt: { greater_than_equal: `${dFrom}T00:00:00+02:00` } }] : []), ...(dTo ? [{ createdAt: { less_than_equal: `${dTo}T23:59:59+02:00` } }] : [])] } }),
         payload.find({ collection: 'withdrawal-requests', overrideAccess: false, user, depth: 0, limit: 10, sort: '-createdAt', where: { account: { equals: account.id } } }),
       ]) : [null, null]
       const max = limits()
       return json({
         live: isBankingLive(), limits: { perTransfer: max.perTransfer, perDay: max.perDay },
         depositInstructions: process.env.DEPOSIT_INSTRUCTIONS || null,
-        account: account ? { accountNumber: account.accountNumber, type: account.type, status: account.status, balance: account.balance ?? 0, currency: 'ZMW', activatedAt: account.activatedAt ?? null } : null,
+        accounts: accounts.docs.map(a => ({ accountNumber: a.accountNumber, type: a.type, nickname: a.nickname ?? null, status: a.status, balance: a.balance ?? 0, savingsTarget: a.savingsTarget ?? null, targetDate: a.targetDate ?? null })),
+        account: account ? { accountNumber: account.accountNumber, type: account.type, nickname: account.nickname ?? null, status: account.status, balance: account.balance ?? 0, currency: 'ZMW', activatedAt: account.activatedAt ?? null, savingsTarget: account.savingsTarget ?? null, targetDate: account.targetDate ?? null } : null,
         transactions: transactions?.docs.map(r => ({ id: r.id, createdAt: r.createdAt, reference: r.reference, type: r.type, direction: r.direction, amount: r.amount, balanceAfter: r.balanceAfter, narrative: r.narrative, counterpartyAccount: r.counterpartyAccount ?? null, counterpartyName: r.counterpartyName ?? null })) ?? [],
         totalPages: transactions?.totalPages ?? 0, page,
         withdrawals: withdrawals?.docs.map(r => ({ id: r.id, reference: r.reference, amount: r.amount, status: r.status, payoutMethod: r.payoutMethod, createdAt: r.createdAt, staffNote: r.staffNote ?? null })) ?? [],
@@ -67,7 +75,7 @@ export async function POST(request: Request, context: Context) {
   try {
     checkOrigin(request)
     const { operation } = await context.params
-    if (!['signup', 'login', 'logout', 'logout-all', 'change-password', 'profile', 'support', 'save', 'submit', 'upload', 'otp-send', 'otp-verify', 'lookup', 'transfer', 'withdraw'].includes(operation)) return json({ error: 'Not found.' }, 404)
+    if (!['signup', 'login', 'logout', 'logout-all', 'change-password', 'profile', 'support', 'save', 'submit', 'upload', 'otp-send', 'otp-verify', 'lookup', 'transfer', 'withdraw', ...postOperations].includes(operation)) return json({ error: 'Not found.' }, 404)
     rateLimit(request, operation)
     const payload = await getPayload({ config })
     if (operation === 'signup' || operation === 'login') {
@@ -93,6 +101,7 @@ export async function POST(request: Request, context: Context) {
       }
       return json({ ok: true })
     }
+    if (operation === 'reset-request' || operation === 'reset-confirm') return await handlePublic(operation, request, payload)
     const user = await appAuth.currentUser()
     if (operation === 'logout') { await appAuth.logout(); return json({ ok: true }) }
     if (operation === 'support') {
@@ -110,6 +119,7 @@ export async function POST(request: Request, context: Context) {
       return json({ ok: true, reference: saved.reference })
     }
     if (!user) return json({ error: 'Please sign in to continue.' }, 401)
+    if (postOperations.includes(operation)) return await handlePost(operation, request, payload, user)
     if (operation === 'profile') {
       const body = await readJsonObject(request)
       const name = typeof body.name === 'string' ? body.name.trim() : ''
@@ -133,12 +143,14 @@ export async function POST(request: Request, context: Context) {
     if (operation === 'lookup' || operation === 'transfer' || operation === 'withdraw') {
       requireBankingLive()
       const body = await readJsonObject(request)
-      const mine = (await payload.find({ collection: 'accounts', overrideAccess: false, user, depth: 0, limit: 1, where: { owner: { equals: user.id } } })).docs[0]
-      if (!mine || mine.status !== 'active') return json({ error: 'Your account must be active to do this. Make your first deposit to activate it.' }, 409)
+      const mine = await spendingAccount(payload, user, body.fromAccountNumber)
+      if (operation === 'withdraw' && mine.type === 'Savings') return json({ error: 'Withdrawals are paid from your everyday account. Move money out of savings first.' }, 409)
       if (operation === 'lookup') {
         const number = typeof body.accountNumber === 'string' ? body.accountNumber.replace(/\s/g, '') : ''
         if (!isValidAccountNumber(number)) return json({ error: 'Check the account number. It does not look right.' }, 400)
-        if (number === mine.accountNumber) return json({ error: 'That is your own account.' }, 400)
+        if (number === mine.accountNumber) return json({ error: 'That is the account you are sending from.' }, 400)
+        const ownAccount = (await activeOwn(payload, user)).find(a => a.accountNumber === number)
+        if (ownAccount) return json({ ok: true, name: `Your ${ownAccount.nickname || ownAccount.type + ' account'}`, own: true })
         const found = (await payload.find({ collection: 'accounts', overrideAccess: true, depth: 1, limit: 1, where: { and: [{ accountNumber: { equals: number } }, { status: { equals: 'active' } }] } })).docs[0]
         if (!found) return json({ error: 'No active Manshya account matches that number.' }, 404)
         return json({ ok: true, name: maskName(typeof found.owner === 'object' ? found.owner.name : null) })
@@ -153,7 +165,11 @@ export async function POST(request: Request, context: Context) {
         if (!/^[0-9a-f-]{36}$/i.test(key)) return json({ error: 'Refresh the page and try again.' }, 400)
         const to = typeof body.toAccountNumber === 'string' ? body.toAccountNumber.replace(/\s/g, '') : ''
         const result = await postTransfer(payload, { fromAccountNumber: mine.accountNumber, toAccountNumber: to, amount, narrative: typeof body.narrative === 'string' ? body.narrative : '', idempotencyKey: key, ownerId: user.id })
-        return json({ ok: true, reference: result.transaction.reference, repeated: result.repeated, message: `${formatMoney(amount)} sent to ${to}.` })
+        if (!result.repeated && !result.own) {
+          void emailAlert(payload, user.id, 'Money sent', `${formatMoney(amount)} was sent from account ${mine.accountNumber} to ${to}.`)
+          if (result.counterparty.ownerId) void emailAlert(payload, result.counterparty.ownerId, 'Money received', `You received ${formatMoney(amount)} in account ${to}.`)
+        }
+        return json({ ok: true, reference: result.transaction.reference, repeated: result.repeated, message: result.own ? `${formatMoney(amount)} moved to your account ${to}.` : `${formatMoney(amount)} sent to ${to}.` })
       }
       const method = body.payoutMethod, details = typeof body.payoutDetails === 'string' ? body.payoutDetails.trim() : ''
       if (!['bank-account', 'mobile-money'].includes(String(method)) || details.length < 6 || details.length > 200) return json({ error: 'Tell us where to send the money.', errors: { payoutDetails: 'Enter the bank account or mobile money number (6-200 characters).' } }, 400)
@@ -162,6 +178,7 @@ export async function POST(request: Request, context: Context) {
       if (open.totalDocs >= 3) return json({ error: 'You already have 3 withdrawal requests waiting. Please wait for them to be processed.' }, 409)
       const reference = `WD-${randomUUID().slice(0, 8).toUpperCase()}`
       await payload.create({ collection: 'withdrawal-requests', overrideAccess: true, depth: 0, data: { reference, account: mine.id, owner: user.id, amount, payoutMethod: method as 'bank-account' | 'mobile-money', payoutDetails: details, status: 'pending' } })
+      if (amount >= riskLimits().largeAmount) await raiseFlag(payload, {}, mine.id, 'large-withdrawal', `${formatMoney(amount)} withdrawal requested (${reference})`, reference)
       return json({ ok: true, reference, message: `Withdrawal request ${reference} received. We will pay it out and update your balance.` })
     }
     if (operation === 'otp-send' || operation === 'otp-verify') {

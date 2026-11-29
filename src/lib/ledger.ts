@@ -1,6 +1,7 @@
 import { randomInt, randomUUID } from 'node:crypto'
 import { APIError, type Payload, type PayloadRequest } from 'payload'
 import { formatMoney, isValidAccountNumber, luhnCheckDigit, maskName } from './money'
+import { addNotification, ownerId as idOf } from './alerts'
 export { maskName }
 
 /**
@@ -43,7 +44,8 @@ type Entry = {
   accountId: number | string
   direction: 'credit' | 'debit'
   amount: number
-  type: 'deposit' | 'withdrawal' | 'transfer-in' | 'transfer-out' | 'adjustment'
+  type: 'deposit' | 'withdrawal' | 'transfer-in' | 'transfer-out' | 'own-transfer-in' | 'own-transfer-out' | 'payment' | 'fee' | 'refund' | 'reversal' | 'adjustment'
+  relatedReference?: string
   narrative: string
   groupId: string
   reference: string
@@ -73,10 +75,20 @@ async function post(payload: Payload, req: Partial<PayloadRequest>, entry: Entry
     data: {
       reference: entry.reference, account: account.id, owner, type: entry.type, direction: entry.direction, amount: entry.amount,
       balanceAfter: next, narrative: entry.narrative, groupId: entry.groupId, status: 'posted',
-      counterpartyAccount: entry.counterpartyAccount, counterpartyName: entry.counterpartyName,
+      counterpartyAccount: entry.counterpartyAccount, counterpartyName: entry.counterpartyName, relatedReference: entry.relatedReference,
     },
+  }).then(async row => {
+    const title = titles[entry.type]
+    await addNotification(payload, req as PayloadRequest, owner, title, `${entry.direction === 'credit' ? '+' : '−'}${formatMoney(entry.amount)}. ${entry.narrative}. New balance ${formatMoney(next)}.`, 'money')
+    if (entry.direction === 'debit') {
+      const user = await payload.findByID({ collection: 'users', id: owner, req, depth: 0, overrideAccess: true })
+      const threshold = user.lowBalanceThreshold ?? 10000
+      if (balance >= threshold && next < threshold) await addNotification(payload, req as PayloadRequest, owner, 'Low balance', `Your balance on account ${account.accountNumber} is ${formatMoney(next)}, below your alert level of ${formatMoney(threshold)}.`, 'money')
+    }
+    return row
   })
 }
+const titles: Record<Entry['type'], string> = { deposit: 'Deposit received', withdrawal: 'Withdrawal paid', 'transfer-in': 'Money received', 'transfer-out': 'Money sent', 'own-transfer-in': 'Transfer between your accounts', 'own-transfer-out': 'Transfer between your accounts', payment: 'Payment made', fee: 'Bank charge', refund: 'Refund received', reversal: 'Reversal', adjustment: 'Account adjustment' }
 
 /** Run `fn` under the ledger lock inside one database transaction (or the caller's, when given). */
 export async function inLedgerTransaction<T>(payload: Payload, existing: Partial<PayloadRequest> | undefined, fn: (req: Partial<PayloadRequest>) => Promise<T>): Promise<T> {
@@ -108,7 +120,33 @@ export async function postWithdrawal(payload: Payload, req: Partial<PayloadReque
   }))
 }
 
-/** Instant transfer between two Manshya accounts. `idempotencyKey` makes a retried request safe. */
+/** Staff-paid bill. The debit is only posted when staff mark the payment as paid. */
+export async function postPayment(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; reference: string; narrative: string }) {
+  requireBankingLive()
+  return inLedgerTransaction(payload, req, request => post(payload, request, { accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'payment', narrative: input.narrative, groupId: randomUUID(), reference: `PAY-${input.reference}` }))
+}
+
+/** Bank charges, refunds, reversals and corrections posted by staff. Always a new entry; history is never edited. */
+export async function postAdjustment(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; kind: 'fee' | 'refund' | 'reversal' | 'adjustment'; direction: 'credit' | 'debit'; amount: number; reason: string; relatedReference?: string }) {
+  requireBankingLive()
+  return inLedgerTransaction(payload, req, request => post(payload, request, {
+    accountId: input.accountId, direction: input.direction, amount: input.amount, type: input.kind, relatedReference: input.relatedReference,
+    narrative: `${input.kind[0].toUpperCase()}${input.kind.slice(1)}: ${input.reason}`, groupId: randomUUID(), reference: `ADJ-${randomUUID()}`,
+  }))
+}
+
+/** Open a flag for staff when activity looks unusual. Never blocks the customer by itself. */
+export async function raiseFlag(payload: Payload, req: Partial<PayloadRequest>, accountId: number | string, rule: 'large-transfer' | 'rapid-transfers' | 'large-withdrawal', detail: string, transactionReference?: string) {
+  try { await payload.create({ collection: 'risk-flags', req, depth: 0, overrideAccess: true, data: { rule, account: accountId as number, detail, transactionReference, status: 'open' } }) }
+  catch (error) { console.error('[risk] flag not saved:', error instanceof Error ? error.message : error) }
+}
+export const riskLimits = () => ({ largeAmount: Math.round(Number(process.env.RISK_LARGE_AMOUNT_ZMW || 10000) * 100), burstCount: Number(process.env.RISK_BURST_COUNT || 5) })
+
+/**
+ * Instant transfer. Between a customer's own accounts it is free and unlimited; to another Manshya customer it
+ * is subject to the transfer limits. Savings accounts can only send to the customer's own accounts.
+ * `idempotencyKey` makes a retried request safe.
+ */
 export async function postTransfer(payload: Payload, input: { fromAccountNumber: string; toAccountNumber: string; amount: number; narrative: string; idempotencyKey: string; ownerId: number | string }) {
   requireBankingLive()
   const { fromAccountNumber, toAccountNumber, amount, narrative, idempotencyKey, ownerId } = input
@@ -116,33 +154,38 @@ export async function postTransfer(payload: Payload, input: { fromAccountNumber:
   if (fromAccountNumber === toAccountNumber) throw new APIError('You cannot send money to the same account.', 400)
   const max = limits()
   if (amount < max.minimum) throw new APIError(`The minimum transfer is ${formatMoney(max.minimum)}.`, 400)
-  if (amount > max.perTransfer) throw new APIError(`The limit for one transfer is ${formatMoney(max.perTransfer)}.`, 400)
   return inLedgerTransaction(payload, undefined, async req => {
-    const existing = await payload.find({ collection: 'transactions', req, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: `TRF-${idempotencyKey}-OUT` } } })
-    if (existing.docs[0]) return { transaction: existing.docs[0], repeated: true }
+    const existing = await payload.find({ collection: 'transactions', req, depth: 0, limit: 1, overrideAccess: true, where: { reference: { in: [`TRF-${idempotencyKey}-OUT`, `OWN-${idempotencyKey}-OUT`] } } })
+    if (existing.docs[0]) return { transaction: existing.docs[0], repeated: true, own: existing.docs[0].type === 'own-transfer-out', counterparty: { ownerId: 0, accountNumber: toAccountNumber } }
     const [from, to] = await Promise.all(['from', 'to'].map(async side => {
       const result = await payload.find({ collection: 'accounts', req, depth: 1, limit: 1, overrideAccess: true, where: { accountNumber: { equals: side === 'from' ? fromAccountNumber : toAccountNumber } } })
       return result.docs[0]
     }))
-    if (!from || String(typeof from.owner === 'object' ? from.owner.id : from.owner) !== String(ownerId)) throw new APIError('Account not found.', 404)
+    if (!from || idOf(from.owner) !== Number(ownerId)) throw new APIError('Account not found.', 404)
     if (!to || to.status !== 'active') throw new APIError('That account cannot receive money. Check the account number with the recipient.', 404)
+    const own = idOf(to.owner) === Number(ownerId)
+    const toOwner = typeof to.owner === 'object' ? to.owner : null
+    const fromOwner = typeof from.owner === 'object' ? from.owner : null
+    const groupId = randomUUID()
+    const clean = narrative.trim().slice(0, 80)
+    const label = (a: typeof from) => a.nickname || `${a.type} ${a.accountNumber}`
+    if (own) {
+      const out = await post(payload, req, { accountId: from.id, direction: 'debit', amount, type: 'own-transfer-out', groupId, reference: `OWN-${idempotencyKey}-OUT`, narrative: `To your ${label(to)}${clean ? `: ${clean}` : ''}`, counterpartyAccount: to.accountNumber, counterpartyName: 'You' })
+      await post(payload, req, { accountId: to.id, direction: 'credit', amount, type: 'own-transfer-in', groupId, reference: `OWN-${idempotencyKey}-IN`, narrative: `From your ${label(from)}${clean ? `: ${clean}` : ''}`, counterpartyAccount: from.accountNumber, counterpartyName: 'You' })
+      return { transaction: out, repeated: false, own: true, counterparty: { ownerId: Number(ownerId), accountNumber: to.accountNumber } }
+    }
+    if (from.type === 'Savings') throw new APIError('Money in a savings account can only be moved to your own accounts. Move it to your everyday account first.', 409)
+    if (amount > max.perTransfer) throw new APIError(`The limit for one transfer is ${formatMoney(max.perTransfer)}.`, 400)
     const startOfDay = new Date(); startOfDay.setUTCHours(-2, 0, 0, 0) // Africa/Lusaka midnight (UTC+2)
     if (startOfDay.getTime() > Date.now()) startOfDay.setUTCDate(startOfDay.getUTCDate() - 1)
     const today = await payload.find({ collection: 'transactions', req, depth: 0, limit: 500, pagination: false, overrideAccess: true, where: { and: [{ account: { equals: from.id } }, { type: { equals: 'transfer-out' } }, { createdAt: { greater_than_equal: startOfDay.toISOString() } }] } })
     const sent = today.docs.reduce((sum, row) => sum + row.amount, 0)
     if (sent + amount > max.perDay) throw new APIError(`This would exceed your daily transfer limit of ${formatMoney(max.perDay)}.`, 409)
-    const toOwner = typeof to.owner === 'object' ? to.owner : null
-    const fromOwner = typeof from.owner === 'object' ? from.owner : null
-    const groupId = randomUUID()
-    const clean = narrative.trim().slice(0, 80)
-    const out = await post(payload, req, {
-      accountId: from.id, direction: 'debit', amount, type: 'transfer-out', groupId, reference: `TRF-${idempotencyKey}-OUT`,
-      narrative: clean ? `Transfer to ${to.accountNumber}: ${clean}` : `Transfer to ${to.accountNumber}`, counterpartyAccount: to.accountNumber, counterpartyName: maskName(toOwner?.name),
-    })
-    await post(payload, req, {
-      accountId: to.id, direction: 'credit', amount, type: 'transfer-in', groupId, reference: `TRF-${idempotencyKey}-IN`,
-      narrative: clean ? `Transfer from ${from.accountNumber}: ${clean}` : `Transfer from ${from.accountNumber}`, counterpartyAccount: from.accountNumber, counterpartyName: maskName(fromOwner?.name),
-    })
-    return { transaction: out, repeated: false }
+    const out = await post(payload, req, { accountId: from.id, direction: 'debit', amount, type: 'transfer-out', groupId, reference: `TRF-${idempotencyKey}-OUT`, narrative: clean ? `Transfer to ${to.accountNumber}: ${clean}` : `Transfer to ${to.accountNumber}`, counterpartyAccount: to.accountNumber, counterpartyName: maskName(toOwner?.name) })
+    await post(payload, req, { accountId: to.id, direction: 'credit', amount, type: 'transfer-in', groupId, reference: `TRF-${idempotencyKey}-IN`, narrative: clean ? `Transfer from ${from.accountNumber}: ${clean}` : `Transfer from ${from.accountNumber}`, counterpartyAccount: from.accountNumber, counterpartyName: maskName(fromOwner?.name) })
+    const risk = riskLimits()
+    if (amount >= risk.largeAmount) await raiseFlag(payload, req, from.id, 'large-transfer', `${formatMoney(amount)} sent to ${to.accountNumber}`, out.reference)
+    if (today.docs.length + 1 >= risk.burstCount) await raiseFlag(payload, req, from.id, 'rapid-transfers', `${today.docs.length + 1} transfers sent today from ${from.accountNumber}`, out.reference)
+    return { transaction: out, repeated: false, own: false, counterparty: { ownerId: idOf(to.owner), accountNumber: to.accountNumber } }
   })
 }

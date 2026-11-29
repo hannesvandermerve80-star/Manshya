@@ -1,5 +1,5 @@
 import { APIError, type CollectionConfig } from 'payload'
-import { noField, ownerOrStaff, staff } from './banking-access'
+import { hasRole, noField, ownerOrStaff } from './banking-access'
 import { formatMoney } from '../lib/money'
 
 export const accountStatuses = ['pending-approval', 'approved', 'active', 'frozen', 'closed', 'declined'] as const
@@ -12,7 +12,7 @@ export const accountStatuses = ['pending-approval', 'approved', 'active', 'froze
 export const Accounts: CollectionConfig = {
   slug: 'accounts',
   admin: { group: 'Banking operations', useAsTitle: 'accountNumber', defaultColumns: ['accountNumber', 'owner', 'type', 'status', 'balanceDisplay'] },
-  access: { create: () => false, read: ownerOrStaff, update: staff, delete: () => false },
+  access: { create: () => false, read: ownerOrStaff, update: hasRole('operations', 'compliance'), delete: () => false },
   hooks: {
     beforeChange: [({ data, originalDoc, req }) => {
       if (!originalDoc || data.status === undefined || data.status === originalDoc.status || req.context.ledger === true) return data
@@ -28,6 +28,9 @@ export const Accounts: CollectionConfig = {
     { name: 'owner', type: 'relationship', relationTo: 'users', required: true, index: true, access: { create: noField, update: noField } },
     { name: 'application', type: 'relationship', relationTo: 'applications', index: true, access: { create: noField, update: noField } },
     { name: 'type', type: 'select', options: ['Everyday', 'Savings', 'Business'], defaultValue: 'Everyday', access: { update: noField } },
+    { name: 'nickname', type: 'text', maxLength: 60, access: { create: noField } },
+    { name: 'savingsTarget', type: 'number', min: 0, access: { create: noField }, admin: { description: 'Ngwee. Optional savings goal.' } },
+    { name: 'targetDate', type: 'date', access: { create: noField } },
     { name: 'currency', type: 'text', defaultValue: 'ZMW', access: { create: noField, update: noField }, admin: { readOnly: true } },
     { name: 'status', type: 'select', defaultValue: 'pending-approval', options: [...accountStatuses], index: true, admin: { position: 'sidebar', description: 'Approving the application sets this to approved. The first confirmed deposit makes it active.' } },
     { name: 'balance', type: 'number', defaultValue: 0, access: { create: noField, update: noField }, admin: { readOnly: true, description: 'In ngwee (100 ngwee = K1). Changed only by ledger postings.' } },

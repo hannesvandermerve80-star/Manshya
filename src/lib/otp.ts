@@ -25,7 +25,8 @@ export async function sendOtp(payload: Payload, userId: number, channel: Channel
   }
 }
 
-export async function verifyOtp(payload: Payload, userId: number, channel: Channel, destination: string, code: string) {
+/** Check and consume a code. Throws on failure. Has no other effect. */
+export async function checkOtp(payload: Payload, userId: number, channel: Channel, destination: string, code: string) {
   const found = await payload.find({ collection: 'otp-challenges', overrideAccess: true, depth: 0, limit: 1, sort: '-createdAt', where: { and: [{ user: { equals: userId } }, { channel: { equals: channel } }, { destination: { equals: destination } }, { consumedAt: { exists: false } }] } })
   const challenge = found.docs[0]
   if (!challenge || new Date(challenge.expiresAt).getTime() < Date.now()) throw new APIError('That code has expired. Ask for a new one.', 400)
@@ -38,6 +39,10 @@ export async function verifyOtp(payload: Payload, userId: number, channel: Chann
     throw new APIError('That code is not correct.', 400)
   }
   await payload.update({ collection: 'otp-challenges', id: challenge.id, overrideAccess: true, depth: 0, data: { consumedAt: new Date().toISOString() } })
+}
+
+export async function verifyOtp(payload: Payload, userId: number, channel: Channel, destination: string, code: string) {
+  await checkOtp(payload, userId, channel, destination, code)
   const now = new Date().toISOString()
   await payload.update({ collection: 'users', id: userId, overrideAccess: true, depth: 0, data: channel === 'email' ? { emailVerifiedAt: now } : { phoneVerifiedAt: now, verifiedPhone: destination } })
 }

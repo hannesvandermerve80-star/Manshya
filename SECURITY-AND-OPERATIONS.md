@@ -120,6 +120,19 @@ Submitting generates a 12-digit account number (`10` + 9 digits + Luhn check dig
 
 **Licence switch:** `BANKING_LIVE` must be `true` for deposits, transfers, withdrawals and recipient lookups. Leave it `false` until the Bank of Zambia licence is granted. When you switch it on, update the "licence registration in progress" notices on the site.
 
-**Variables to set in Railway:** `BANKING_LIVE`, `RESEND_API_KEY`, `EMAIL_FROM`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` (or `TWILIO_MESSAGING_SERVICE_SID`), optionally `DEPOSIT_INSTRUCTIONS`, `TRANSFER_LIMIT_ZMW`, `TRANSFER_DAILY_LIMIT_ZMW`. Without the email and SMS keys, verification codes cannot be sent and applications cannot be submitted.
+**Variables to set in Railway:** `BANKING_LIVE`, `RESEND_API_KEY`, `EMAIL_FROM`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` (or `TWILIO_MESSAGING_SERVICE_SID`), optionally `DEPOSIT_INSTRUCTIONS`, `TRANSFER_LIMIT_ZMW`, `TRANSFER_DAILY_LIMIT_ZMW`, `RISK_LARGE_AMOUNT_ZMW`, `RISK_BURST_COUNT`. Without the email and SMS keys, verification codes cannot be sent and applications cannot be submitted.
+
+## Banking features and staff roles
+
+**Customer features (dashboard):** everyday and savings accounts (up to 5 savings pots with goals), instant transfers between own accounts and to other Manshya customers, saved beneficiaries, withdrawals and payments to other banks or mobile money (staff-paid), bill payments (staff-paid), debit card requests with block, unblock, lost and online or international controls, in-app notifications with email alerts, transaction filters, CSV statements, profile changes (address; email and phone confirmed by a code), alert preferences, and password reset by an emailed code.
+
+**Staff roles (Admins → Role).** The first administrator is a super admin; accounts that existed before roles keep full access. Only a super admin creates staff or changes roles.
+- *Super admin*: everything. *Operations*: approve applications, process withdrawals, bill payments and cards. *Teller*: record deposits, view accounts. *Compliance*: review risk flags, freeze or restrict accounts, reports. *Support*: answer customer enquiries, read-only accounts.
+- Fees, refunds and reversals are recorded under **Adjustments** and post new ledger rows. Original rows are never changed.
+- **Risk flags** are raised for large amounts, bursts of transfers and large withdrawals. Reports (staff only): `/staff/reports`, with a transactions CSV export.
+
+**Staff-processed items:** withdrawals, other-bank and mobile money payments, bill payments and card issuing have no automatic rail. Staff pay or issue them outside the system, then mark the record paid or issued, which posts the ledger entry and notifies the customer.
+
+**Not built:** a separate transaction PIN (the account password is re-entered to confirm money movements), SMS alerts, real card issuing or card PIN change, direct biller or interbank integrations, and automated face matching.
 
 **Known limits:** payments are serialised by an in-process lock, which is correct for one instance on one SQLite volume. Moving to several instances needs row-level locking. Transfers are between Manshya accounts only; payments to other banks and mobile money need a payment provider. Selfies are compared by staff, not by automated face matching or liveness detection. Back up the `/data` volume regularly: it holds the ledger.

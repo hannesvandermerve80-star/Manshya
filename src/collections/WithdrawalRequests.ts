@@ -1,5 +1,5 @@
 import { APIError, type CollectionConfig } from 'payload'
-import { noField, ownerOrStaff, staff, staffField } from './banking-access'
+import { hasRole, noField, ownerOrStaff, staffField } from './banking-access'
 import { postWithdrawal } from '../lib/ledger'
 
 /**
@@ -9,7 +9,7 @@ import { postWithdrawal } from '../lib/ledger'
 export const WithdrawalRequests: CollectionConfig = {
   slug: 'withdrawal-requests',
   admin: { group: 'Banking operations', useAsTitle: 'reference', defaultColumns: ['reference', 'account', 'amountKwacha', 'status', 'createdAt'] },
-  access: { create: () => false, read: ownerOrStaff, update: staff, delete: () => false },
+  access: { create: () => false, read: ownerOrStaff, update: hasRole('operations'), delete: () => false },
   hooks: {
     beforeChange: [async ({ data, originalDoc, req }) => {
       if (!originalDoc || data.status === undefined || data.status === originalDoc.status) return data

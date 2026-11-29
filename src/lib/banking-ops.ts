@@ -1,0 +1,260 @@
+import 'server-only'
+import { randomUUID } from 'node:crypto'
+import { APIError, type Payload } from 'payload'
+import type { User } from '@/payload-types'
+import { appAuth } from './app-auth'
+import { readJsonObject } from './request-security'
+import { addNotification, emailAlert } from './alerts'
+import { checkOtp, sendOtp, verifyOtp } from './otp'
+import { generateAccountNumber, raiseFlag, requireBankingLive, riskLimits } from './ledger'
+import { formatMoney, isValidAccountNumber, maskName, parseKwacha } from './money'
+import { billCategories } from '../collections/BillPayments'
+
+const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'private, no-store' } })
+const text = (value: unknown, max: number) => (typeof value === 'string' ? value.trim().slice(0, max) : '')
+const ZM_PHONE = /^\+260[0-9]{9}$/
+
+async function confirm(user: User, body: Record<string, unknown>) {
+  const password = typeof body.password === 'string' ? body.password : ''
+  if (!password || password.length > 128) throw new APIError('Enter your password to confirm.', 400)
+  try { await appAuth.confirmPassword(user.email, password) } catch { throw new APIError('Your password could not be verified.', 401) }
+}
+async function activeAccounts(payload: Payload, user: User) {
+  return (await payload.find({ collection: 'accounts', overrideAccess: false, user, depth: 0, limit: 20, sort: 'createdAt', where: { and: [{ owner: { equals: user.id } }, { status: { equals: 'active' } }] } })).docs
+}
+/** The account money leaves from: the one named, or the customer's first non-savings account. */
+export async function spendingAccount(payload: Payload, user: User, accountNumber?: unknown) {
+  const accounts = await activeAccounts(payload, user)
+  const chosen = typeof accountNumber === 'string' && accountNumber ? accounts.find(a => a.accountNumber === accountNumber.replace(/\s/g, '')) : accounts.find(a => a.type !== 'Savings')
+  if (!chosen) throw new APIError('Your account must be active to do this. Make your first deposit to activate it.', 409)
+  return chosen
+}
+
+export const readOperations = ['beneficiaries', 'cards', 'notifications', 'bills', 'profile-info']
+export const postOperations = ['reset-request', 'reset-confirm', 'open-savings', 'savings-update', 'beneficiary-save', 'beneficiary-delete', 'bill-pay', 'card-request', 'card-action', 'notifications-read', 'prefs-save', 'address-save', 'contact-change-send', 'contact-change-verify']
+
+export async function handleRead(operation: string, payload: Payload, user: User) {
+  const own = { owner: { equals: user.id } }
+  if (operation === 'beneficiaries') {
+    const rows = await payload.find({ collection: 'beneficiaries', overrideAccess: false, user, depth: 0, limit: 100, sort: 'name', where: { and: [own, { removedAt: { exists: false } }] } })
+    return json({ beneficiaries: rows.docs.map(b => ({ id: b.id, name: b.name, kind: b.kind, accountNumber: b.accountNumber ?? null, holderName: b.holderName ?? null, details: b.details ?? null })) })
+  }
+  if (operation === 'cards') {
+    const rows = await payload.find({ collection: 'cards', overrideAccess: false, user, depth: 1, limit: 10, sort: '-createdAt', where: own })
+    return json({ cards: rows.docs.map(c => ({ id: c.id, reference: c.reference, status: c.status, last4: c.last4 ?? null, expiry: c.expiry ?? null, onlineEnabled: c.onlineEnabled !== false, internationalEnabled: c.internationalEnabled === true, deliveryNote: c.deliveryNote ?? null, accountNumber: typeof c.account === 'object' ? c.account.accountNumber : null })) })
+  }
+  if (operation === 'notifications') {
+    const [rows, unread] = await Promise.all([
+      payload.find({ collection: 'notifications', overrideAccess: false, user, depth: 0, limit: 40, sort: '-createdAt', where: own }),
+      payload.count({ collection: 'notifications', overrideAccess: false, user, where: { and: [own, { readAt: { exists: false } }] } }),
+    ])
+    return json({ unread: unread.totalDocs, notifications: rows.docs.map(n => ({ id: n.id, title: n.title, body: n.body, kind: n.kind, createdAt: n.createdAt, read: Boolean(n.readAt) })) })
+  }
+  if (operation === 'bills') {
+    const rows = await payload.find({ collection: 'bill-payments', overrideAccess: false, user, depth: 0, limit: 20, sort: '-createdAt', where: own })
+    return json({ payments: rows.docs.map(b => ({ id: b.id, reference: b.reference, category: b.category, biller: b.biller, customerReference: b.customerReference, amount: b.amount, status: b.status, staffNote: b.staffNote ?? null, createdAt: b.createdAt })) })
+  }
+  const profile = await payload.findByID({ collection: 'users', id: user.id, overrideAccess: false, user, depth: 0 })
+  return json({ profile: { name: profile.name, email: profile.email, phone: profile.verifiedPhone ?? null, address: profile.contactAddress ?? '', city: profile.contactCity ?? '', province: profile.contactProvince ?? '', emailAlerts: profile.emailAlerts !== false, marketingConsent: profile.marketingConsent === true, lowBalanceThreshold: profile.lowBalanceThreshold ?? 10000 } })
+}
+
+/** Operations that need no login. They always answer the same way so they cannot be used to discover who has an account. */
+export async function handlePublic(operation: string, request: Request, payload: Payload) {
+  const body = await readJsonObject(request)
+  const email = text(body.email, 254).toLowerCase()
+  if (operation === 'reset-request') {
+    try {
+      const found = (await payload.find({ collection: 'users', overrideAccess: true, depth: 0, limit: 1, where: { email: { equals: email } } })).docs[0]
+      if (found) await sendOtp(payload, found.id, 'email', found.email)
+    } catch (error) { console.error('[reset-request]', error instanceof Error ? error.message : error) }
+    return json({ ok: true, message: 'If an account exists for that email, we have sent a 6-digit code to it.' })
+  }
+  const code = text(body.code, 12).replace(/\s/g, ''), next = typeof body.newPassword === 'string' ? body.newPassword : ''
+  if (next.length < 12 || next.length > 128) return json({ error: 'Choose a password between 12 and 128 characters.', errors: { newPassword: 'Use 12–128 characters.' } }, 400)
+  const found = (await payload.find({ collection: 'users', overrideAccess: true, depth: 0, limit: 1, where: { email: { equals: email } } })).docs[0]
+  if (!found) return json({ error: 'That code is not correct or has expired.' }, 400)
+  try { await checkOtp(payload, found.id, 'email', found.email, code) } catch { return json({ error: 'That code is not correct or has expired.' }, 400) }
+  await payload.update({ collection: 'users', id: found.id, overrideAccess: true, depth: 0, data: { password: next, loginAttempts: 0, lockUntil: null, sessions: [] } })
+  await addNotification(payload, undefined, found.id, 'Password changed', 'Your password was reset using an emailed code. All other sessions were signed out.', 'security')
+  void emailAlert(payload, found.id, 'Your password was reset', 'Your Manshya password was reset using a code sent to this email address.', true)
+  return json({ ok: true })
+}
+
+export async function handlePost(operation: string, request: Request, payload: Payload, user: User) {
+  const body = await readJsonObject(request)
+  const owner = { owner: { equals: user.id } }
+
+  if (operation === 'notifications-read') {
+    const ids = Array.isArray(body.ids) ? body.ids.filter((x): x is number => Number.isInteger(x)).slice(0, 100) : null
+    const rows = await payload.find({ collection: 'notifications', overrideAccess: false, user, depth: 0, limit: 200, pagination: false, where: { and: [owner, { readAt: { exists: false } }, ...(ids ? [{ id: { in: ids } }] : [])] } })
+    const now = new Date().toISOString()
+    for (const row of rows.docs) await payload.update({ collection: 'notifications', id: row.id, overrideAccess: true, depth: 0, data: { readAt: now } })
+    return json({ ok: true })
+  }
+
+  if (operation === 'prefs-save') {
+    const threshold = body.lowBalanceThreshold === undefined || body.lowBalanceThreshold === '' ? 0 : parseKwacha(body.lowBalanceThreshold) ?? -1
+    if (threshold < 0) return json({ error: 'Enter the low balance alert level in kwacha.', errors: { lowBalanceThreshold: 'Enter a valid amount.' } }, 400)
+    await payload.update({ collection: 'users', id: user.id, overrideAccess: true, depth: 0, data: { emailAlerts: body.emailAlerts !== false, marketingConsent: body.marketingConsent === true, lowBalanceThreshold: threshold } })
+    return json({ ok: true })
+  }
+
+  if (operation === 'address-save') {
+    await confirm(user, body)
+    const address = text(body.address, 200), city = text(body.city, 100), province = text(body.province, 100)
+    const errors: Record<string, string> = {}
+    if (address.length < 5) errors.address = 'Enter your residential address.'
+    if (city.length < 2) errors.city = 'Enter your town or city.'
+    if (province.length < 2) errors.province = 'Enter your province.'
+    if (Object.keys(errors).length) return json({ error: 'Check the highlighted fields.', errors }, 400)
+    await payload.update({ collection: 'users', id: user.id, overrideAccess: true, depth: 0, data: { contactAddress: address, contactCity: city, contactProvince: province } })
+    await addNotification(payload, undefined, user.id, 'Address changed', 'Your residential address was updated.', 'security')
+    void emailAlert(payload, user.id, 'Your address was changed', 'Your residential address on your Manshya profile was changed.', true)
+    return json({ ok: true })
+  }
+
+  if (operation === 'contact-change-send' || operation === 'contact-change-verify') {
+    const kind = body.kind === 'email' ? 'email' : body.kind === 'phone' ? 'phone' : null
+    if (!kind) return json({ error: 'Choose email or phone.' }, 400)
+    const value = kind === 'email' ? text(body.value, 254).toLowerCase() : text(body.value, 20).replace(/[ ()-]/g, '')
+    if (kind === 'email' ? !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) : !ZM_PHONE.test(value)) return json({ error: kind === 'email' ? 'Enter a valid email address.' : 'Use +260 followed by 9 digits.' }, 400)
+    if (operation === 'contact-change-send') {
+      await confirm(user, body)
+      if (kind === 'email') {
+        const taken = await payload.count({ collection: 'users', overrideAccess: true, where: { email: { equals: value } } })
+        if (taken.totalDocs) return json({ error: 'That email address cannot be used.' }, 400)
+      }
+      await sendOtp(payload, user.id, kind, value)
+      return json({ ok: true })
+    }
+    const previousEmail = user.email
+    await verifyOtp(payload, user.id, kind, value, text(body.code, 12).replace(/\s/g, ''))
+    if (kind === 'email') await payload.update({ collection: 'users', id: user.id, overrideAccess: true, depth: 0, data: { email: value } })
+    await addNotification(payload, undefined, user.id, kind === 'email' ? 'Email address changed' : 'Mobile number changed', `Your ${kind === 'email' ? 'email address' : 'mobile number'} was changed and confirmed with a code.`, 'security')
+    void emailAlert(payload, user.id, kind === 'email' ? 'Your email address was changed' : 'Your mobile number was changed', `The ${kind === 'email' ? 'email address' : 'mobile number'} on your Manshya profile was changed.`, true)
+    if (kind === 'email' && previousEmail !== value) void import('./notify').then(m => m.notifyEmail(previousEmail, 'Manshya: your email address was changed', `The email address on your Manshya login was changed to ${value}. If this was not you, call +260 955 548 500 immediately.`))
+    return json({ ok: true })
+  }
+
+  if (operation === 'beneficiary-delete') {
+    const id = Number(body.id)
+    const row = Number.isInteger(id) ? (await payload.find({ collection: 'beneficiaries', overrideAccess: false, user, depth: 0, limit: 1, where: { and: [owner, { id: { equals: id } }] } })).docs[0] : null
+    if (!row) return json({ error: 'Beneficiary not found.' }, 404)
+    await payload.update({ collection: 'beneficiaries', id: row.id, overrideAccess: true, depth: 0, data: { removedAt: new Date().toISOString() } })
+    return json({ ok: true })
+  }
+  if (operation === 'beneficiary-save') {
+    const kind = body.kind, name = text(body.name, 80)
+    if (!['manshya', 'bank-account', 'mobile-money'].includes(String(kind))) return json({ error: 'Choose the kind of beneficiary.' }, 400)
+    if (name.length < 2) return json({ error: 'Enter a name for this beneficiary.', errors: { name: 'Required.' } }, 400)
+    const data: Record<string, unknown> = { owner: user.id, name, kind }
+    if (kind === 'manshya') {
+      const number = text(body.accountNumber, 20).replace(/\s/g, '')
+      if (!isValidAccountNumber(number)) return json({ error: 'Check the account number. It does not look right.', errors: { accountNumber: 'Invalid account number.' } }, 400)
+      const account = (await payload.find({ collection: 'accounts', overrideAccess: true, depth: 1, limit: 1, where: { and: [{ accountNumber: { equals: number } }, { status: { equals: 'active' } }] } })).docs[0]
+      if (!account) return json({ error: 'No active Manshya account matches that number.', errors: { accountNumber: 'Not found.' } }, 404)
+      data.accountNumber = number; data.holderName = maskName(typeof account.owner === 'object' ? account.owner.name : null)
+    } else {
+      const details = text(body.details, 200)
+      if (details.length < 6) return json({ error: 'Enter the bank account or mobile money number.', errors: { details: 'At least 6 characters.' } }, 400)
+      data.details = details
+    }
+    const id = Number(body.id)
+    if (Number.isInteger(id) && id > 0) {
+      const existing = (await payload.find({ collection: 'beneficiaries', overrideAccess: false, user, depth: 0, limit: 1, where: { and: [owner, { id: { equals: id } }] } })).docs[0]
+      if (!existing) return json({ error: 'Beneficiary not found.' }, 404)
+      await payload.update({ collection: 'beneficiaries', id, overrideAccess: true, depth: 0, data })
+    } else {
+      const count = await payload.count({ collection: 'beneficiaries', overrideAccess: true, where: { and: [owner, { removedAt: { exists: false } }] } })
+      if (count.totalDocs >= 50) return json({ error: 'You can save up to 50 beneficiaries. Remove one first.' }, 409)
+      await payload.create({ collection: 'beneficiaries', overrideAccess: true, depth: 0, data: data as never })
+    }
+    return json({ ok: true })
+  }
+
+  if (operation === 'open-savings' || operation === 'savings-update') {
+    requireBankingLive()
+    const nickname = text(body.nickname, 60)
+    if (nickname.length < 2) return json({ error: 'Give your savings account a name.', errors: { nickname: 'Required.' } }, 400)
+    const target = body.target === undefined || body.target === '' ? null : parseKwacha(body.target)
+    if (body.target !== undefined && body.target !== '' && !target) return json({ error: 'Enter your savings goal in kwacha.', errors: { target: 'Enter a valid amount.' } }, 400)
+    const targetDate = typeof body.targetDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.targetDate) ? `${body.targetDate}T00:00:00+02:00` : null
+    if (operation === 'savings-update') {
+      const number = text(body.accountNumber, 20)
+      const account = (await payload.find({ collection: 'accounts', overrideAccess: false, user, depth: 0, limit: 1, where: { and: [owner, { accountNumber: { equals: number } }, { type: { equals: 'Savings' } }] } })).docs[0]
+      if (!account) return json({ error: 'Savings account not found.' }, 404)
+      await payload.update({ collection: 'accounts', id: account.id, overrideAccess: true, depth: 0, context: { ledger: true }, data: { nickname, savingsTarget: target, targetDate } })
+      return json({ ok: true })
+    }
+    const mine = await activeAccounts(payload, user)
+    if (!mine.some(a => a.type !== 'Savings')) return json({ error: 'Your everyday account must be active before you can open a savings account.' }, 409)
+    if (mine.filter(a => a.type === 'Savings').length >= 5) return json({ error: 'You can have up to 5 savings accounts.' }, 409)
+    const primary = mine[0]
+    const created = await payload.create({ collection: 'accounts', overrideAccess: true, depth: 0, context: { ledger: true }, data: { accountNumber: await generateAccountNumber(payload), owner: user.id, application: typeof primary.application === 'number' ? primary.application : undefined, type: 'Savings', status: 'active', activatedAt: new Date().toISOString(), balance: 0, nickname, savingsTarget: target, targetDate } })
+    await addNotification(payload, undefined, user.id, 'Savings account opened', `Your savings account “${nickname}” (${created.accountNumber}) is open.`, 'account')
+    return json({ ok: true, accountNumber: created.accountNumber })
+  }
+
+  if (operation === 'bill-pay') {
+    requireBankingLive()
+    const category = text(body.category, 30), biller = text(body.biller, 100), customerReference = text(body.customerReference, 80)
+    const amount = parseKwacha(body.amount)
+    const errors: Record<string, string> = {}
+    if (!(billCategories as readonly string[]).includes(category)) errors.category = 'Choose a category.'
+    if (biller.length < 2) errors.biller = 'Enter who you are paying.'
+    if (customerReference.length < 2) errors.customerReference = 'Enter the meter, account or student number.'
+    if (!amount) errors.amount = 'Enter a valid amount.'
+    if (Object.keys(errors).length) return json({ error: 'Check the highlighted fields.', errors }, 400)
+    await confirm(user, body)
+    const account = await spendingAccount(payload, user, body.accountNumber)
+    if (account.type === 'Savings') return json({ error: 'Pay bills from your everyday account. Move money out of savings first.' }, 409)
+    if (amount! > (account.balance ?? 0)) return json({ error: 'Insufficient funds.', errors: { amount: 'More than your balance.' } }, 409)
+    const pending = await payload.count({ collection: 'bill-payments', overrideAccess: true, where: { and: [{ account: { equals: account.id } }, { status: { equals: 'pending' } }] } })
+    if (pending.totalDocs >= 5) return json({ error: 'You have 5 payments waiting. Please wait for them to be processed.' }, 409)
+    const reference = `BP-${randomUUID().slice(0, 8).toUpperCase()}`
+    await payload.create({ collection: 'bill-payments', overrideAccess: true, depth: 0, data: { reference, account: account.id, owner: user.id, category: category as 'other', biller, customerReference, amount: amount!, status: 'pending' } })
+    return json({ ok: true, reference, message: `Payment ${reference} to ${biller} received. We will pay it and update your balance.` })
+  }
+
+  if (operation === 'card-request') {
+    const account = await spendingAccount(payload, user, body.accountNumber)
+    if (account.type === 'Savings') return json({ error: 'Debit cards are linked to your everyday account.' }, 409)
+    const open = await payload.count({ collection: 'cards', overrideAccess: true, where: { and: [owner, { status: { in: ['requested', 'issued', 'active', 'blocked'] } }] } })
+    if (open.totalDocs) return json({ error: 'You already have a debit card or a request in progress.' }, 409)
+    const reference = `CARD-${randomUUID().slice(0, 8).toUpperCase()}`
+    await payload.create({ collection: 'cards', overrideAccess: true, depth: 0, data: { reference, owner: user.id, account: account.id, status: 'requested' } })
+    await addNotification(payload, undefined, user.id, 'Debit card requested', `We received your debit card request ${reference}. We will tell you when it is ready.`, 'card')
+    return json({ ok: true, reference })
+  }
+  if (operation === 'card-action') {
+    const action = text(body.action, 20)
+    const card = (await payload.find({ collection: 'cards', overrideAccess: false, user, depth: 0, limit: 1, where: { and: [owner, { id: { equals: Number(body.id) } }] } })).docs[0]
+    if (!card) return json({ error: 'Card not found.' }, 404)
+    const set = async (data: Record<string, unknown>, title: string, msg: string, force = false) => {
+      await payload.update({ collection: 'cards', id: card.id, overrideAccess: true, depth: 0, data })
+      await addNotification(payload, undefined, user.id, title, msg, 'card')
+      if (force) void emailAlert(payload, user.id, title, msg, true)
+    }
+    if (action === 'activate') {
+      if (card.status !== 'issued') return json({ error: 'This card is not ready to activate.' }, 409)
+      if (text(body.last4, 4) !== card.last4) return json({ error: 'Those are not the last 4 digits of your card.', errors: { last4: 'Does not match.' } }, 400)
+      await set({ status: 'active' }, 'Card activated', `Your card ending ${card.last4} is active.`)
+    } else if (action === 'block') {
+      if (card.status !== 'active') return json({ error: 'Only an active card can be blocked.' }, 409)
+      await set({ status: 'blocked' }, 'Card blocked', `Your card ending ${card.last4} is blocked. No payments will go through.`, true)
+    } else if (action === 'unblock') {
+      if (card.status !== 'blocked') return json({ error: 'This card is not blocked.' }, 409)
+      await confirm(user, body)
+      await set({ status: 'active' }, 'Card unblocked', `Your card ending ${card.last4} is active again.`, true)
+    } else if (action === 'lost') {
+      if (['lost', 'cancelled'].includes(card.status ?? '')) return json({ error: 'This card is already closed.' }, 409)
+      await set({ status: 'lost' }, 'Card reported lost or stolen', `Your card ${card.last4 ? `ending ${card.last4} ` : ''}was blocked permanently. Request a new card from your dashboard.`, true)
+    } else if (action === 'settings') {
+      if (card.status !== 'active') return json({ error: 'Settings can be changed on an active card.' }, 409)
+      await set({ onlineEnabled: body.onlineEnabled !== false, internationalEnabled: body.internationalEnabled === true }, 'Card settings changed', 'Your card online and international settings were updated.')
+    } else return json({ error: 'Unknown card action.' }, 400)
+    return json({ ok: true })
+  }
+  return json({ error: 'Not found.' }, 404)
+}
+export { raiseFlag, riskLimits, formatMoney }

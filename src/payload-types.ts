@@ -170,6 +170,12 @@ export interface Config {
     transactions: Transaction;
     deposits: Deposit;
     'withdrawal-requests': WithdrawalRequest;
+    notifications: Notification;
+    beneficiaries: Beneficiary;
+    'bill-payments': BillPayment;
+    cards: Card;
+    adjustments: Adjustment;
+    'risk-flags': RiskFlag;
     'payload-kv': PayloadKv;
     'payload-locked-documents': PayloadLockedDocument;
     'payload-preferences': PayloadPreference;
@@ -191,6 +197,12 @@ export interface Config {
     transactions: TransactionsSelect<false> | TransactionsSelect<true>;
     deposits: DepositsSelect<false> | DepositsSelect<true>;
     'withdrawal-requests': WithdrawalRequestsSelect<false> | WithdrawalRequestsSelect<true>;
+    notifications: NotificationsSelect<false> | NotificationsSelect<true>;
+    beneficiaries: BeneficiariesSelect<false> | BeneficiariesSelect<true>;
+    'bill-payments': BillPaymentsSelect<false> | BillPaymentsSelect<true>;
+    cards: CardsSelect<false> | CardsSelect<true>;
+    adjustments: AdjustmentsSelect<false> | AdjustmentsSelect<true>;
+    'risk-flags': RiskFlagsSelect<false> | RiskFlagsSelect<true>;
     'payload-kv': PayloadKvSelect<false> | PayloadKvSelect<true>;
     'payload-locked-documents': PayloadLockedDocumentsSelect<false> | PayloadLockedDocumentsSelect<true>;
     'payload-preferences': PayloadPreferencesSelect<false> | PayloadPreferencesSelect<true>;
@@ -259,6 +271,10 @@ export interface UserAuthOperations {
  */
 export interface Admin {
   id: number;
+  /**
+   * Controls what this employee can do. Only a super admin can change it. Accounts created before roles existed keep full access.
+   */
+  role?: ('super-admin' | 'operations' | 'teller' | 'compliance' | 'support') | null;
   createdBy?:
     | ({
         relationTo: 'admins';
@@ -320,6 +336,15 @@ export interface User {
   emailVerifiedAt?: string | null;
   phoneVerifiedAt?: string | null;
   verifiedPhone?: string | null;
+  contactAddress?: string | null;
+  contactCity?: string | null;
+  contactProvince?: string | null;
+  emailAlerts?: boolean | null;
+  marketingConsent?: boolean | null;
+  /**
+   * Ngwee. Customer is alerted when a balance falls below this.
+   */
+  lowBalanceThreshold?: number | null;
   createdBy?:
     | ({
         relationTo: 'admins';
@@ -675,6 +700,12 @@ export interface Account {
   owner: number | User;
   application?: (number | null) | Application;
   type?: ('Everyday' | 'Savings' | 'Business') | null;
+  nickname?: string | null;
+  /**
+   * Ngwee. Optional savings goal.
+   */
+  savingsTarget?: number | null;
+  targetDate?: string | null;
   currency?: string | null;
   /**
    * Approving the application sets this to approved. The first confirmed deposit makes it active.
@@ -716,7 +747,18 @@ export interface Transaction {
   reference: string;
   account: number | Account;
   owner: number | User;
-  type: 'deposit' | 'withdrawal' | 'transfer-in' | 'transfer-out' | 'adjustment';
+  type:
+    | 'deposit'
+    | 'withdrawal'
+    | 'transfer-in'
+    | 'transfer-out'
+    | 'own-transfer-in'
+    | 'own-transfer-out'
+    | 'payment'
+    | 'fee'
+    | 'refund'
+    | 'reversal'
+    | 'adjustment';
   direction: 'credit' | 'debit';
   /**
    * Ngwee (100 ngwee = K1).
@@ -726,6 +768,7 @@ export interface Transaction {
   narrative: string;
   counterpartyAccount?: string | null;
   counterpartyName?: string | null;
+  relatedReference?: string | null;
   groupId?: string | null;
   status?: 'posted' | null;
   createdBy?:
@@ -829,6 +872,244 @@ export interface WithdrawalRequest {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "notifications".
+ */
+export interface Notification {
+  id: number;
+  owner: number | User;
+  title: string;
+  body: string;
+  kind?: ('money' | 'security' | 'account' | 'card' | 'info') | null;
+  readAt?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "beneficiaries".
+ */
+export interface Beneficiary {
+  id: number;
+  owner: number | User;
+  name: string;
+  kind: 'manshya' | 'bank-account' | 'mobile-money';
+  /**
+   * Manshya account number, for Manshya beneficiaries.
+   */
+  accountNumber?: string | null;
+  /**
+   * Masked account holder name confirmed when the beneficiary was added.
+   */
+  holderName?: string | null;
+  /**
+   * Bank name and account number, or mobile money number, for external beneficiaries.
+   */
+  details?: string | null;
+  removedAt?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "bill-payments".
+ */
+export interface BillPayment {
+  id: number;
+  reference?: string | null;
+  account: number | Account;
+  owner: number | User;
+  category: 'electricity' | 'water' | 'internet' | 'school-fees' | 'retail' | 'other';
+  biller: string;
+  /**
+   * Meter number, account number, student number, phone number...
+   */
+  customerReference: string;
+  /**
+   * Ngwee (100 ngwee = K1).
+   */
+  amount: number;
+  amountKwacha?: string | null;
+  status?: ('pending' | 'paid' | 'failed') | null;
+  /**
+   * Visible to the customer. Required when marking failed.
+   */
+  staffNote?: string | null;
+  transaction?: (number | null) | Transaction;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "cards".
+ */
+export interface Card {
+  id: number;
+  reference?: string | null;
+  owner: number | User;
+  account: number | Account;
+  status?: ('requested' | 'issued' | 'active' | 'blocked' | 'lost' | 'cancelled') | null;
+  /**
+   * Last 4 digits of the issued card.
+   */
+  last4?: string | null;
+  /**
+   * MM/YY
+   */
+  expiry?: string | null;
+  onlineEnabled?: boolean | null;
+  internationalEnabled?: boolean | null;
+  /**
+   * Where and when the card will be collected or delivered. Visible to the customer.
+   */
+  deliveryNote?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "adjustments".
+ */
+export interface Adjustment {
+  id: number;
+  account: number | Account;
+  kind: 'fee' | 'refund' | 'reversal' | 'adjustment';
+  /**
+   * Fees always debit and refunds always credit. Choose for reversals and adjustments.
+   */
+  direction?: ('credit' | 'debit') | null;
+  amountKwacha: number;
+  /**
+   * Shown to the customer.
+   */
+  reason: string;
+  /**
+   * The transaction reference this reverses or refunds.
+   */
+  relatedReference?: string | null;
+  transaction?: (number | null) | Transaction;
+  createdBy?: (number | null) | Admin;
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "risk-flags".
+ */
+export interface RiskFlag {
+  id: number;
+  rule: 'large-transfer' | 'rapid-transfers' | 'large-withdrawal' | 'new-beneficiary-large-payment';
+  account: number | Account;
+  detail?: string | null;
+  transactionReference?: string | null;
+  status?: ('open' | 'cleared' | 'escalated') | null;
+  /**
+   * Internal. Record what you checked and why you cleared or escalated it.
+   */
+  note?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-kv".
  */
 export interface PayloadKv {
@@ -902,6 +1183,30 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'withdrawal-requests';
         value: number | WithdrawalRequest;
+      } | null)
+    | ({
+        relationTo: 'notifications';
+        value: number | Notification;
+      } | null)
+    | ({
+        relationTo: 'beneficiaries';
+        value: number | Beneficiary;
+      } | null)
+    | ({
+        relationTo: 'bill-payments';
+        value: number | BillPayment;
+      } | null)
+    | ({
+        relationTo: 'cards';
+        value: number | Card;
+      } | null)
+    | ({
+        relationTo: 'adjustments';
+        value: number | Adjustment;
+      } | null)
+    | ({
+        relationTo: 'risk-flags';
+        value: number | RiskFlag;
       } | null);
   globalSlug?: string | null;
   user:
@@ -992,6 +1297,7 @@ export interface PayloadLlmInstruction {
  * via the `definition` "admins_select".
  */
 export interface AdminsSelect<T extends boolean = true> {
+  role?: T;
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;
@@ -1091,6 +1397,12 @@ export interface UsersSelect<T extends boolean = true> {
   emailVerifiedAt?: T;
   phoneVerifiedAt?: T;
   verifiedPhone?: T;
+  contactAddress?: T;
+  contactCity?: T;
+  contactProvince?: T;
+  emailAlerts?: T;
+  marketingConsent?: T;
+  lowBalanceThreshold?: T;
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;
@@ -1229,6 +1541,9 @@ export interface AccountsSelect<T extends boolean = true> {
   owner?: T;
   application?: T;
   type?: T;
+  nickname?: T;
+  savingsTarget?: T;
+  targetDate?: T;
   currency?: T;
   status?: T;
   balance?: T;
@@ -1254,6 +1569,7 @@ export interface TransactionsSelect<T extends boolean = true> {
   narrative?: T;
   counterpartyAccount?: T;
   counterpartyName?: T;
+  relatedReference?: T;
   groupId?: T;
   status?: T;
   createdBy?: T;
@@ -1293,6 +1609,111 @@ export interface WithdrawalRequestsSelect<T extends boolean = true> {
   status?: T;
   staffNote?: T;
   transaction?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "notifications_select".
+ */
+export interface NotificationsSelect<T extends boolean = true> {
+  owner?: T;
+  title?: T;
+  body?: T;
+  kind?: T;
+  readAt?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "beneficiaries_select".
+ */
+export interface BeneficiariesSelect<T extends boolean = true> {
+  owner?: T;
+  name?: T;
+  kind?: T;
+  accountNumber?: T;
+  holderName?: T;
+  details?: T;
+  removedAt?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "bill-payments_select".
+ */
+export interface BillPaymentsSelect<T extends boolean = true> {
+  reference?: T;
+  account?: T;
+  owner?: T;
+  category?: T;
+  biller?: T;
+  customerReference?: T;
+  amount?: T;
+  amountKwacha?: T;
+  status?: T;
+  staffNote?: T;
+  transaction?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "cards_select".
+ */
+export interface CardsSelect<T extends boolean = true> {
+  reference?: T;
+  owner?: T;
+  account?: T;
+  status?: T;
+  last4?: T;
+  expiry?: T;
+  onlineEnabled?: T;
+  internationalEnabled?: T;
+  deliveryNote?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "adjustments_select".
+ */
+export interface AdjustmentsSelect<T extends boolean = true> {
+  account?: T;
+  kind?: T;
+  direction?: T;
+  amountKwacha?: T;
+  reason?: T;
+  relatedReference?: T;
+  transaction?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "risk-flags_select".
+ */
+export interface RiskFlagsSelect<T extends boolean = true> {
+  rule?: T;
+  account?: T;
+  detail?: T;
+  transactionReference?: T;
+  status?: T;
+  note?: T;
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;
@@ -1393,7 +1814,13 @@ export interface CollectionQueryWidget {
       | 'accounts'
       | 'transactions'
       | 'deposits'
-      | 'withdrawal-requests';
+      | 'withdrawal-requests'
+      | 'notifications'
+      | 'beneficiaries'
+      | 'bill-payments'
+      | 'cards'
+      | 'adjustments'
+      | 'risk-flags';
     where?:
       | {
           [k: string]: unknown;
@@ -1429,6 +1856,12 @@ export interface ActivityWidget {
           | 'transactions'
           | 'deposits'
           | 'withdrawal-requests'
+          | 'notifications'
+          | 'beneficiaries'
+          | 'bill-payments'
+          | 'cards'
+          | 'adjustments'
+          | 'risk-flags'
         )[]
       | null;
   };

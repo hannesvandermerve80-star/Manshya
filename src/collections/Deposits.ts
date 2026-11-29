@@ -1,5 +1,5 @@
 import { APIError, type CollectionConfig } from 'payload'
-import { noField, staff } from './banking-access'
+import { hasRole, noField } from './banking-access'
 import { postDeposit } from '../lib/ledger'
 import { notifyEmail } from '../lib/notify'
 import { formatMoney } from '../lib/money'
@@ -12,7 +12,7 @@ import { formatMoney } from '../lib/money'
 export const Deposits: CollectionConfig = {
   slug: 'deposits',
   admin: { group: 'Banking operations', useAsTitle: 'externalReference', defaultColumns: ['externalReference', 'account', 'amountKwacha', 'method', 'createdAt'] },
-  access: { create: staff, read: staff, update: () => false, delete: () => false },
+  access: { create: hasRole('teller', 'operations'), read: hasRole('teller', 'operations', 'compliance', 'support'), update: () => false, delete: () => false },
   hooks: {
     beforeChange: [async ({ data, operation, req }) => {
       if (operation !== 'create') return data

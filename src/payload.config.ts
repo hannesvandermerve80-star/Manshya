@@ -21,6 +21,12 @@ import { Accounts } from './collections/Accounts'
 import { Transactions } from './collections/Transactions'
 import { Deposits } from './collections/Deposits'
 import { WithdrawalRequests } from './collections/WithdrawalRequests'
+import { Notifications } from './collections/Notifications'
+import { Beneficiaries } from './collections/Beneficiaries'
+import { BillPayments } from './collections/BillPayments'
+import { Cards } from './collections/Cards'
+import { Adjustments } from './collections/Adjustments'
+import { RiskFlags } from './collections/RiskFlags'
 
 const filename = fileURLToPath(import.meta.url)
 const dirname = path.dirname(filename)
@@ -68,7 +74,7 @@ const baseConfig: Omit<Config, 'db' | 'editor' | 'secret'> = {
     fallbackLanguage: 'en',
     supportedLanguages: { 'en': adminLanguage },
   },
-  collections: [Admins, Media, Folders, Tags, Users, Applications, ApplicationDocuments, SupportRequests, OtpChallenges, Accounts, Transactions, Deposits, WithdrawalRequests],
+  collections: [Admins, Media, Folders, Tags, Users, Applications, ApplicationDocuments, SupportRequests, OtpChallenges, Accounts, Transactions, Deposits, WithdrawalRequests, Notifications, Beneficiaries, BillPayments, Cards, Adjustments, RiskFlags],
   typescript: {
     outputFile: path.resolve(dirname, 'payload-types.ts'),
   },

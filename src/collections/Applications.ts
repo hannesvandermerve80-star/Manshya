@@ -1,9 +1,10 @@
 import { randomInt } from 'node:crypto'
 import { APIError, type CollectionConfig } from 'payload'
-import { editableDraft, noField, ownerOrStaff, staff, staffField } from './banking-access'
+import { editableDraft, noField, ownerOrStaff, roleOf, staff, staffField } from './banking-access'
 import { validateApplication, type ApplicationValues } from '../lib/application-validation'
 import { generateAccountNumber } from '../lib/ledger'
 import { notifyEmail } from '../lib/notify'
+import { addNotification } from '../lib/alerts'
 
 export const Applications: CollectionConfig = {
   slug: 'applications',
@@ -27,6 +28,7 @@ export const Applications: CollectionConfig = {
       const next = doc.status === 'approved' && account.status === 'pending-approval' ? 'approved' : doc.status === 'declined' && account.status === 'pending-approval' ? 'declined' : null
       if (next) {
         await req.payload.update({ collection: 'accounts', id: account.id, data: { status: next }, overrideAccess: true, req, depth: 0, context: { ledger: true } })
+        await addNotification(req.payload, req, owner, next === 'approved' ? 'Account approved' : 'Application update', next === 'approved' ? `Your account ${account.accountNumber} is approved. Make your first deposit to activate it.` : 'We could not approve your application. Call +260 955 548 500 for details.', 'account')
         const user = await req.payload.findByID({ collection: 'users', id: owner, depth: 0, overrideAccess: true, req })
         if (user.email) void notifyEmail(user.email, next === 'approved' ? 'Manshya: your account is approved' : 'Manshya: update on your application', next === 'approved'
           ? `Good news: your application was approved. Your account number is ${account.accountNumber}. Make your first deposit to activate it, then sign in to use your account.`
@@ -43,6 +45,7 @@ export const Applications: CollectionConfig = {
       }
       const merged = { ...originalDoc, ...data }
       const submit = req.context.submitApplication === true
+      if (req.user?.collection === 'admins' && data.status && data.status !== originalDoc?.status && !['super-admin', 'operations'].includes(roleOf(req) ?? '')) throw new APIError('Your role cannot change an application’s status.', 403)
       if (req.user?.collection === 'admins' && data.status === 'approved' && originalDoc?.status !== 'approved') {
         const ownerId = typeof originalDoc.owner === 'object' ? originalDoc.owner.id : originalDoc.owner
         const owner = await req.payload.findByID({ collection: 'users', id: ownerId, depth: 0, overrideAccess: true, req })
