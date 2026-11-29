@@ -165,6 +165,11 @@ export interface Config {
     applications: Application;
     'application-documents': ApplicationDocument;
     'support-requests': SupportRequest;
+    'otp-challenges': OtpChallenge;
+    accounts: Account;
+    transactions: Transaction;
+    deposits: Deposit;
+    'withdrawal-requests': WithdrawalRequest;
     'payload-kv': PayloadKv;
     'payload-locked-documents': PayloadLockedDocument;
     'payload-preferences': PayloadPreference;
@@ -181,6 +186,11 @@ export interface Config {
     applications: ApplicationsSelect<false> | ApplicationsSelect<true>;
     'application-documents': ApplicationDocumentsSelect<false> | ApplicationDocumentsSelect<true>;
     'support-requests': SupportRequestsSelect<false> | SupportRequestsSelect<true>;
+    'otp-challenges': OtpChallengesSelect<false> | OtpChallengesSelect<true>;
+    accounts: AccountsSelect<false> | AccountsSelect<true>;
+    transactions: TransactionsSelect<false> | TransactionsSelect<true>;
+    deposits: DepositsSelect<false> | DepositsSelect<true>;
+    'withdrawal-requests': WithdrawalRequestsSelect<false> | WithdrawalRequestsSelect<true>;
     'payload-kv': PayloadKvSelect<false> | PayloadKvSelect<true>;
     'payload-locked-documents': PayloadLockedDocumentsSelect<false> | PayloadLockedDocumentsSelect<true>;
     'payload-preferences': PayloadPreferencesSelect<false> | PayloadPreferencesSelect<true>;
@@ -307,6 +317,9 @@ export interface Admin {
 export interface User {
   id: number;
   name: string;
+  emailVerifiedAt?: string | null;
+  phoneVerifiedAt?: string | null;
+  verifiedPhone?: string | null;
   createdBy?:
     | ({
         relationTo: 'admins';
@@ -534,7 +547,7 @@ export interface ApplicationDocument {
   id: number;
   owner: number | User;
   application: number | Application;
-  kind: 'identity' | 'address' | 'supporting';
+  kind: 'identity' | 'address' | 'supporting' | 'selfie';
   createdBy?:
     | ({
         relationTo: 'admins';
@@ -620,6 +633,202 @@ export interface SupportRequest {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "otp-challenges".
+ */
+export interface OtpChallenge {
+  id: number;
+  user: number | User;
+  channel: 'email' | 'phone';
+  destination: string;
+  codeHash: string;
+  expiresAt: string;
+  attempts?: number | null;
+  consumedAt?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "accounts".
+ */
+export interface Account {
+  id: number;
+  accountNumber: string;
+  owner: number | User;
+  application?: (number | null) | Application;
+  type?: ('Everyday' | 'Savings' | 'Business') | null;
+  currency?: string | null;
+  /**
+   * Approving the application sets this to approved. The first confirmed deposit makes it active.
+   */
+  status?: ('pending-approval' | 'approved' | 'active' | 'frozen' | 'closed' | 'declined') | null;
+  /**
+   * In ngwee (100 ngwee = K1). Changed only by ledger postings.
+   */
+  balance?: number | null;
+  balanceDisplay?: string | null;
+  activatedAt?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "transactions".
+ */
+export interface Transaction {
+  id: number;
+  reference: string;
+  account: number | Account;
+  owner: number | User;
+  type: 'deposit' | 'withdrawal' | 'transfer-in' | 'transfer-out' | 'adjustment';
+  direction: 'credit' | 'debit';
+  /**
+   * Ngwee (100 ngwee = K1).
+   */
+  amount: number;
+  balanceAfter: number;
+  narrative: string;
+  counterpartyAccount?: string | null;
+  counterpartyName?: string | null;
+  groupId?: string | null;
+  status?: 'posted' | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "deposits".
+ */
+export interface Deposit {
+  id: number;
+  account: number | Account;
+  /**
+   * Amount received, in kwacha (for example 1250.50).
+   */
+  amountKwacha: number;
+  method: 'bank-transfer' | 'mobile-money' | 'cash' | 'cheque';
+  /**
+   * The bank, mobile money or receipt reference. Must be unique.
+   */
+  externalReference: string;
+  receivedAt?: string | null;
+  note?: string | null;
+  transaction?: (number | null) | Transaction;
+  createdBy?: (number | null) | Admin;
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "withdrawal-requests".
+ */
+export interface WithdrawalRequest {
+  id: number;
+  reference?: string | null;
+  account: number | Account;
+  owner: number | User;
+  /**
+   * Ngwee (100 ngwee = K1).
+   */
+  amount: number;
+  amountKwacha?: string | null;
+  payoutMethod: 'bank-account' | 'mobile-money';
+  /**
+   * Where to send the money.
+   */
+  payoutDetails: string;
+  status?: ('pending' | 'paid' | 'rejected') | null;
+  /**
+   * Visible to the customer. Required when rejecting.
+   */
+  staffNote?: string | null;
+  transaction?: (number | null) | Transaction;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-kv".
  */
 export interface PayloadKv {
@@ -673,6 +882,26 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'support-requests';
         value: number | SupportRequest;
+      } | null)
+    | ({
+        relationTo: 'otp-challenges';
+        value: number | OtpChallenge;
+      } | null)
+    | ({
+        relationTo: 'accounts';
+        value: number | Account;
+      } | null)
+    | ({
+        relationTo: 'transactions';
+        value: number | Transaction;
+      } | null)
+    | ({
+        relationTo: 'deposits';
+        value: number | Deposit;
+      } | null)
+    | ({
+        relationTo: 'withdrawal-requests';
+        value: number | WithdrawalRequest;
       } | null);
   globalSlug?: string | null;
   user:
@@ -859,6 +1088,9 @@ export interface TagsSelect<T extends boolean = true> {
  */
 export interface UsersSelect<T extends boolean = true> {
   name?: T;
+  emailVerifiedAt?: T;
+  phoneVerifiedAt?: T;
+  verifiedPhone?: T;
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;
@@ -973,6 +1205,101 @@ export interface SupportRequestsSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "otp-challenges_select".
+ */
+export interface OtpChallengesSelect<T extends boolean = true> {
+  user?: T;
+  channel?: T;
+  destination?: T;
+  codeHash?: T;
+  expiresAt?: T;
+  attempts?: T;
+  consumedAt?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "accounts_select".
+ */
+export interface AccountsSelect<T extends boolean = true> {
+  accountNumber?: T;
+  owner?: T;
+  application?: T;
+  type?: T;
+  currency?: T;
+  status?: T;
+  balance?: T;
+  balanceDisplay?: T;
+  activatedAt?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "transactions_select".
+ */
+export interface TransactionsSelect<T extends boolean = true> {
+  reference?: T;
+  account?: T;
+  owner?: T;
+  type?: T;
+  direction?: T;
+  amount?: T;
+  balanceAfter?: T;
+  narrative?: T;
+  counterpartyAccount?: T;
+  counterpartyName?: T;
+  groupId?: T;
+  status?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "deposits_select".
+ */
+export interface DepositsSelect<T extends boolean = true> {
+  account?: T;
+  amountKwacha?: T;
+  method?: T;
+  externalReference?: T;
+  receivedAt?: T;
+  note?: T;
+  transaction?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "withdrawal-requests_select".
+ */
+export interface WithdrawalRequestsSelect<T extends boolean = true> {
+  reference?: T;
+  account?: T;
+  owner?: T;
+  amount?: T;
+  amountKwacha?: T;
+  payoutMethod?: T;
+  payoutDetails?: T;
+  status?: T;
+  staffNote?: T;
+  transaction?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-kv_select".
  */
 export interface PayloadKvSelect<T extends boolean = true> {
@@ -1055,7 +1382,18 @@ export interface CollectionQueryWidget {
   data?: {
     title?: string | null;
     relatedCollection:
-      'admins' | 'media' | 'folders' | 'tags' | 'users' | 'applications' | 'application-documents' | 'support-requests';
+      | 'admins'
+      | 'media'
+      | 'folders'
+      | 'tags'
+      | 'users'
+      | 'applications'
+      | 'application-documents'
+      | 'support-requests'
+      | 'accounts'
+      | 'transactions'
+      | 'deposits'
+      | 'withdrawal-requests';
     where?:
       | {
           [k: string]: unknown;
@@ -1087,6 +1425,10 @@ export interface ActivityWidget {
           | 'applications'
           | 'application-documents'
           | 'support-requests'
+          | 'accounts'
+          | 'transactions'
+          | 'deposits'
+          | 'withdrawal-requests'
         )[]
       | null;
   };

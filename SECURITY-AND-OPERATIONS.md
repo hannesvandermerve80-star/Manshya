@@ -105,3 +105,21 @@ After changing collections, run `pnpm payload migrate:create <name>` and commit 
    `UPLOAD_DIR=/data/uploads`, and `NEXT_PUBLIC_SITE_URL=https://<your-domain>` (set before the build; it is inlined at build time).
 3. Generate a public domain under Settings → Networking, deploy, then create the first admin at `/admin`.
 SQLite means one replica only; use a hosted database before scaling out.
+
+## Accounts, ledger and verification
+
+**Customer journey:** sign up, application, document upload, email and phone one-time codes, selfie, submit.
+Submitting generates a 12-digit account number (`10` + 9 digits + Luhn check digit) with status `pending-approval`.
+
+**Staff journey (Admin panel, group "Banking operations"):**
+1. Review the application, documents and selfie. Setting the application to `approved` is refused unless the email and phone are verified and a selfie exists. Approval sets the account to `approved` and emails the customer.
+2. When the customer's first payment arrives (bank transfer, mobile money, cash), create a record under **Deposits** with the account, amount in kwacha and the bank's own reference. This credits the ledger and makes the account `active`. The reference must be unique, so one payment cannot be credited twice.
+3. **Withdrawal requests:** pay the customer outside the system, then set the request to `paid`. That posts the debit. Use `rejected` with a note to decline.
+
+**Ledger rules:** balances are whole ngwee. `transactions` rows are immutable (no edit, no delete); corrections are new rows. Balances change only through `src/lib/ledger.ts`. Staff cannot edit a balance or force an account to `active`.
+
+**Licence switch:** `BANKING_LIVE` must be `true` for deposits, transfers, withdrawals and recipient lookups. Leave it `false` until the Bank of Zambia licence is granted. When you switch it on, update the "licence registration in progress" notices on the site.
+
+**Variables to set in Railway:** `BANKING_LIVE`, `RESEND_API_KEY`, `EMAIL_FROM`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` (or `TWILIO_MESSAGING_SERVICE_SID`), optionally `DEPOSIT_INSTRUCTIONS`, `TRANSFER_LIMIT_ZMW`, `TRANSFER_DAILY_LIMIT_ZMW`. Without the email and SMS keys, verification codes cannot be sent and applications cannot be submitted.
+
+**Known limits:** payments are serialised by an in-process lock, which is correct for one instance on one SQLite volume. Moving to several instances needs row-level locking. Transfers are between Manshya accounts only; payments to other banks and mobile money need a payment provider. Selfies are compared by staff, not by automated face matching or liveness detection. Back up the `/data` volume regularly: it holds the ledger.

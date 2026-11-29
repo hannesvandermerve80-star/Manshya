@@ -40,6 +40,6 @@ export const ApplicationDocuments: CollectionConfig = {
   fields: [
     { name: 'owner', type: 'relationship', relationTo: 'users', required: true, index: true, access: { create: noField, update: noField } },
     { name: 'application', type: 'relationship', relationTo: 'applications', required: true, index: true, access: { update: noField } },
-    { name: 'kind', type: 'select', required: true, options: ['identity', 'address', 'supporting'] },
+    { name: 'kind', type: 'select', required: true, options: ['identity', 'address', 'supporting', 'selfie'] },
   ],
 }

@@ -2,6 +2,8 @@ import { randomInt } from 'node:crypto'
 import { APIError, type CollectionConfig } from 'payload'
 import { editableDraft, noField, ownerOrStaff, staff, staffField } from './banking-access'
 import { validateApplication, type ApplicationValues } from '../lib/application-validation'
+import { generateAccountNumber } from '../lib/ledger'
+import { notifyEmail } from '../lib/notify'
 
 export const Applications: CollectionConfig = {
   slug: 'applications',
@@ -11,6 +13,27 @@ export const Applications: CollectionConfig = {
     read: ownerOrStaff, update: editableDraft, delete: staff,
   },
   hooks: {
+    afterChange: [async ({ doc, previousDoc, req }) => {
+      const owner = typeof doc.owner === 'object' ? doc.owner.id : doc.owner
+      const existing = await req.payload.find({ collection: 'accounts', where: { application: { equals: doc.id } }, limit: 1, depth: 0, overrideAccess: true, req })
+      let account = existing.docs[0]
+      if (!account && doc.status !== 'draft' && doc.status !== 'needs-information' && doc.status !== 'declined') {
+        account = await req.payload.create({
+          collection: 'accounts', overrideAccess: true, req, depth: 0,
+          data: { accountNumber: await generateAccountNumber(req.payload, req), owner, application: doc.id, type: doc.accountType ?? 'Everyday', status: 'pending-approval' },
+        })
+      }
+      if (!account || previousDoc?.status === doc.status) return doc
+      const next = doc.status === 'approved' && account.status === 'pending-approval' ? 'approved' : doc.status === 'declined' && account.status === 'pending-approval' ? 'declined' : null
+      if (next) {
+        await req.payload.update({ collection: 'accounts', id: account.id, data: { status: next }, overrideAccess: true, req, depth: 0, context: { ledger: true } })
+        const user = await req.payload.findByID({ collection: 'users', id: owner, depth: 0, overrideAccess: true, req })
+        if (user.email) void notifyEmail(user.email, next === 'approved' ? 'Manshya: your account is approved' : 'Manshya: update on your application', next === 'approved'
+          ? `Good news: your application was approved. Your account number is ${account.accountNumber}. Make your first deposit to activate it, then sign in to use your account.`
+          : 'We could not approve your application. Sign in or call +260 955 548 500 for details.')
+      }
+      return doc
+    }],
     beforeValidate: [async ({ data, operation, originalDoc, req }) => {
       if (!data) return data
       if (operation === 'create') {
@@ -20,6 +43,13 @@ export const Applications: CollectionConfig = {
       }
       const merged = { ...originalDoc, ...data }
       const submit = req.context.submitApplication === true
+      if (req.user?.collection === 'admins' && data.status === 'approved' && originalDoc?.status !== 'approved') {
+        const ownerId = typeof originalDoc.owner === 'object' ? originalDoc.owner.id : originalDoc.owner
+        const owner = await req.payload.findByID({ collection: 'users', id: ownerId, depth: 0, overrideAccess: true, req })
+        if (!owner.emailVerifiedAt || !owner.phoneVerifiedAt) throw new APIError('Do not approve: the applicant has not verified both their email and phone number.', 400)
+        const selfies = await req.payload.count({ collection: 'application-documents', where: { and: [{ application: { equals: originalDoc.id } }, { kind: { equals: 'selfie' } }] }, overrideAccess: true, req })
+        if (!selfies.totalDocs) throw new APIError('Do not approve: no selfie has been uploaded.', 400)
+      }
       const errors = validateApplication(merged as ApplicationValues, submit)
       if (Object.keys(errors).length) throw new APIError(Object.values(errors)[0], 400)
       if (submit) {
@@ -27,6 +57,12 @@ export const Applications: CollectionConfig = {
         const docs = await req.payload.find({ collection: 'application-documents', overrideAccess: false, user: req.user, req, depth: 0, limit: 20, where: { application: { equals: originalDoc.id } } })
         const kinds = docs.docs.map(d => d.kind)
         if (!kinds.includes('identity') || !kinds.includes('address')) throw new APIError('Upload your identity document and proof of address before submitting.', 400)
+        if (!kinds.includes('selfie')) throw new APIError('Take a selfie before submitting.', 400)
+        if (!req.user) throw new APIError('Sign in as an applicant.', 403)
+        const owner = await req.payload.findByID({ collection: 'users', id: req.user.id, depth: 0, overrideAccess: true, req })
+        if (!owner.emailVerifiedAt) throw new APIError('Confirm your email address with the code we send you before submitting.', 400)
+        const phone = String(merged.phone ?? '').replace(/[ ()-]/g, '')
+        if (!owner.phoneVerifiedAt || owner.verifiedPhone !== phone) throw new APIError('Confirm your phone number with the code we send you before submitting.', 400)
         data.status = 'submitted'
         data.submittedAt = new Date().toISOString()
         data.demoAccountNumber = originalDoc.demoAccountNumber || `MSH-${randomInt(1000000000, 10000000000)}`

@@ -1,9 +1,15 @@
 import * as migration_20261128_132249_initial from './20261128_132249_initial';
+import * as migration_20261129_033757_banking_ledger from './20261129_033757_banking_ledger';
 
 export const migrations = [
   {
     up: migration_20261128_132249_initial.up,
     down: migration_20261128_132249_initial.down,
-    name: '20261128_132249_initial'
+    name: '20261128_132249_initial',
+  },
+  {
+    up: migration_20261129_033757_banking_ledger.up,
+    down: migration_20261129_033757_banking_ledger.down,
+    name: '20261129_033757_banking_ledger'
   },
 ];
