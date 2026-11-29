@@ -29,7 +29,7 @@ export const Applications: CollectionConfig = {
         if (!kinds.includes('identity') || !kinds.includes('address')) throw new APIError('Upload your identity document and proof of address before submitting.', 400)
         data.status = 'submitted'
         data.submittedAt = new Date().toISOString()
-        data.demoAccountNumber = originalDoc.demoAccountNumber || `DEMO-${randomInt(1000000000, 10000000000)}`
+        data.demoAccountNumber = originalDoc.demoAccountNumber || `MSH-${randomInt(1000000000, 10000000000)}`
       }
       return data
     }],
@@ -37,7 +37,7 @@ export const Applications: CollectionConfig = {
   fields: [
     { name: 'owner', type: 'relationship', relationTo: 'users', required: true, unique: true, index: true, access: { create: noField, update: noField } },
     { name: 'status', type: 'select', defaultValue: 'draft', options: ['draft', 'submitted', 'under-review', 'needs-information', 'approved', 'declined'], access: { create: noField, update: staffField } },
-    { name: 'demoAccountNumber', type: 'text', unique: true, index: true, access: { create: noField, update: noField }, admin: { readOnly: true, description: 'Prototype identifier only. Not a real bank account.' } },
+    { name: 'demoAccountNumber', type: 'text', unique: true, index: true, access: { create: noField, update: noField }, admin: { readOnly: true, description: 'Application reference. This is not a bank account number.' } },
     { name: 'submittedAt', type: 'date', access: { create: noField, update: noField }, admin: { readOnly: true } },
     { name: 'accountType', type: 'select', options: ['Everyday', 'Savings', 'Business'], defaultValue: 'Everyday' },
     ...['fullName', 'phone', 'birthDate', 'nationality', 'idNumber', 'address', 'city', 'province', 'employment', 'sourceOfFunds'].map(name => ({ name, type: 'text' as const, maxLength: 250 })),

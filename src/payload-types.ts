@@ -481,7 +481,7 @@ export interface Application {
   owner: number | User;
   status?: ('draft' | 'submitted' | 'under-review' | 'needs-information' | 'approved' | 'declined') | null;
   /**
-   * Prototype identifier only. Not a real bank account.
+   * Application reference. This is not a bank account number.
    */
   demoAccountNumber?: string | null;
   submittedAt?: string | null;

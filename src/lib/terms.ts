@@ -150,7 +150,7 @@ export const termsSections: TermsSection[] = [
       'We keep your personal data secure and only for as long as we need it, including for any period the law requires us to keep records.',
       'We may share your information with service providers working for us under contract, with regulators and authorities such as the Bank of Zambia, the Financial Intelligence Centre, the Zambia Revenue Authority and the courts, with credit reference agencies, and with other companies in our group, in each case only as the law permits. We will transfer personal data outside Zambia only as the Act allows.',
       'We keep information about your affairs confidential. We disclose it only where you agree, where the law requires or permits it, or where it is otherwise lawful to do so.',
-      'We use essential cookies to run the Services and optional cookies only with your choice. You can change your cookie choices at any time.',
+      'We use one essential cookie to keep you signed in, and no advertising or tracking cookies. We will ask for your consent before using any optional cookie. See our Cookie Notice at /cookies and our Privacy Notice at /privacy, which also explains how we handle your personal data in more detail.',
     ],
   },
   {
