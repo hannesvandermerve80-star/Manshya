@@ -1,5 +1,5 @@
 'use client'
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import Link from 'next/link'
 import { formatMoney } from '@/lib/money'
 import { api, Banner, card, Field, PasswordField, primary, Row, secondary, when } from './banking-ui'
@@ -16,7 +16,31 @@ const noFilters: Filters = { type: '', q: '', min: '', max: '', from: '', to: ''
 const labels: Record<string, string> = { deposit: 'Deposit', withdrawal: 'Withdrawal', 'transfer-in': 'Received', 'transfer-out': 'Sent', 'own-transfer-in': 'Moved in', 'own-transfer-out': 'Moved out', payment: 'Bill payment', fee: 'Fee', refund: 'Refund', reversal: 'Reversal' }
 const statusText: Record<string, string> = { 'pending-approval': 'Pending approval', approved: 'Approved. Awaiting first deposit', active: 'Active', frozen: 'Frozen', closed: 'Closed', declined: 'Declined' }
 const accountName = (a: { type: string; nickname?: string | null }) => a.nickname || `${a.type} account`
-const tabs = ['Transactions', 'Send money', 'Receive money', 'Withdraw', 'Pay bills', 'Savings', 'Card', 'Beneficiaries', 'Statements', 'Notifications', 'Settings']
+const tabs = ['Transactions', 'Send money', 'Send cash', 'Receive money', 'Withdraw', 'Pay bills', 'Savings', 'Card', 'Beneficiaries', 'Statements', 'Notifications', 'Settings']
+
+/** Before we are licensed every money service is shown in full but cannot be used. The server refuses these requests as well. */
+function Locked({ locked, children }: { locked: boolean; children: ReactNode }) {
+  if (!locked) return <>{children}</>
+  return <div className="space-y-4"><Banner>This service opens as soon as the Bank of Zambia grants our banking licence. You can see exactly how it will work now, but it cannot be used until then.</Banner><fieldset disabled className="min-w-0 space-y-6 border-0 p-0 opacity-70">{children}</fieldset></div>
+}
+
+function SendCash({ account, onDone }: { account: Account; onDone: () => Promise<void> }) {
+  const [phone, setPhone] = useState(''), [amount, setAmount] = useState(''), [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [errors, setErrors] = useState<Record<string, string>>({}), [done, setDone] = useState('')
+  async function submit(e: FormEvent) {
+    e.preventDefault(); setBusy(true); setError(''); setErrors({}); setDone('')
+    try { const r = await api<{ message: string }>('withdraw', { fromAccountNumber: account.accountNumber, amount, payoutMethod: 'mobile-money', payoutDetails: `Cash send to ${phone.replace(/[ ()-]/g, '')}`, password }); setDone(r.message); setPhone(''); setAmount(''); setPassword(''); await onDone() }
+    catch (er) { setError(er instanceof Error ? er.message : 'Request failed.'); setErrors((er as { errors?: Record<string, string> }).errors ?? {}) } finally { setBusy(false) }
+  }
+  return <form onSubmit={submit} className={`${card} space-y-5`} noValidate>
+    <h2 className="text-2xl font-semibold">Send cash</h2>
+    <p className="text-sm leading-6 text-[var(--muted)]">Send cash to anyone with a mobile number, even if they do not bank with us. They collect it in cash and we confirm the payout to you here. Your balance is reduced when we pay it out.</p>
+    {done && <Banner tone="ok">{done}</Banner>}{error && <Banner tone="error">{error}</Banner>}
+    <div className="grid gap-5 sm:grid-cols-2"><Field id="sc-phone" label="Recipient mobile number" value={phone} onChange={setPhone} error={errors.payoutDetails} placeholder="+260…" inputMode="text" maxLength={16} /><Field id="sc-amount" label="Amount (K)" value={amount} onChange={setAmount} error={errors.amount} inputMode="decimal" placeholder="0.00" /></div>
+    <PasswordField id="sc-password" value={password} onChange={setPassword} error={errors.password} />
+    <button type="submit" className={primary} disabled={busy || !/^\+260[0-9]{9}$/.test(phone.replace(/[ ()-]/g, '')) || !amount || !password}>{busy ? 'Sending request…' : `Send ${amount ? `K ${amount}` : 'cash'}`}</button>
+  </form>
+}
 
 export default function AccountDashboard() {
   const [data, setData] = useState<Data | null>(null), [error, setError] = useState(''), [view, setView] = useState('Transactions'), [filters, setFilters] = useState<Filters>(noFilters), [page, setPage] = useState(1), [current, setCurrent] = useState(''), [unread, setUnread] = useState(0)
@@ -32,7 +56,7 @@ export default function AccountDashboard() {
   if (!data) return <div role="status" className={card}>Loading your account…</div>
   const { account } = data
   if (!account) return <div className={card}><h2 className="text-2xl font-semibold">Open your account</h2><p className="mt-3 text-sm leading-6 text-[var(--muted)]">You do not have an account yet. Start your application and your account number is generated when you submit it.</p><Link href="/apply" className={`${primary} mt-5`}>Start your application</Link></div>
-  const active = account.status === 'active', isSavings = account.type === 'Savings'
+  const active = account.status === 'active', opened = active || account.status === 'approved', isSavings = account.type === 'Savings'
   const pick = async (number: string) => { setCurrent(number); setPage(1); setFilters(noFilters); setView('Transactions') }
   const refresh = async (open?: string) => { if (open) await pick(open); else await load(); void loadUnread() }
   return <div className="space-y-6">
@@ -51,17 +75,18 @@ export default function AccountDashboard() {
       <p className="mt-3 text-sm leading-6 text-[var(--muted)]">Your application is approved. Your account becomes active when we confirm your first deposit. Use your account number <b className="text-[var(--text)]">{account.accountNumber}</b> as the payment reference.</p>
       <p className="mt-3 text-sm leading-6">{data.depositInstructions ?? 'Call +260 955 548 500 for our deposit details and we will confirm them with you.'}</p></div>}
     {['frozen', 'closed', 'declined'].includes(account.status) && <Banner tone="error">This account is {account.status}. Call +260 955 548 500 for help.</Banner>}
-    {active && <>
+    {opened && <>
       <div className="flex flex-wrap gap-2" role="tablist" aria-label="Account actions">{tabs.map(x => <button key={x} role="tab" aria-selected={view === x} onClick={() => setView(x)} className={`min-h-11 rounded-xl px-4 text-sm font-semibold ${view === x ? 'bg-[#14C38E] text-[#0B1F3A]' : 'border border-[var(--line)] bg-[var(--surface)]'}`}>{x}{x === 'Notifications' && unread > 0 ? <span className="ml-2 rounded-full bg-[#0B1F3A] px-2 py-0.5 text-xs text-white" aria-label={`${unread} unread`}>{unread}</span> : null}</button>)}</div>
       {view === 'Transactions' && <Transactions data={data} filters={filters} setFilters={f => { setFilters(f); setPage(1) }} page={page} setPage={setPage} />}
-      {view === 'Send money' && <SendMoney data={data} account={account} onDone={refresh} />}
-      {view === 'Receive money' && <div className={card}><h2 className="text-2xl font-semibold">Receive money</h2><p className="mt-3 text-sm leading-6 text-[var(--muted)]">Give these details to anyone who wants to pay you. Transfers from other Manshya customers arrive instantly and show in your transactions.</p>
+      {view === 'Send money' && <Locked locked={!data.live}><SendMoney data={data} account={account} onDone={refresh} /></Locked>}
+      {view === 'Send cash' && (isSavings ? <Banner>Cash is sent from your everyday account. Move money out of savings first.</Banner> : <Locked locked={!data.live}><SendCash account={account} onDone={refresh} /></Locked>)}
+      {view === 'Receive money' && <Locked locked={!data.live}><div className={card}><h2 className="text-2xl font-semibold">Receive money</h2><p className="mt-3 text-sm leading-6 text-[var(--muted)]">Give these details to anyone who wants to pay you. Transfers from other Manshya customers arrive instantly and show in your transactions.</p>
         <dl className="mt-5 divide-y divide-[var(--line)] rounded-xl border border-[var(--line)] px-5"><Row label="Bank">Manshya Bank Ltd</Row><Row label="Account number"><span className="font-mono">{account.accountNumber}</span></Row><Row label="Account type">{account.type}</Row><Row label="Currency">Zambian kwacha (ZMW)</Row></dl>
-        <p className="mt-4 text-sm leading-6 text-[var(--muted)]">To add money from another bank or mobile money, pay using your account number as the reference. {data.depositInstructions ?? 'Call +260 955 548 500 for our deposit details.'} Deposits show here once we confirm them.</p></div>}
-      {view === 'Withdraw' && (isSavings ? <Banner>Withdrawals are paid from your everyday account. Move money out of savings first, from Send money.</Banner> : <Withdraw data={data} account={account} onDone={refresh} />)}
-      {view === 'Pay bills' && (isSavings ? <Banner>Bills are paid from your everyday account. Move money out of savings first, from Send money.</Banner> : <Bills account={account} onDone={refresh} />)}
-      {view === 'Savings' && <Savings accounts={data.accounts} onDone={refresh} />}
-      {view === 'Card' && <Cards account={account} />}
+        <p className="mt-4 text-sm leading-6 text-[var(--muted)]">To add money from another bank or mobile money, pay using your account number as the reference. {data.depositInstructions ?? 'Call +260 955 548 500 for our deposit details.'} Deposits show here once we confirm them.</p></div></Locked>}
+      {view === 'Withdraw' && (isSavings ? <Banner>Withdrawals are paid from your everyday account. Move money out of savings first, from Send money.</Banner> : <Locked locked={!data.live}><Withdraw data={data} account={account} onDone={refresh} /></Locked>)}
+      {view === 'Pay bills' && (isSavings ? <Banner>Bills are paid from your everyday account. Move money out of savings first, from Send money.</Banner> : <Locked locked={!data.live}><Bills account={account} onDone={refresh} /></Locked>)}
+      {view === 'Savings' && <Locked locked={!data.live}><Savings accounts={data.accounts} onDone={refresh} /></Locked>}
+      {view === 'Card' && <Locked locked={!data.live}><Cards account={account} /></Locked>}
       {view === 'Beneficiaries' && <Beneficiaries />}
       {view === 'Statements' && <Statements account={account} />}
       {view === 'Notifications' && <Notifications onRead={loadUnread} />}
