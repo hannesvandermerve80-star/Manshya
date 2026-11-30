@@ -190,3 +190,91 @@
 .figma-bypass-link:focus {
   transform: translateY(0);
 }
+
+/* ===================== Premium motion system (homepage) =====================
+   Everything is visible by default. Hidden start states only apply while <html> has
+   .mx-motion, which is added only when motion is allowed and removed if GSAP fails. */
+.mx-line { display: block; overflow: hidden; padding-bottom: .14em; margin-bottom: -.14em; }
+.mx-line-in { display: block; will-change: transform; }
+html.mx-motion .mx-line-in { transform: translateY(115%); }
+html.mx-motion [data-reveal], html.mx-motion [data-hero-text], html.mx-motion [data-hero-stage] { opacity: 0; }
+html.mx-motion [data-footer-word] span { opacity: 0; }
+html.mx-motion [data-inview]:not(.is-in) [data-chart-line] { stroke-dasharray: 1; stroke-dashoffset: 1; }
+html.mx-motion [data-inview]:not(.is-in) [data-chart-out] { opacity: 0; }
+[data-inview].is-in [data-chart-line] { stroke-dasharray: 1; animation: mx-line 1.8s cubic-bezier(.4, 0, .2, 1) forwards; }
+[data-inview].is-in [data-chart-out] { animation: mx-fade 1.4s .6s both; }
+@keyframes mx-line { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes mx-fade { from { opacity: 0; } to { opacity: 1; } }
+
+/* Hero: layered, slowly drifting gradients */
+.mx-hero-bg { background-image: radial-gradient(60% 70% at 85% 20%, rgba(20,195,142,.20), transparent 60%), radial-gradient(50% 60% at 10% 90%, rgba(23,64,106,.14), transparent 60%), radial-gradient(40% 40% at 50% 0%, rgba(255,255,255,.6), transparent 70%); background-size: 140% 140%; }
+[data-theme='dark'] .mx-hero-bg { background-image: radial-gradient(60% 70% at 85% 20%, rgba(20,195,142,.22), transparent 60%), radial-gradient(50% 60% at 10% 90%, rgba(53,120,200,.16), transparent 60%); }
+.mx-halo { background: radial-gradient(circle, rgba(20,195,142,.34), rgba(20,195,142,0) 68%); filter: blur(6px); }
+.mx-grid-bg { background-image: linear-gradient(rgba(53,214,162,.10) 1px, transparent 1px), linear-gradient(90deg, rgba(53,214,162,.10) 1px, transparent 1px); background-size: 34px 34px; -webkit-mask-image: radial-gradient(70% 70% at 50% 50%, #000, transparent); mask-image: radial-gradient(70% 70% at 50% 50%, #000, transparent); }
+
+/* Section-to-section transitions */
+.mx-section-sand, .mx-section-dark { position: relative; }
+.mx-section-sand::before, .mx-section-dark::before { content: ''; position: absolute; inset: 0 0 auto 0; height: 72px; background: linear-gradient(var(--bg), transparent); pointer-events: none; opacity: .75; }
+
+/* Interactive tilt with glare */
+.mx-tilt { transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)); transition: transform .25s ease-out, box-shadow .3s, border-color .2s; will-change: transform; }
+.mx-tilt:hover { box-shadow: 0 24px 50px -22px rgba(11,31,58,.35); }
+.mx-glare { position: absolute; inset: 0; z-index: 1; pointer-events: none; opacity: 0; transition: opacity .3s; background: radial-gradient(240px circle at var(--mx, 50%) var(--my, 50%), rgba(255,255,255,.55), transparent 60%); mix-blend-mode: soft-light; }
+.mx-tilt:hover .mx-glare { opacity: 1; }
+.mx-art-box { transition: transform .5s cubic-bezier(.16,1,.3,1); }
+.group:hover .mx-art-box { transform: translateY(-4px) scale(1.03); }
+
+/* Dashboard captions: a static list by default, a cross-fading stack while the pinned story runs on large screens */
+.mx-caption + .mx-caption { margin-top: 18px; }
+@media (min-width: 1024px) { html.mx-ready .mx-captions { min-height: 96px; } html.mx-ready .mx-caption { grid-area: 1 / 1; margin: 0; } }
+
+/* Footer */
+.mx-footer-glow { position: absolute; inset: 0 0 auto 0; height: 2px; background: linear-gradient(90deg, transparent, #14C38E, #5fe9bd, transparent); background-size: 200% 100%; }
+.mx-footer-fade { height: 110px; margin-top: -1px; background: linear-gradient(180deg, #0B1F3A, var(--soft)); }
+.mx-wordmark { display: flex; justify-content: center; overflow: hidden; margin-top: 28px; font-family: 'Plus Jakarta Sans', sans-serif; font-weight: 800; font-size: clamp(64px, 17vw, 250px); letter-spacing: -.045em; line-height: .9; padding-bottom: .06em; user-select: none; }
+.mx-wordmark span { display: block; background: linear-gradient(180deg, rgba(20,195,142,.55), rgba(20,195,142,0) 88%); -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-stroke: 1px var(--line); }
+.footer-link { position: relative; }
+.footer-link:hover { color: var(--green); transform: translateX(2px); }
+.footer-link::after { content: ''; position: absolute; left: 0; bottom: 9px; height: 1px; width: 100%; background: currentColor; transform: scaleX(0); transform-origin: left; transition: transform .3s cubic-bezier(.16,1,.3,1); }
+.footer-link:hover::after, .footer-link:focus-visible::after { transform: scaleX(1); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .mx-hero-bg { animation: mx-drift 18s ease-in-out infinite alternate; }
+  .mx-halo { animation: mx-breathe 6s ease-in-out infinite; }
+  .mx-chip { animation: mx-bob 5s ease-in-out infinite; }
+  .mx-footer-glow { animation: mx-shimmer 6s linear infinite; }
+  .mx-float { animation: mx-svg-bob 4.2s ease-in-out infinite; }
+  .mx-card-spin { animation: mx-card-sway 5s ease-in-out infinite; }
+  .group:hover .mx-card-spin { animation-duration: 1.8s; }
+  .mx-sheen { animation: mx-sheen 3.6s ease-in-out infinite; }
+  .mx-slide { animation: mx-slide 3.4s ease-in-out infinite alternate; }
+  .mx-bar { transform-box: fill-box; transform-origin: bottom; animation: mx-grow 2.8s ease-in-out infinite alternate; }
+  .mx-draw { stroke-dasharray: 260; animation: mx-draw 3.2s ease-in-out infinite; }
+  .mx-pulse { transform-box: fill-box; transform-origin: center; animation: mx-pulse 2.2s ease-in-out infinite; }
+  .mx-ring { transform-box: fill-box; transform-origin: center; animation: mx-ring 3.2s ease-out infinite; }
+  .mx-win { animation: mx-win 3.4s ease-in-out infinite; }
+  .mx-dash { animation: mx-dash 2.4s linear infinite; }
+  .mx-orbit { transform-origin: 200px 150px; animation: mx-spin 50s linear infinite; }
+  .mx-orbit-rev { transform-origin: 200px 150px; animation: mx-spin 70s linear infinite reverse; }
+  .mx-scan { animation: mx-scan 2.6s ease-in-out infinite alternate; }
+  .mx-morph { animation: mx-pop .6s cubic-bezier(.16,1,.3,1) both; }
+  .mx-morph-d { transition: d .9s cubic-bezier(.4, 0, .2, 1); }
+  .group:hover .mx-art { filter: drop-shadow(0 8px 14px rgba(7,156,112,.25)); }
+}
+@keyframes mx-drift { from { background-position: 0% 0%; } to { background-position: 100% 60%; } }
+@keyframes mx-breathe { 50% { transform: translate(-50%, -50%) scale(1.08); opacity: .8; } }
+@keyframes mx-bob { 50% { translate: 0 -9px; } }
+@keyframes mx-shimmer { to { background-position: -200% 0; } }
+@keyframes mx-svg-bob { 50% { transform: translateY(-4px); } }
+@keyframes mx-card-sway { 0%, 100% { transform: skewY(-3deg) scaleX(1); } 50% { transform: skewY(3deg) scaleX(.93); } }
+@keyframes mx-sheen { 0% { transform: translateX(-80px); opacity: 0; } 40% { opacity: .2; } 100% { transform: translateX(110px); opacity: 0; } }
+@keyframes mx-slide { to { transform: translateX(42px); } }
+@keyframes mx-grow { from { transform: scaleY(.72); } to { transform: scaleY(1); } }
+@keyframes mx-draw { 0% { stroke-dashoffset: 260; } 60%, 100% { stroke-dashoffset: 0; } }
+@keyframes mx-pulse { 50% { transform: scale(1.5); opacity: .55; } }
+@keyframes mx-ring { 0% { transform: scale(.7); opacity: .9; } 100% { transform: scale(1.18); opacity: 0; } }
+@keyframes mx-win { 0%, 100% { opacity: .95; } 50% { opacity: .25; } }
+@keyframes mx-dash { to { stroke-dashoffset: -20; } }
+@keyframes mx-spin { to { transform: rotate(360deg); } }
+@keyframes mx-scan { from { top: 4px; } to { top: calc(100% - 7px); } }
+@keyframes mx-pop { from { opacity: 0; transform: translateY(10px) scale(.92); } to { opacity: 1; transform: none; } }

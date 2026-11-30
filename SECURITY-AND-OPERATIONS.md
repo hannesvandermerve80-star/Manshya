@@ -122,6 +122,10 @@ Submitting generates a 12-digit account number (`10` + 9 digits + Luhn check dig
 
 **Variables to set in Railway:** `BANKING_LIVE`, `RESEND_API_KEY`, `EMAIL_FROM`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` (or `TWILIO_MESSAGING_SERVICE_SID`), optionally `DEPOSIT_INSTRUCTIONS`, `TRANSFER_LIMIT_ZMW`, `TRANSFER_DAILY_LIMIT_ZMW`, `RISK_LARGE_AMOUNT_ZMW`, `RISK_BURST_COUNT`. Without the email and SMS keys, verification codes cannot be sent and applications cannot be submitted.
 
+## Homepage motion
+
+The homepage uses GSAP + ScrollTrigger (scroll story, reveals, a pinned dashboard sequence on large screens) and Three.js (the 3D card and the globe). Both load on demand, render only while on screen, and are skipped or shown as a still frame when the visitor prefers reduced motion. If WebGL is unavailable, a static card or globe placeholder is shown instead. All dashboards, balances and payments on the homepage are labelled illustrations. The globe and its routes are labelled "not yet available". Land outlines come from Natural Earth (public domain) via `world-atlas`, baked into `motion/land-mask.ts`.
+
 ## Founding commitment fee (before the licence)
 
 Approved customers may pay a K 250 **non-refundable** founding commitment fee while `BANKING_LIVE` is off. It is deliberately **not** a deposit: it never touches the ledger or a balance, earns nothing, and the account stays at K 0.00 with every money feature blocked.

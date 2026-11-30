@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 export function useMotion(page: string) {
   useEffect(() => {
     const preference = matchMedia('(prefers-reduced-motion: reduce)');
-    if (preference.matches) return;
+    if (preference.matches || page === 'Home') return; // the homepage has its own GSAP storytelling (motion/useHomeMotion)
     const animations = new Set<Animation>();
     const animate = (el: Element, frames: Keyframe[], options: KeyframeAnimationOptions) => {
       const animation = el.animate(frames, options);

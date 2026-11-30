@@ -11,5 +11,5 @@ export default function HeaderAccount({ onNavigate }: { onNavigate: (page: strin
     window.addEventListener('manshya-session', sync)
     return () => { active = false; window.removeEventListener('manshya-session', sync) }
   }, [])
-  return <button aria-label={signedIn ? 'Open your dashboard' : 'Log in'} className="min-h-11 px-2 text-sm font-semibold" onClick={() => onNavigate(signedIn ? 'Dashboard' : 'Login')}>{signedIn ? <><span className="sm:hidden">Account</span><span className="hidden sm:inline">Dashboard</span></> : 'Log in'}</button>
+  return <button aria-label={signedIn ? 'Open your dashboard' : 'Log in'} className="min-h-11 whitespace-nowrap px-2 text-sm font-semibold" onClick={() => onNavigate(signedIn ? 'Dashboard' : 'Login')}>{signedIn ? <><span className="sm:hidden">Account</span><span className="hidden sm:inline">Dashboard</span></> : 'Log in'}</button>
 }
