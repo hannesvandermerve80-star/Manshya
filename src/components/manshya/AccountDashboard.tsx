@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from
 import Link from 'next/link'
 import { formatMoney } from '@/lib/money'
 import { api, Banner, card, Field, PasswordField, primary, Row, secondary, when } from './banking-ui'
+import ConfirmationLetter from './ConfirmationLetter'
 import CommitmentPanel, { type Commitment } from './CommitmentPanel'
 import { Beneficiaries, Bills, Cards, Notifications, Savings, Settings, type AccountLite, type Beneficiary } from './BankingExtras'
 
@@ -16,7 +17,7 @@ const noFilters: Filters = { type: '', q: '', min: '', max: '', from: '', to: ''
 const labels: Record<string, string> = { deposit: 'Deposit', withdrawal: 'Withdrawal', 'transfer-in': 'Received', 'transfer-out': 'Sent', 'own-transfer-in': 'Moved in', 'own-transfer-out': 'Moved out', payment: 'Bill payment', fee: 'Fee', refund: 'Refund', reversal: 'Reversal' }
 const statusText: Record<string, string> = { 'pending-approval': 'Pending approval', approved: 'Approved. Awaiting first deposit', active: 'Active', frozen: 'Frozen', closed: 'Closed', declined: 'Declined' }
 const accountName = (a: { type: string; nickname?: string | null }) => a.nickname || `${a.type} account`
-const tabs = ['Transactions', 'Send money', 'Send cash', 'Receive money', 'Withdraw', 'Pay bills', 'Savings', 'Card', 'Beneficiaries', 'Statements', 'Notifications', 'Settings']
+const tabs = ['Transactions', 'Send money', 'Send cash', 'Receive money', 'Withdraw', 'Pay bills', 'Savings', 'Card', 'Beneficiaries', 'Statements', 'Account letter', 'Notifications', 'Settings']
 
 /** Before we are licensed every money service is shown in full but cannot be used. The server refuses these requests as well. */
 function Locked({ locked, children }: { locked: boolean; children: ReactNode }) {
@@ -89,6 +90,7 @@ export default function AccountDashboard() {
       {view === 'Card' && <Locked locked={!data.live}><Cards account={account} /></Locked>}
       {view === 'Beneficiaries' && <Beneficiaries />}
       {view === 'Statements' && <Statements account={account} />}
+      {view === 'Account letter' && <ConfirmationLetter />}
       {view === 'Notifications' && <Notifications onRead={loadUnread} />}
       {view === 'Settings' && <Settings />}
     </>}

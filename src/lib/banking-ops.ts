@@ -1,12 +1,12 @@
 import 'server-only'
-import { randomUUID } from 'node:crypto'
+import { createHmac, randomUUID } from 'node:crypto'
 import { APIError, type Payload } from 'payload'
 import type { User } from '@/payload-types'
 import { appAuth } from './app-auth'
 import { readJsonObject } from './request-security'
 import { addNotification, emailAlert } from './alerts'
 import { checkOtp, otpRequired, sendOtp, verifyOtp } from './otp'
-import { generateAccountNumber, raiseFlag, requireBankingLive, riskLimits } from './ledger'
+import { generateAccountNumber, isBankingLive, raiseFlag, requireBankingLive, riskLimits } from './ledger'
 import { formatMoney, isValidAccountNumber, maskName, parseKwacha } from './money'
 import { COMMITMENT_PHRASE, COMMITMENT_TERMS_VERSION, commitmentFeeNgwee } from './commitment'
 import { billCategories } from '../collections/BillPayments'
@@ -31,7 +31,7 @@ export async function spendingAccount(payload: Payload, user: User, accountNumbe
   return chosen
 }
 
-export const readOperations = ['beneficiaries', 'cards', 'notifications', 'bills', 'profile-info']
+export const readOperations = ['beneficiaries', 'cards', 'notifications', 'bills', 'profile-info', 'confirmation-letter']
 export const postOperations = ['reset-request', 'reset-confirm', 'open-savings', 'savings-update', 'beneficiary-save', 'beneficiary-delete', 'bill-pay', 'card-request', 'card-action', 'notifications-read', 'prefs-save', 'address-save', 'contact-change-send', 'contact-change-verify', 'commitment-accept']
 
 export async function handleRead(operation: string, payload: Payload, user: User) {
@@ -43,6 +43,12 @@ export async function handleRead(operation: string, payload: Payload, user: User
   if (operation === 'cards') {
     const rows = await payload.find({ collection: 'cards', overrideAccess: false, user, depth: 1, limit: 10, sort: '-createdAt', where: own })
     return json({ cards: rows.docs.map(c => ({ id: c.id, reference: c.reference, status: c.status, last4: c.last4 ?? null, expiry: c.expiry ?? null, onlineEnabled: c.onlineEnabled !== false, internationalEnabled: c.internationalEnabled === true, deliveryNote: c.deliveryNote ?? null, accountNumber: typeof c.account === 'object' ? c.account.accountNumber : null })) })
+  }
+  if (operation === 'confirmation-letter') {
+    const issuedAt = new Date().toISOString()
+    const rows = await payload.find({ collection: 'accounts', overrideAccess: false, user, depth: 0, limit: 10, sort: 'createdAt', where: { and: [own, { status: { in: ['approved', 'active'] } }] } })
+    const live = isBankingLive()
+    return json({ live, issuedAt, letters: rows.docs.map(a => ({ accountNumber: a.accountNumber, type: a.type, currency: a.currency ?? 'ZMW', status: a.status, holderName: user.name, openedAt: a.createdAt, commitmentPaidAt: a.commitmentPaidAt ?? null, reference: `MSH-CL-${createHmac('sha256', payload.secret).update(`letter:${a.accountNumber}:${issuedAt.slice(0, 10)}`).digest('hex').slice(0, 10).toUpperCase()}` })) })
   }
   if (operation === 'notifications') {
     const [rows, unread] = await Promise.all([
