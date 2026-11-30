@@ -5,7 +5,7 @@ import type { User } from '@/payload-types'
 import { appAuth } from './app-auth'
 import { readJsonObject } from './request-security'
 import { addNotification, emailAlert } from './alerts'
-import { checkOtp, sendOtp, verifyOtp } from './otp'
+import { checkOtp, otpRequired, sendOtp, verifyOtp } from './otp'
 import { generateAccountNumber, raiseFlag, requireBankingLive, riskLimits } from './ledger'
 import { formatMoney, isValidAccountNumber, maskName, parseKwacha } from './money'
 import { COMMITMENT_PHRASE, COMMITMENT_TERMS_VERSION, commitmentFeeNgwee } from './commitment'
@@ -63,6 +63,7 @@ export async function handleRead(operation: string, payload: Payload, user: User
 export async function handlePublic(operation: string, request: Request, payload: Payload) {
   const body = await readJsonObject(request)
   const email = text(body.email, 254).toLowerCase()
+  if (!otpRequired()) return json({ error: 'Password reset by emailed code is not available right now. Please call +260 955 548 500 and we will help you after confirming your identity.' }, 503)
   if (operation === 'reset-request') {
     try {
       const found = (await payload.find({ collection: 'users', overrideAccess: true, depth: 0, limit: 1, where: { email: { equals: email } } })).docs[0]
@@ -136,10 +137,20 @@ export async function handlePost(operation: string, request: Request, payload: P
         const taken = await payload.count({ collection: 'users', overrideAccess: true, where: { email: { equals: value } } })
         if (taken.totalDocs) return json({ error: 'That email address cannot be used.' }, 400)
       }
+      if (!otpRequired()) {
+        // Codes are switched off: the password is the only check, and the new contact is NOT marked as verified.
+        const previous = user.email
+        await payload.update({ collection: 'users', id: user.id, overrideAccess: true, depth: 0, data: kind === 'email' ? { email: value } : { verifiedPhone: value } })
+        await addNotification(payload, undefined, user.id, kind === 'email' ? 'Email address changed' : 'Mobile number changed', `Your ${kind === 'email' ? 'email address' : 'mobile number'} was changed (not confirmed with a code).`, 'security')
+        void emailAlert(payload, user.id, kind === 'email' ? 'Your email address was changed' : 'Your mobile number was changed', `The ${kind === 'email' ? 'email address' : 'mobile number'} on your Manshya profile was changed.`, true)
+        if (kind === 'email' && previous !== value) void import('./notify').then(m => m.notifyEmail(previous, 'Manshya: your email address was changed', `The email address on your Manshya login was changed to ${value}. If this was not you, call +260 955 548 500 immediately.`))
+        return json({ ok: true, applied: true })
+      }
       await sendOtp(payload, user.id, kind, value)
       return json({ ok: true })
     }
     const previousEmail = user.email
+    if (!otpRequired()) return json({ ok: true })
     await verifyOtp(payload, user.id, kind, value, text(body.code, 12).replace(/\s/g, ''))
     if (kind === 'email') await payload.update({ collection: 'users', id: user.id, overrideAccess: true, depth: 0, data: { email: value } })
     await addNotification(payload, undefined, user.id, kind === 'email' ? 'Email address changed' : 'Mobile number changed', `Your ${kind === 'email' ? 'email address' : 'mobile number'} was changed and confirmed with a code.`, 'security')

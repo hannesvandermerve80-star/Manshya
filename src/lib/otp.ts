@@ -5,6 +5,9 @@ import { sendEmail, sendSms } from './notify'
 const TTL_MS = 10 * 60_000, COOLDOWN_MS = 60_000, MAX_ATTEMPTS = 5, MAX_PER_HOUR = 5
 export type Channel = 'email' | 'phone'
 
+/** Verification codes are required unless OTP_VERIFICATION=off. Remove that variable to turn them back on. */
+export const otpRequired = () => (process.env.OTP_VERIFICATION ?? '').trim().toLowerCase() !== 'off'
+
 const hash = (payload: Payload, id: string | number, code: string) => createHmac('sha256', payload.secret).update(`${id}:${code}`).digest('hex')
 
 export async function sendOtp(payload: Payload, userId: number, channel: Channel, destination: string) {

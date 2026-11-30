@@ -150,3 +150,7 @@ Approved customers may pay a K 250 **non-refundable** founding commitment fee wh
 **Not built:** a separate transaction PIN (the account password is re-entered to confirm money movements), SMS alerts, real card issuing or card PIN change, direct biller or interbank integrations, and automated face matching.
 
 **Known limits:** payments are serialised by an in-process lock, which is correct for one instance on one SQLite volume. Moving to several instances needs row-level locking. Transfers are between Manshya accounts only; payments to other banks and mobile money need a payment provider. Selfies are compared by staff, not by automated face matching or liveness detection. Back up the `/data` volume regularly: it holds the ledger.
+
+## Verification codes switched off (OTP_VERIFICATION=off)
+
+While this variable is `off`, email and SMS codes are not required. Email ownership and phone ownership are **not proven**: staff must check them during review. New contact details are saved after password confirmation only and are not marked verified. Password reset by emailed code is disabled (customers are directed to phone support). Remove the variable to restore codes once Resend (verified domain, `EMAIL_FROM`) and Twilio are configured.

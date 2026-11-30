@@ -5,7 +5,7 @@ import { applicationFields, validateApplication, type ApplicationValues } from '
 import { randomUUID } from 'node:crypto'
 import { checkOrigin, rateLimit, readJsonObject, readMultipart } from '@/lib/request-security'
 import { validateSupport, type SupportValues } from '@/lib/support-validation'
-import { sendOtp, verifyOtp, type Channel } from '@/lib/otp'
+import { otpRequired, sendOtp, verifyOtp, type Channel } from '@/lib/otp'
 import { isBankingLive, limits, postTransfer, maskName, requireBankingLive } from '@/lib/ledger'
 import { formatMoney, isValidAccountNumber, parseKwacha } from '@/lib/money'
 import { handlePost, handlePublic, handleRead, postOperations, readOperations, spendingAccount } from '@/lib/banking-ops'
@@ -70,7 +70,7 @@ export async function GET(_request: Request, context: Context) {
       payload.find({ collection: 'support-requests', overrideAccess: false, user, limit: 20, depth: 0, sort: '-createdAt', where: { owner: { equals: user.id } }, select: { reference: true, topic: true, message: true, status: true, reply: true, createdAt: true } }),
     ])
     const profile = await payload.findByID({ collection: 'users', id: user.id, overrideAccess: false, user, depth: 0 })
-    return json({ verification: { emailVerified: Boolean(profile.emailVerifiedAt), phoneVerified: Boolean(profile.phoneVerifiedAt), verifiedPhone: profile.verifiedPhone ?? null }, user: { id: user.id, name: user.name, email: user.email }, application: applications.docs[0] ?? null, documents: documents.docs.map(doc => ({ id: doc.id, filename: doc.filename, kind: doc.kind, filesize: doc.filesize, createdAt: doc.createdAt })), requests: requests.docs })
+    return json({ verification: { required: otpRequired(), emailVerified: Boolean(profile.emailVerifiedAt), phoneVerified: Boolean(profile.phoneVerifiedAt), verifiedPhone: profile.verifiedPhone ?? null }, user: { id: user.id, name: user.name, email: user.email }, application: applications.docs[0] ?? null, documents: documents.docs.map(doc => ({ id: doc.id, filename: doc.filename, kind: doc.kind, filesize: doc.filesize, createdAt: doc.createdAt })), requests: requests.docs })
   } catch (error) { console.error(`[banking/${operation}]`, error); return json({ error: 'Unable to load your application. Please try again.' }, 503) }
 }
 export async function POST(request: Request, context: Context) {
@@ -184,6 +184,7 @@ export async function POST(request: Request, context: Context) {
       return json({ ok: true, reference, message: `Withdrawal request ${reference} received. We will pay it out and update your balance.` })
     }
     if (operation === 'otp-send' || operation === 'otp-verify') {
+      if (!otpRequired()) return json({ error: 'Verification codes are switched off at the moment. Nothing to confirm.' }, 400)
       const body = await readJsonObject(request)
       const channel = body.channel as Channel
       if (!['email', 'phone'].includes(channel)) return json({ error: 'Choose email or phone.' }, 400)

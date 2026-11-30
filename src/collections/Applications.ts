@@ -5,6 +5,7 @@ import { validateApplication, type ApplicationValues } from '../lib/application-
 import { generateAccountNumber } from '../lib/ledger'
 import { notifyEmail } from '../lib/notify'
 import { addNotification } from '../lib/alerts'
+import { otpRequired } from '@/lib/otp'
 
 export const Applications: CollectionConfig = {
   slug: 'applications',
@@ -49,7 +50,7 @@ export const Applications: CollectionConfig = {
       if (req.user?.collection === 'admins' && data.status === 'approved' && originalDoc?.status !== 'approved') {
         const ownerId = typeof originalDoc.owner === 'object' ? originalDoc.owner.id : originalDoc.owner
         const owner = await req.payload.findByID({ collection: 'users', id: ownerId, depth: 0, overrideAccess: true, req })
-        if (!owner.emailVerifiedAt || !owner.phoneVerifiedAt) throw new APIError('Do not approve: the applicant has not verified both their email and phone number.', 400)
+        if (otpRequired() && (!owner.emailVerifiedAt || !owner.phoneVerifiedAt)) throw new APIError('Do not approve: the applicant has not verified both their email and phone number.', 400)
         const selfies = await req.payload.count({ collection: 'application-documents', where: { and: [{ application: { equals: originalDoc.id } }, { kind: { equals: 'selfie' } }] }, overrideAccess: true, req })
         if (!selfies.totalDocs) throw new APIError('Do not approve: no selfie has been uploaded.', 400)
       }
@@ -63,9 +64,9 @@ export const Applications: CollectionConfig = {
         if (!kinds.includes('selfie')) throw new APIError('Take a selfie before submitting.', 400)
         if (!req.user) throw new APIError('Sign in as an applicant.', 403)
         const owner = await req.payload.findByID({ collection: 'users', id: req.user.id, depth: 0, overrideAccess: true, req })
-        if (!owner.emailVerifiedAt) throw new APIError('Confirm your email address with the code we send you before submitting.', 400)
+        if (otpRequired() && !owner.emailVerifiedAt) throw new APIError('Confirm your email address with the code we send you before submitting.', 400)
         const phone = String(merged.phone ?? '').replace(/[ ()-]/g, '')
-        if (!owner.phoneVerifiedAt || owner.verifiedPhone !== phone) throw new APIError('Confirm your phone number with the code we send you before submitting.', 400)
+        if (otpRequired() && (!owner.phoneVerifiedAt || owner.verifiedPhone !== phone)) throw new APIError('Confirm your phone number with the code we send you before submitting.', 400)
         data.status = 'submitted'
         data.submittedAt = new Date().toISOString()
         data.demoAccountNumber = originalDoc.demoAccountNumber || `MSH-${randomInt(1000000000, 10000000000)}`
