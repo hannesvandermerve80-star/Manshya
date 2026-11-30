@@ -4,16 +4,24 @@ import { api, Banner, card, primary, secondary } from './banking-ui'
 
 type Letter = { accountNumber: string; type: string; currency: string; status: string; holderName: string; openedAt: string; commitmentPaidAt: string | null; reference: string }
 type Result = { live: boolean; issuedAt: string; letters: Letter[] }
-/** Print only the letter: copy it, with the page's styles, into a hidden frame and print that. */
+/** Print only the letter: copy it, with the page's stylesheets only (no scripts), into an off-screen A4 frame and print that. */
 function printLetter() {
   const letter = document.getElementById('account-letter'); if (!letter) return
-  const frame = document.createElement('iframe'); frame.setAttribute('aria-hidden', 'true'); frame.style.cssText = 'position:fixed;width:0;height:0;border:0;right:0;bottom:0'
+  const styles = Array.from(document.querySelectorAll('link[rel="stylesheet"], style')).map(n => n.outerHTML).join('')
+  const frame = document.createElement('iframe'); frame.setAttribute('title', 'Account letter for printing'); frame.setAttribute('data-letter-print', 'true')
+  frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;height:1123px;border:0;background:#fff'
   document.body.appendChild(frame)
   const doc = frame.contentDocument!; doc.open()
-  doc.write(`<!doctype html><html lang="en"><head><meta charset="utf-8"><base href="${location.href}"><title>Manshya account confirmation letter</title>${document.head.innerHTML}<style>@page{size:A4;margin:12mm}html,body{background:#fff!important;margin:0}#account-letter{max-width:none!important;border:0!important;padding:0!important;margin:0!important;font-size:13.5px!important;line-height:1.55!important}</head><body>${letter.outerHTML}</body></html>`)
+  doc.write(`<!doctype html><html lang="en"><head><meta charset="utf-8"><base href="${location.href}"><title>Manshya account confirmation letter</title>${styles}<style>@page{size:A4;margin:12mm}html,body{background:#fff!important;margin:0;color:#10202f}body{padding:0}#account-letter{max-width:none!important;border:0!important;padding:0!important;margin:0!important;font-size:13.5px!important;line-height:1.55!important}</style></head><body>${letter.outerHTML}</body></html>`)
   doc.close()
-  const go = () => { frame.contentWindow?.focus(); frame.contentWindow?.print(); window.setTimeout(() => frame.remove(), 2000) }
-  window.setTimeout(go, 600)
+  let tries = 0
+  const ready = () => {
+    const links = Array.from(doc.querySelectorAll('link[rel="stylesheet"]')) as HTMLLinkElement[]
+    const loaded = links.every(l => l.sheet !== null)
+    if (!loaded && tries++ < 30) { window.setTimeout(ready, 100); return }
+    window.setTimeout(() => { frame.contentWindow?.focus(); frame.contentWindow?.print(); window.setTimeout(() => frame.remove(), 60_000) }, 300)
+  }
+  window.setTimeout(ready, 100)
 }
 const day = (iso: string) => new Date(iso).toLocaleDateString('en-ZM', { timeZone: 'Africa/Lusaka', day: 'numeric', month: 'long', year: 'numeric' })
 
