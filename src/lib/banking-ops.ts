@@ -48,7 +48,17 @@ export async function handleRead(operation: string, payload: Payload, user: User
     const issuedAt = new Date().toISOString()
     const rows = await payload.find({ collection: 'accounts', overrideAccess: false, user, depth: 0, limit: 10, sort: 'createdAt', where: { and: [own, { status: { in: ['approved', 'active'] } }] } })
     const live = isBankingLive()
-    return json({ live, issuedAt, letters: rows.docs.map(a => ({ accountNumber: a.accountNumber, type: a.type, currency: a.currency ?? 'ZMW', status: a.status, holderName: user.name, openedAt: a.createdAt, commitmentPaidAt: a.commitmentPaidAt ?? null, reference: `MSH-CL-${createHmac('sha256', payload.secret).update(`letter:${a.accountNumber}:${issuedAt.slice(0, 10)}`).digest('hex').slice(0, 10).toUpperCase()}` })) })
+    const joinAddress = (...p: (string | null | undefined)[]) => p.map(x => (x ?? '').trim()).filter(Boolean).join(', ')
+    const profileAddress = joinAddress(user.contactAddress, user.contactCity, user.contactProvince)
+    const addressFor = async (a: (typeof rows.docs)[number]) => {
+      if (profileAddress) return profileAddress
+      const id = typeof a.application === 'object' ? a.application?.id : a.application
+      if (!id) return ''
+      const app = await payload.findByID({ collection: 'applications', id, overrideAccess: true, depth: 0 }).catch(() => null)
+      return app ? joinAddress(app.address, app.city, app.province) : ''
+    }
+    const addresses = await Promise.all(rows.docs.map(addressFor))
+    return json({ live, issuedAt, letters: rows.docs.map((a, i) => ({ address: addresses[i],  accountNumber: a.accountNumber, type: a.type, currency: a.currency ?? 'ZMW', status: a.status, holderName: user.name, openedAt: a.createdAt, commitmentPaidAt: a.commitmentPaidAt ?? null, reference: `MSH-CL-${createHmac('sha256', payload.secret).update(`letter:${a.accountNumber}:${issuedAt.slice(0, 10)}`).digest('hex').slice(0, 10).toUpperCase()}` })) })
   }
   if (operation === 'notifications') {
     const [rows, unread] = await Promise.all([
