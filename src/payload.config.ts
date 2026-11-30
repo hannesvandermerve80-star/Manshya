@@ -76,6 +76,17 @@ const baseConfig: Omit<Config, 'db' | 'editor' | 'secret'> = {
     supportedLanguages: { 'en': adminLanguage },
   },
   collections: [Admins, Media, Folders, Tags, Users, Applications, ApplicationDocuments, SupportRequests, OtpChallenges, Accounts, Transactions, Deposits, CommitmentFees, WithdrawalRequests, Notifications, Beneficiaries, BillPayments, Cards, Adjustments, RiskFlags],
+  onInit: async payload => {
+    // Optional first super-admin from ADMIN_EMAIL / ADMIN_PASSWORD. Created only if no admin with that email exists; never overwritten.
+    const email = (process.env.ADMIN_EMAIL ?? '').trim().toLowerCase(), password = process.env.ADMIN_PASSWORD ?? ''
+    if (!email || password.length < 12) return
+    try {
+      const existing = await payload.count({ collection: 'admins', overrideAccess: true, where: { email: { equals: email } } })
+      if (existing.totalDocs) return
+      await payload.create({ collection: 'admins', overrideAccess: true, data: { email, password, role: 'super-admin' } })
+      payload.logger.info('[admin] first super admin created from ADMIN_EMAIL')
+    } catch (error) { payload.logger.error(`[admin] could not create admin: ${error instanceof Error ? error.message : 'unknown error'}`) }
+  },
   typescript: {
     outputFile: path.resolve(dirname, 'payload-types.ts'),
   },
