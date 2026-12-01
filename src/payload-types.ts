@@ -175,6 +175,7 @@ export interface Config {
     beneficiaries: Beneficiary;
     'bill-payments': BillPayment;
     cards: Card;
+    'cash-out-codes': CashOutCode;
     adjustments: Adjustment;
     'risk-flags': RiskFlag;
     'payload-kv': PayloadKv;
@@ -203,6 +204,7 @@ export interface Config {
     beneficiaries: BeneficiariesSelect<false> | BeneficiariesSelect<true>;
     'bill-payments': BillPaymentsSelect<false> | BillPaymentsSelect<true>;
     cards: CardsSelect<false> | CardsSelect<true>;
+    'cash-out-codes': CashOutCodesSelect<false> | CashOutCodesSelect<true>;
     adjustments: AdjustmentsSelect<false> | AdjustmentsSelect<true>;
     'risk-flags': RiskFlagsSelect<false> | RiskFlagsSelect<true>;
     'payload-kv': PayloadKvSelect<false> | PayloadKvSelect<true>;
@@ -1051,6 +1053,14 @@ export interface Card {
   account: number | Account;
   status?: ('requested' | 'issued' | 'active' | 'blocked' | 'lost' | 'cancelled') | null;
   /**
+   * Chosen by the customer when they requested the card.
+   */
+  network?: ('visa' | 'mastercard') | null;
+  /**
+   * The card processor's reference for this card. Never enter a full card number, CVV or PIN.
+   */
+  processorRef?: string | null;
+  /**
    * Last 4 digits of the issued card.
    */
   last4?: string | null;
@@ -1064,6 +1074,51 @@ export interface Card {
    * Where and when the card will be collected or delivered. Visible to the customer.
    */
   deliveryNote?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "cash-out-codes".
+ */
+export interface CashOutCode {
+  id: number;
+  reference?: string | null;
+  account: number | Account;
+  owner: number | User;
+  /**
+   * Ngwee (100 ngwee = K1).
+   */
+  amount: number;
+  amountKwacha?: string | null;
+  channel?: ('counter' | 'atm') | null;
+  codeHash: string;
+  expiresAt: string;
+  status?: ('ready' | 'collected' | 'cancelled') | null;
+  /**
+   * Type the code the customer reads out, then set the status to collected. It is checked and never saved.
+   */
+  presentedCode?: string | null;
+  collectedAt?: string | null;
+  transaction?: (number | null) | Transaction;
   createdBy?:
     | ({
         relationTo: 'admins';
@@ -1251,6 +1306,10 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'cards';
         value: number | Card;
+      } | null)
+    | ({
+        relationTo: 'cash-out-codes';
+        value: number | CashOutCode;
       } | null)
     | ({
         relationTo: 'adjustments';
@@ -1748,11 +1807,35 @@ export interface CardsSelect<T extends boolean = true> {
   owner?: T;
   account?: T;
   status?: T;
+  network?: T;
+  processorRef?: T;
   last4?: T;
   expiry?: T;
   onlineEnabled?: T;
   internationalEnabled?: T;
   deliveryNote?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "cash-out-codes_select".
+ */
+export interface CashOutCodesSelect<T extends boolean = true> {
+  reference?: T;
+  account?: T;
+  owner?: T;
+  amount?: T;
+  amountKwacha?: T;
+  channel?: T;
+  codeHash?: T;
+  expiresAt?: T;
+  status?: T;
+  presentedCode?: T;
+  collectedAt?: T;
+  transaction?: T;
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;
@@ -1892,6 +1975,7 @@ export interface CollectionQueryWidget {
       | 'beneficiaries'
       | 'bill-payments'
       | 'cards'
+      | 'cash-out-codes'
       | 'adjustments'
       | 'risk-flags';
     where?:
@@ -1934,6 +2018,7 @@ export interface ActivityWidget {
           | 'beneficiaries'
           | 'bill-payments'
           | 'cards'
+          | 'cash-out-codes'
           | 'adjustments'
           | 'risk-flags'
         )[]

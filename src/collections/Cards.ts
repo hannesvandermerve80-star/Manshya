@@ -1,4 +1,5 @@
 import { APIError, type CollectionConfig } from 'payload'
+import { getCardProcessor } from '../lib/card-processor'
 import { hasRole, noField, ownerOrStaff } from './banking-access'
 
 /**
@@ -12,6 +13,7 @@ export const Cards: CollectionConfig = {
   hooks: {
     beforeChange: [({ data, originalDoc, req }) => {
       if (!originalDoc || req.user?.collection !== 'admins') return data
+      if (data.status === 'issued' && getCardProcessor() && !(data.processorRef ?? originalDoc.processorRef)) throw new APIError('Enter the card processor reference before marking the card as issued.', 400)
       if (data.status === 'issued' && !((data.last4 ?? originalDoc.last4) && (data.expiry ?? originalDoc.expiry))) throw new APIError('Enter the last 4 digits and the expiry (MM/YY) before marking the card as issued.', 400)
       if (data.status && !['issued', 'cancelled', 'blocked'].includes(data.status) && data.status !== originalDoc.status) throw new APIError('Staff can set issued, blocked or cancelled. Customers activate their own card.', 400)
       return data
@@ -22,6 +24,8 @@ export const Cards: CollectionConfig = {
     { name: 'owner', type: 'relationship', relationTo: 'users', required: true, index: true, access: { create: noField, update: noField } },
     { name: 'account', type: 'relationship', relationTo: 'accounts', required: true, access: { create: noField, update: noField } },
     { name: 'status', type: 'select', defaultValue: 'requested', options: ['requested', 'issued', 'active', 'blocked', 'lost', 'cancelled'], admin: { position: 'sidebar' } },
+    { name: 'network', type: 'select', defaultValue: 'visa', options: [{ label: 'Visa', value: 'visa' }, { label: 'Mastercard', value: 'mastercard' }], access: { create: noField, update: noField }, admin: { position: 'sidebar', description: 'Chosen by the customer when they requested the card.' } },
+    { name: 'processorRef', type: 'text', maxLength: 80, admin: { description: 'The card processor\'s reference for this card. Never enter a full card number, CVV or PIN.' } },
     { name: 'last4', type: 'text', minLength: 4, maxLength: 4, admin: { description: 'Last 4 digits of the issued card.' } },
     { name: 'expiry', type: 'text', maxLength: 5, admin: { description: 'MM/YY' } },
     { name: 'onlineEnabled', type: 'checkbox', defaultValue: true, access: { create: noField, update: noField } },

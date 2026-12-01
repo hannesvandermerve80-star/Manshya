@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from
 import Link from 'next/link'
 import { formatMoney } from '@/lib/money'
 import { api, Banner, card, Field, PasswordField, primary, Row, secondary, when } from './banking-ui'
+import CashCode from './CashCode'
 import ConfirmationLetter from './ConfirmationLetter'
 import CommitmentPanel, { type Commitment } from './CommitmentPanel'
 import { Beneficiaries, Bills, Cards, Notifications, Savings, Settings, type AccountLite, type Beneficiary } from './BankingExtras'
@@ -17,7 +18,7 @@ const noFilters: Filters = { type: '', q: '', min: '', max: '', from: '', to: ''
 const labels: Record<string, string> = { deposit: 'Deposit', withdrawal: 'Withdrawal', 'transfer-in': 'Received', 'transfer-out': 'Sent', 'own-transfer-in': 'Moved in', 'own-transfer-out': 'Moved out', payment: 'Bill payment', fee: 'Fee', refund: 'Refund', reversal: 'Reversal' }
 const statusText: Record<string, string> = { 'pending-approval': 'Pending approval', approved: 'Approved. Awaiting first deposit', active: 'Active', frozen: 'Frozen', closed: 'Closed', declined: 'Declined' }
 const accountName = (a: { type: string; nickname?: string | null }) => a.nickname || `${a.type} account`
-const tabs = ['Transactions', 'Send money', 'Send cash', 'Receive money', 'Withdraw', 'Pay bills', 'Savings', 'Card', 'Beneficiaries', 'Statements', 'Account letter', 'Notifications', 'Settings']
+const tabs = ['Transactions', 'Send money', 'Send cash', 'Cash code', 'Receive money', 'Withdraw', 'Pay bills', 'Savings', 'Card', 'Beneficiaries', 'Statements', 'Account letter', 'Notifications', 'Settings']
 
 /** Before we are licensed every money service is shown in full but cannot be used. The server refuses these requests as well. */
 function Locked({ locked, children }: { locked: boolean; children: ReactNode }) {
@@ -81,6 +82,7 @@ export default function AccountDashboard() {
       {view === 'Transactions' && <Transactions data={data} filters={filters} setFilters={f => { setFilters(f); setPage(1) }} page={page} setPage={setPage} />}
       {view === 'Send money' && <Locked locked={!data.live}><SendMoney data={data} account={account} onDone={refresh} /></Locked>}
       {view === 'Send cash' && (isSavings ? <Banner>Cash is sent from your everyday account. Move money out of savings first.</Banner> : <Locked locked={!data.live}><SendCash account={account} onDone={refresh} /></Locked>)}
+      {view === 'Cash code' && (isSavings ? <Banner>Cash codes use your everyday account. Move money out of savings first.</Banner> : <Locked locked={!data.live}><CashCode accountNumber={account.accountNumber} onDone={refresh} /></Locked>)}
       {view === 'Receive money' && <Locked locked={!data.live}><div className={card}><h2 className="text-2xl font-semibold">Receive money</h2><p className="mt-3 text-sm leading-6 text-[var(--muted)]">Give these details to anyone who wants to pay you. Transfers from other Manshya customers arrive instantly and show in your transactions.</p>
         <dl className="mt-5 divide-y divide-[var(--line)] rounded-xl border border-[var(--line)] px-5"><Row label="Bank">Manshya Bank Ltd</Row><Row label="Account number"><span className="font-mono">{account.accountNumber}</span></Row><Row label="Account type">{account.type}</Row><Row label="Currency">Zambian kwacha (ZMW)</Row></dl>
         <p className="mt-4 text-sm leading-6 text-[var(--muted)]">To add money from another bank or mobile money, pay using your account number as the reference. {data.depositInstructions ?? 'Call +260 955 548 500 for our deposit details.'} Deposits show here once we confirm them.</p></div></Locked>}

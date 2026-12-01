@@ -154,3 +154,7 @@ Approved customers may pay a K 250 **non-refundable** founding commitment fee wh
 ## Verification codes switched off (OTP_VERIFICATION=off)
 
 While this variable is `off`, email and SMS codes are not required. Email ownership and phone ownership are **not proven**: staff must check them during review. New contact details are saved after password confirmation only and are not marked verified. Password reset by emailed code is disabled (customers are directed to phone support). Remove the variable to restore codes once Resend (verified domain, `EMAIL_FROM`) and Twilio are configured.
+
+## Cards and cash codes
+- Cards: customers choose Visa or Mastercard; staff issue in `/admin` (Cards). No card numbers, CVV or PINs are stored. A card processor connects only through `src/lib/card-processor.ts` (see `CARDS-ATM-PARTNER-CHECKLIST.md`).
+- Cash codes (`cash-out-codes`): one-time 8-digit code, shown once, stored only as a keyed hash, valid 24 hours, at most 2 open per account, `CASH_OUT_LIMIT_ZMW` per code (default 5000). Staff open the code in `/admin`, type the code the customer reads out into "Presented code", set status to collected. Only then is the debit posted. Check the customer's ID at the counter.

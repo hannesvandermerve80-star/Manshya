@@ -1,5 +1,7 @@
 import 'server-only'
 import { createHmac, randomUUID } from 'node:crypto'
+import { CASH_CODE_HOURS, cashOutLimitNgwee, hashCashCode, newCashCode } from './cash-code'
+import { cardNetworks, cardProgramme } from './card-processor'
 import { APIError, type Payload } from 'payload'
 import type { User } from '@/payload-types'
 import { appAuth } from './app-auth'
@@ -31,8 +33,8 @@ export async function spendingAccount(payload: Payload, user: User, accountNumbe
   return chosen
 }
 
-export const readOperations = ['beneficiaries', 'cards', 'notifications', 'bills', 'profile-info', 'confirmation-letter']
-export const postOperations = ['reset-request', 'reset-confirm', 'open-savings', 'savings-update', 'beneficiary-save', 'beneficiary-delete', 'bill-pay', 'card-request', 'card-action', 'notifications-read', 'prefs-save', 'address-save', 'contact-change-send', 'contact-change-verify', 'commitment-accept']
+export const readOperations = ['beneficiaries', 'cards', 'notifications', 'bills', 'profile-info', 'confirmation-letter', 'cashouts']
+export const postOperations = ['reset-request', 'reset-confirm', 'open-savings', 'savings-update', 'beneficiary-save', 'beneficiary-delete', 'bill-pay', 'card-request', 'card-action', 'notifications-read', 'prefs-save', 'address-save', 'contact-change-send', 'contact-change-verify', 'commitment-accept', 'cashout-request', 'cashout-cancel']
 
 export async function handleRead(operation: string, payload: Payload, user: User) {
   const own = { owner: { equals: user.id } }
@@ -42,7 +44,11 @@ export async function handleRead(operation: string, payload: Payload, user: User
   }
   if (operation === 'cards') {
     const rows = await payload.find({ collection: 'cards', overrideAccess: false, user, depth: 1, limit: 10, sort: '-createdAt', where: own })
-    return json({ cards: rows.docs.map(c => ({ id: c.id, reference: c.reference, status: c.status, last4: c.last4 ?? null, expiry: c.expiry ?? null, onlineEnabled: c.onlineEnabled !== false, internationalEnabled: c.internationalEnabled === true, deliveryNote: c.deliveryNote ?? null, accountNumber: typeof c.account === 'object' ? c.account.accountNumber : null })) })
+    return json({ cards: rows.docs.map(c => ({ id: c.id, reference: c.reference, status: c.status, network: c.network ?? 'visa', last4: c.last4 ?? null, expiry: c.expiry ?? null, onlineEnabled: c.onlineEnabled !== false, internationalEnabled: c.internationalEnabled === true, deliveryNote: c.deliveryNote ?? null, accountNumber: typeof c.account === 'object' ? c.account.accountNumber : null })), programmeConnected: cardProgramme().connected, networks: cardNetworks })
+  }
+  if (operation === 'cashouts') {
+    const rows = await payload.find({ collection: 'cash-out-codes', overrideAccess: false, user, depth: 0, limit: 20, sort: '-createdAt', where: own })
+    return json({ limit: cashOutLimitNgwee(), hours: CASH_CODE_HOURS, codes: rows.docs.map(r => ({ id: r.id, reference: r.reference, amount: r.amount, status: r.status === 'ready' && new Date(r.expiresAt).getTime() < Date.now() ? 'expired' : r.status, expiresAt: r.expiresAt, createdAt: r.createdAt, collectedAt: r.collectedAt ?? null })) })
   }
   if (operation === 'confirmation-letter') {
     const issuedAt = new Date().toISOString()
@@ -255,14 +261,40 @@ export async function handlePost(operation: string, request: Request, payload: P
     return json({ ok: true, reference, message: `Payment ${reference} to ${biller} received. We will pay it and update your balance.` })
   }
 
+  if (operation === 'cashout-request') {
+    requireBankingLive()
+    const amount = parseKwacha(body.amount)
+    if (!amount || amount < 1000) return json({ error: 'Enter an amount of at least K 10.', errors: { amount: 'Enter at least K 10.' } }, 400)
+    if (amount > cashOutLimitNgwee()) return json({ error: `The most you can take out in one cash code is ${formatMoney(cashOutLimitNgwee())}.`, errors: { amount: 'Above the cash-out limit.' } }, 400)
+    await confirm(user, body)
+    const account = await spendingAccount(payload, user, body.accountNumber)
+    if (account.type === 'Savings') return json({ error: 'Cash codes use your everyday account. Move money out of savings first.' }, 409)
+    if (amount > (account.balance ?? 0)) return json({ error: 'Insufficient funds.', errors: { amount: 'More than your balance.' } }, 409)
+    const now = new Date().toISOString()
+    const open = await payload.count({ collection: 'cash-out-codes', overrideAccess: true, where: { and: [{ account: { equals: account.id } }, { status: { equals: 'ready' } }, { expiresAt: { greater_than: now } }] } })
+    if (open.totalDocs >= 2) return json({ error: 'You already have 2 cash codes waiting. Use or cancel one first.' }, 409)
+    const reference = `CASH-${randomUUID().slice(0, 8).toUpperCase()}`, code = newCashCode()
+    await payload.create({ collection: 'cash-out-codes', overrideAccess: true, depth: 0, data: { reference, account: account.id, owner: user.id, amount, codeHash: hashCashCode(payload, reference, code), expiresAt: new Date(Date.now() + CASH_CODE_HOURS * 3600_000).toISOString(), status: 'ready', channel: 'counter' } })
+    await addNotification(payload, undefined, user.id, 'Cash code created', `Cash code ${reference} for ${formatMoney(amount)} is ready. It expires in ${CASH_CODE_HOURS} hours. Keep the code private.`, 'security')
+    if (amount >= riskLimits().largeAmount) await raiseFlag(payload, {}, account.id, 'large-withdrawal', `${formatMoney(amount)} cash code created (${reference})`, reference)
+    return json({ ok: true, reference, code, amount, expiresHours: CASH_CODE_HOURS, message: `Your cash code is ${code}. It is shown only once.` })
+  }
+  if (operation === 'cashout-cancel') {
+    const row = (await payload.find({ collection: 'cash-out-codes', overrideAccess: false, user, depth: 0, limit: 1, where: { and: [owner, { id: { equals: Number(body.id) } }] } })).docs[0]
+    if (!row) return json({ error: 'Cash code not found.' }, 404)
+    if (row.status !== 'ready') return json({ error: 'This cash code is already closed.' }, 409)
+    await payload.update({ collection: 'cash-out-codes', id: row.id, overrideAccess: true, depth: 0, data: { status: 'cancelled' } })
+    return json({ ok: true })
+  }
   if (operation === 'card-request') {
     const account = await spendingAccount(payload, user, body.accountNumber)
     if (account.type === 'Savings') return json({ error: 'Debit cards are linked to your everyday account.' }, 409)
     const open = await payload.count({ collection: 'cards', overrideAccess: true, where: { and: [owner, { status: { in: ['requested', 'issued', 'active', 'blocked'] } }] } })
     if (open.totalDocs) return json({ error: 'You already have a debit card or a request in progress.' }, 409)
+    const network = text(body.network, 12) === 'mastercard' ? 'mastercard' : 'visa'
     const reference = `CARD-${randomUUID().slice(0, 8).toUpperCase()}`
-    await payload.create({ collection: 'cards', overrideAccess: true, depth: 0, data: { reference, owner: user.id, account: account.id, status: 'requested' } })
-    await addNotification(payload, undefined, user.id, 'Debit card requested', `We received your debit card request ${reference}. We will tell you when it is ready.`, 'card')
+    await payload.create({ collection: 'cards', overrideAccess: true, depth: 0, data: { reference, owner: user.id, account: account.id, status: 'requested', network } })
+    await addNotification(payload, undefined, user.id, 'Debit card requested', `We received your ${network === 'mastercard' ? 'Mastercard' : 'Visa'} debit card request ${reference}. We will tell you when it is ready.`, 'card')
     return json({ ok: true, reference })
   }
   if (operation === 'card-action') {
