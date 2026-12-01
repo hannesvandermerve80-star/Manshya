@@ -1,5 +1,6 @@
 import type { CollectionConfig } from 'payload'
 import { hasRole } from './banking-access'
+import { positionOptions } from '../lib/positions'
 
 /**
  * Board directors and executives shown on /leadership. Nothing is shown until "Show on website" is ticked,
@@ -16,6 +17,7 @@ export const Leaders: CollectionConfig = {
   fields: [
     { name: 'name', type: 'text', required: true, maxLength: 120 },
     { name: 'role', type: 'text', required: true, maxLength: 120, admin: { description: 'For example: Board Chairperson, Independent Non-Executive Director, Chief Financial Officer.' } },
+    { name: 'slot', type: 'select', options: positionOptions, admin: { description: 'The position this person fills. That card on the website changes from "To be confirmed" to this person. Leave empty to add an extra card at the end.' } },
     { name: 'team', type: 'select', required: true, defaultValue: 'board', options: [{ label: 'Board of Directors', value: 'board' }, { label: 'Executive Management', value: 'executive' }] },
     { name: 'category', type: 'select', defaultValue: 'non-executive', options: [{ label: 'Chair or Deputy Chair', value: 'leadership' }, { label: 'Executive director', value: 'executive' }, { label: 'Non-executive director', value: 'non-executive' }, { label: 'Independent director', value: 'independent' }], admin: { condition: (_, s) => s?.team === 'board', description: 'Used for the filter buttons on the Board section.' } },
     { name: 'photo', type: 'upload', relationTo: 'media' },

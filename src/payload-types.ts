@@ -1153,6 +1153,38 @@ export interface Leader {
    * For example: Board Chairperson, Independent Non-Executive Director, Chief Financial Officer.
    */
   role: string;
+  /**
+   * The position this person fills. That card on the website changes from "To be confirmed" to this person. Leave empty to add an extra card at the end.
+   */
+  slot?:
+    | (
+        | 'board-chair'
+        | 'board-deputy'
+        | 'board-ceo'
+        | 'board-ned-1'
+        | 'board-ned-2'
+        | 'board-ned-3'
+        | 'board-ind-1'
+        | 'board-ind-2'
+        | 'board-ind-3'
+        | 'board-fin'
+        | 'board-ops'
+        | 'exec-ceo'
+        | 'exec-coo'
+        | 'exec-cfo'
+        | 'exec-cro'
+        | 'exec-cto'
+        | 'exec-ciso'
+        | 'exec-cdbo'
+        | 'exec-cco'
+        | 'exec-ccbo'
+        | 'exec-crbo'
+        | 'exec-compliance'
+        | 'exec-chro'
+        | 'exec-cmo'
+        | 'exec-cxo'
+      )
+    | null;
   team: 'board' | 'executive';
   /**
    * Used for the filter buttons on the Board section.
@@ -1917,6 +1949,7 @@ export interface CashOutCodesSelect<T extends boolean = true> {
 export interface LeadersSelect<T extends boolean = true> {
   name?: T;
   role?: T;
+  slot?: T;
   team?: T;
   category?: T;
   photo?: T;

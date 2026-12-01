@@ -1,8 +1,9 @@
 'use client'
 import Image from 'next/image'
 import { useEffect, useRef, useState } from 'react'
+import { POSITIONS, type Position } from '@/lib/positions'
 
-type Leader = { id: number; name: string; role: string; team: 'board' | 'executive'; category: string; summary: string; biography: string; qualifications: string; experience: string; expertise: string[]; linkedin: string; photo: { url: string; width: number; height: number; alt: string } | null }
+type Leader = { id: number; slot: string | null; name: string; role: string; team: 'board' | 'executive'; category: string; summary: string; biography: string; qualifications: string; experience: string; expertise: string[]; linkedin: string; photo: { url: string; width: number; height: number; alt: string } | null }
 
 const LEVELS: [string, string][] = [
   ['Shareholders', 'Own the bank, appoint the Board and approve major matters at general meetings.'],
@@ -34,11 +35,19 @@ const POLICIES: [string, string, string][] = [
   ['Cookie Notice', 'Cookies', 'The one essential cookie we use'],
 ]
 const filters: [string, string][] = [['', 'All'], ['leadership', 'Chair and Deputy'], ['executive', 'Executive'], ['non-executive', 'Non-Executive'], ['independent', 'Independent']]
-const groups = ['Group leadership', 'Finance and risk', 'Technology and security', 'Banking and credit', 'Compliance, people and customers']
 
 const Silhouette = () => <svg viewBox="0 0 80 100" role="img" aria-label="No photograph supplied" className="h-full w-full bg-[#dfe6ea]"><circle cx="40" cy="38" r="15" fill="#9aa8b2" /><path d="M8 100c0-24 14-34 32-34s32 10 32 34z" fill="#9aa8b2" /></svg>
 const Portrait = ({ p, className = '' }: { p: Leader; className?: string }) => <div className={`overflow-hidden bg-[#dfe6ea] ${className}`}>{p.photo ? <Image src={p.photo.url} alt={`Portrait of ${p.name}`} width={p.photo.width} height={p.photo.height} className="h-full w-full object-cover" /> : <Silhouette />}</div>
 const Icon = ({ d }: { d: string }) => <svg viewBox="0 0 24 24" aria-hidden="true" className="h-9 w-9 fill-none stroke-[#14C38E] stroke-[1.6]"><path d={d} /></svg>
+type Entry = { key: string; pos: Position | null; leader: Leader | null; role: string; category: string; group?: string }
+/** Every planned position gets a card: the person once confirmed, otherwise "To be confirmed". Extra people without a position follow. */
+function entriesFor(team: 'board' | 'executive', leaders: Leader[]): Entry[] {
+  const used = new Set<number>()
+  const base: Entry[] = POSITIONS.filter(p => p.team === team).map(pos => { const l = leaders.find(x => x.slot === pos.value && x.team === team) ?? null; if (l) used.add(l.id); return { key: pos.value, pos, leader: l, role: l?.role || pos.role, category: l?.category || pos.category || 'non-executive', group: pos.group } })
+  const extra: Entry[] = leaders.filter(l => l.team === team && !used.has(l.id)).map(l => ({ key: `x-${l.id}`, pos: null, leader: l, role: l.role, category: l.category }))
+  return [...base, ...extra]
+}
+const Tbc = ({ dark = false }: { dark?: boolean }) => <span className={`inline-block rounded-full border px-3 py-0.5 text-xs font-semibold ${dark ? 'border-white/30 text-[#aebdc9]' : 'border-[var(--line)] text-[var(--muted)]'}`}>To be confirmed</span>
 const h2 = 'text-[clamp(28px,4vw,40px)] font-semibold leading-tight'
 
 export default function LeadershipPage({ go }: { go: (page: string) => void }) {
@@ -46,13 +55,13 @@ export default function LeadershipPage({ go }: { go: (page: string) => void }) {
   const [filter, setFilter] = useState(''), [open, setOpen] = useState<{ list: Leader[]; i: number } | null>(null), [committee, setCommittee] = useState<number | null>(null), [lvl, setLvl] = useState<number | null>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => { fetch('/leaders', { cache: 'no-store' }).then(r => r.json()).then(d => setLeaders(d.leaders ?? [])).catch(() => setFailed(true)) }, [])
-  const board = (leaders ?? []).filter(l => l.team === 'board'), execs = (leaders ?? []).filter(l => l.team === 'executive')
-  const shown = board.filter(l => !filter || l.category === filter)
+  const boardEntries = entriesFor('board', leaders ?? []), execEntries = entriesFor('executive', leaders ?? [])
+  const board = boardEntries.flatMap(x => x.leader ? [x.leader] : []), execs = execEntries.flatMap(x => x.leader ? [x.leader] : [])
+  const shown = boardEntries.filter(x => !filter || x.category === filter)
   useEffect(() => { const d = dialog.current; if (!d) return; if ((open || committee !== null) && !d.open) d.showModal(); if (!open && committee === null && d.open) d.close() }, [open, committee])
   const close = () => { setOpen(null); setCommittee(null) }
   const nav = (n: number) => open && setOpen({ list: open.list, i: (open.i + n + open.list.length) % open.list.length })
   const cur = open ? open.list[open.i] : null
-  const empty = (what: string) => <p className="rounded-2xl border border-[var(--line)] bg-[var(--soft)] p-6 text-[var(--muted)]">{failed ? 'We could not load this list. Please refresh the page.' : leaders === null ? 'Loading…' : `Our ${what} will be announced here once appointments are confirmed.`}</p>
 
   return <div>
     <section className="relative overflow-hidden bg-[#0B1F3A] text-white"><div className="section !py-24 sm:!py-32">
@@ -64,14 +73,16 @@ export default function LeadershipPage({ go }: { go: (page: string) => void }) {
 
     <section id="board" className="section"><h2 className={h2}>Our Board of Directors</h2>
       <p className="mt-3 mb-8 max-w-[62ch] text-[var(--muted)]">Our Board provides strategic direction, independent oversight and responsible governance, so that Manshya Bank operates with integrity, accountability and a long-term commitment to its stakeholders.</p>
-      {board.length > 0 && <div role="group" aria-label="Filter directors by role" className="mb-6 flex flex-wrap gap-2">{filters.map(([v, l]) => <button key={v} aria-pressed={filter === v} onClick={() => setFilter(v)} className={`min-h-10 rounded-full border px-4 text-sm font-medium ${filter === v ? 'border-[#0B1F3A] bg-[#0B1F3A] text-white' : 'border-[var(--line)]'}`}>{l}</button>)}</div>}
-      {board.length === 0 ? empty('Board of Directors') : <><p className="sr-only" aria-live="polite">{shown.length} of {board.length} directors shown</p><div className="grid gap-7 sm:grid-cols-2 lg:grid-cols-3">{shown.map(p => <article key={p.id} className="flex flex-col overflow-hidden rounded-2xl border border-[var(--line)] border-t-[3px] border-t-[#14C38E] bg-[var(--surface)]"><Portrait p={p} className="aspect-[4/5]" /><div className="flex flex-1 flex-col gap-2 p-5"><h3 className="text-xl font-semibold">{p.name}</h3><p className="text-sm font-semibold text-[var(--green)]">{p.role}</p><p className="text-sm text-[var(--muted)]">{p.summary}</p>{p.qualifications && <p className="text-sm"><b>Qualifications:</b> {p.qualifications}</p>}{p.experience && <p className="text-sm"><b>Experience:</b> {p.experience}</p>}{p.expertise.length > 0 && <ul className="flex flex-wrap gap-1.5">{p.expertise.map(t => <li key={t} className="rounded-full border border-[var(--line)] px-2.5 py-0.5 text-xs">{t}</li>)}</ul>}<div className="mt-auto flex items-center justify-between pt-3"><button className="min-h-11 rounded-xl bg-[#0B1F3A] px-5 text-sm font-semibold text-white" aria-label={`View profile: ${p.name}, ${p.role}`} onClick={() => setOpen({ list: board, i: board.indexOf(p) })}>View profile</button>{p.linkedin && <a href={p.linkedin} rel="noopener noreferrer" target="_blank" aria-label={`${p.name} on LinkedIn`} className="grid h-9 w-9 place-items-center rounded-full border border-[var(--line)] text-xs font-semibold">in</a>}</div></div></article>)}</div></>}
+      <p className="mb-6 rounded-xl border border-[var(--line)] bg-[var(--soft)] p-4 text-sm leading-6 text-[var(--muted)]">{failed ? 'We could not load every profile. Please refresh the page. ' : ''}These are the positions on our planned Board. Names, photographs and biographies are shown as <b>to be confirmed</b> until each appointment is approved and announced, and all appointments are subject to regulatory approval.</p>
+      <div role="group" aria-label="Filter directors by role" className="mb-6 flex flex-wrap gap-2">{filters.map(([v, l]) => <button key={v} aria-pressed={filter === v} onClick={() => setFilter(v)} className={`min-h-10 rounded-full border px-4 text-sm font-medium ${filter === v ? 'border-[#0B1F3A] bg-[#0B1F3A] text-white' : 'border-[var(--line)]'}`}>{l}</button>)}</div>
+      <p className="sr-only" aria-live="polite">{shown.length} of {boardEntries.length} positions shown</p>
+      <div className="grid gap-7 sm:grid-cols-2 lg:grid-cols-3">{shown.map(x => { const p = x.leader; return <article key={x.key} className="flex flex-col overflow-hidden rounded-2xl border border-[var(--line)] border-t-[3px] border-t-[#14C38E] bg-[var(--surface)]">{p ? <Portrait p={p} className="aspect-[4/5]" /> : <div className="aspect-[4/5] overflow-hidden"><Silhouette /></div>}<div className="flex flex-1 flex-col gap-2 p-5"><h3 className="text-xl font-semibold">{p ? p.name : 'Name to be confirmed'}</h3><p className="text-sm font-semibold text-[var(--green)]">{x.role}</p>{p ? <><p className="text-sm text-[var(--muted)]">{p.summary}</p>{p.qualifications && <p className="text-sm"><b>Qualifications:</b> {p.qualifications}</p>}{p.experience && <p className="text-sm"><b>Experience:</b> {p.experience}</p>}{p.expertise.length > 0 && <ul className="flex flex-wrap gap-1.5">{p.expertise.map(t => <li key={t} className="rounded-full border border-[var(--line)] px-2.5 py-0.5 text-xs">{t}</li>)}</ul>}<div className="mt-auto flex items-center justify-between pt-3"><button className="min-h-11 rounded-xl bg-[#0B1F3A] px-5 text-sm font-semibold text-white" aria-label={`View profile: ${p.name}, ${p.role}`} onClick={() => setOpen({ list: board, i: board.indexOf(p) })}>View profile</button>{p.linkedin && <a href={p.linkedin} rel="noopener noreferrer" target="_blank" aria-label={`${p.name} on LinkedIn`} className="grid h-9 w-9 place-items-center rounded-full border border-[var(--line)] text-xs font-semibold">in</a>}</div></> : <div className="mt-1 space-y-2"><p className="text-sm text-[var(--muted)]">Biography, qualifications and experience to be confirmed.</p><Tbc /></div>}</div></article> })}</div>
     </section>
 
     <section id="executive" className="bg-[#0B1F3A] text-[#e8edf1]"><div className="section"><h2 className={`${h2} text-white`}>Executive Management Team</h2>
       <p className="mt-3 mb-8 max-w-[62ch] text-[#aebdc9]">Our executive leadership team turns the bank’s strategic vision into operational excellence, innovation and sustainable performance.</p>
-      {execs.length === 0 ? <p className="rounded-2xl border border-white/20 p-6 text-[#aebdc9]">{failed ? 'We could not load this list. Please refresh the page.' : leaders === null ? 'Loading…' : 'Our executive management team will be announced here once appointments are confirmed.'}</p> : <ul className="grid gap-x-10 md:grid-cols-2">{execs.map((p, i) => <li key={p.id} className="grid grid-cols-[64px_1fr_auto] items-center gap-4 border-b border-white/15 py-5"><Portrait p={p} className="h-16 w-16 rounded-full" /><div><h3 className="text-lg font-semibold text-white">{p.name}</h3><p className="text-sm text-[#7be3bf]">{p.role}</p><p className="mt-1 line-clamp-2 text-sm text-[#aebdc9]">{p.summary}</p></div><button className="min-h-11 rounded-xl border border-white/40 px-4 text-sm hover:bg-[#14C38E] hover:text-[#0B1F3A]" aria-label={`View profile: ${p.name}, ${p.role}`} onClick={() => setOpen({ list: execs, i })}>Profile</button></li>)}</ul>}
-      {execs.length === 0 && <p className="sr-only">{groups.join(', ')}</p>}
+      <p className="mb-8 rounded-xl border border-white/20 p-4 text-sm leading-6 text-[#aebdc9]">These are the planned executive roles. Names, photographs and biographies are <b>to be confirmed</b> until each appointment is approved and announced.</p>
+      <div className="grid gap-x-10 md:grid-cols-2">{execEntries.map(x => { const p = x.leader; return <div key={x.key} className="contents">{x.group && <h3 className={`col-span-full mb-1 text-xl font-semibold text-[#7be3bf] ${x.key === 'exec-ceo' ? '' : 'mt-8'}`}>{x.group}</h3>}<article className="grid grid-cols-[64px_1fr_auto] items-center gap-4 border-b border-white/15 py-5">{p ? <Portrait p={p} className="h-16 w-16 rounded-full" /> : <div className="h-16 w-16 overflow-hidden rounded-full"><Silhouette /></div>}<div><h3 className="text-lg font-semibold text-white">{p ? p.name : 'Name to be confirmed'}</h3><p className="text-sm text-[#7be3bf]">{x.role}</p>{p ? <p className="mt-1 line-clamp-2 text-sm text-[#aebdc9]">{p.summary}</p> : <p className="mt-1 text-sm text-[#aebdc9]">Biography to be confirmed.</p>}</div>{p ? <button className="min-h-11 rounded-xl border border-white/40 px-4 text-sm hover:bg-[#14C38E] hover:text-[#0B1F3A]" aria-label={`View profile: ${p.name}, ${p.role}`} onClick={() => setOpen({ list: execs, i: execs.indexOf(p) })}>Profile</button> : <Tbc dark />}</article></div> })}</div>
     </div></section>
 
     <section id="framework" className="section"><h2 className={h2}>Our Governance Framework</h2><p className="mt-3 mb-8 text-[var(--muted)]">Select a level to see what it is responsible for.</p>

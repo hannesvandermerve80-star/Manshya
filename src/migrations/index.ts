@@ -4,6 +4,7 @@ import * as migration_20261129_085205_spec_features from './20261129_085205_spec
 import * as migration_20261129_135943_commitment_fee from './20261129_135943_commitment_fee';
 import * as migration_20261130_183346_cards_cashout from './20261130_183346_cards_cashout';
 import * as migration_20261201_051140_leaders from './20261201_051140_leaders';
+import * as migration_20261201_053818_leader_slot from './20261201_053818_leader_slot';
 
 export const migrations = [
   {
@@ -34,6 +35,11 @@ export const migrations = [
   {
     up: migration_20261201_051140_leaders.up,
     down: migration_20261201_051140_leaders.down,
-    name: '20261201_051140_leaders'
+    name: '20261201_051140_leaders',
+  },
+  {
+    up: migration_20261201_053818_leader_slot.up,
+    down: migration_20261201_053818_leader_slot.down,
+    name: '20261201_053818_leader_slot'
   },
 ];
