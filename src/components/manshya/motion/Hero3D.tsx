@@ -1,17 +1,19 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
+import logo from '../assets/manshya-logo.png'
 import { hasWebGL, isSmallScreen, prefersReducedMotion, useOnScreen } from './scene-utils'
 
 type Palette = { a: string; b: string; text: string; accent: string; label: string; number: string }
-function cardTexture(THREE: typeof import('three'), p: Palette, maxAniso: number) {
+function cardTexture(THREE: typeof import('three'), p: Palette, maxAniso: number, logoImg: HTMLImageElement | null) {
   const W = 1024, H = 646, c = document.createElement('canvas'); c.width = W; c.height = H
   const g = c.getContext('2d')!
   const grad = g.createLinearGradient(0, 0, W, H); grad.addColorStop(0, p.a); grad.addColorStop(1, p.b); g.fillStyle = grad; g.fillRect(0, 0, W, H)
   // soft flowing lines for depth
   for (let i = 0; i < 9; i++) { g.beginPath(); g.lineWidth = 2; g.strokeStyle = `rgba(255,255,255,${0.035 + i * 0.006})`; for (let x = 0; x <= W; x += 16) { const y = H * 0.45 + Math.sin(x / 150 + i * 0.7) * (40 + i * 8) + i * 22; x ? g.lineTo(x, y) : g.moveTo(x, y) } g.stroke() }
   const glow = g.createRadialGradient(W * 0.85, H * 0.1, 10, W * 0.85, H * 0.1, 460); glow.addColorStop(0, p.accent + '55'); glow.addColorStop(1, p.accent + '00'); g.fillStyle = glow; g.fillRect(0, 0, W, H)
-  g.fillStyle = p.text; g.font = '800 76px "Plus Jakarta Sans", Inter, system-ui, sans-serif'; g.textBaseline = 'alphabetic'; g.fillText('manshya', 70, 150)
-  g.fillStyle = p.accent; g.beginPath(); g.arc(70 + g.measureText('manshya').width + 12, 144, 9, 0, 7); g.fill()
+  // the original Manshya logo on a white plate so it stays readable on the dark card
+  if (logoImg) { g.fillStyle = '#ffffff'; g.beginPath(); g.roundRect(54, 62, 372, 112, 26); g.fill(); g.drawImage(logoImg, 76, 84, 328, 68) }
+  else { g.fillStyle = p.text; g.font = '800 70px "Plus Jakarta Sans", Inter, system-ui, sans-serif'; g.fillText('MANSHYA', 70, 150) }
   // chip
   const chip = g.createLinearGradient(70, 230, 190, 320); chip.addColorStop(0, '#f1d9a0'); chip.addColorStop(1, '#b98d3c'); g.fillStyle = chip; g.beginPath(); g.roundRect(70, 230, 120, 90, 16); g.fill()
   g.strokeStyle = 'rgba(80,50,0,.45)'; g.lineWidth = 2; g.beginPath(); g.moveTo(70, 275); g.lineTo(190, 275); g.moveTo(130, 230); g.lineTo(130, 320); g.stroke()
@@ -34,6 +36,7 @@ export default function Hero3D({ onFail }: { onFail: () => void }) {
     let disposed = false, raf = 0, cleanup = () => {}
     ;(async () => {
       const THREE = await import('three')
+      const logoImg = await new Promise<HTMLImageElement | null>(res => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = logo.src })
       const { RoundedBoxGeometry } = await import('three/examples/jsm/geometries/RoundedBoxGeometry.js')
       const { RoomEnvironment } = await import('three/examples/jsm/environments/RoomEnvironment.js')
       if (disposed) return
@@ -48,7 +51,7 @@ export default function Hero3D({ onFail }: { onFail: () => void }) {
       const rim = new THREE.PointLight(0x14c38e, 14, 18); rim.position.set(-3.5, 2.5, 3); scene.add(rim)
       const key = new THREE.PointLight(0xffffff, 18, 20); key.position.set(3, 3, 5); scene.add(key)
       const edge = new THREE.MeshPhysicalMaterial({ color: 0x0b1f3a, metalness: 0.8, roughness: 0.3 })
-      const mk = (p: Palette) => { const t = cardTexture(THREE, p, aniso); return new THREE.MeshPhysicalMaterial({ map: t, metalness: 0.35, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.08, envMapIntensity: 1.2 }) }
+      const mk = (p: Palette) => { const t = cardTexture(THREE, p, aniso, logoImg); return new THREE.MeshPhysicalMaterial({ map: t, metalness: 0.35, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.08, envMapIntensity: 1.2 }) }
       const front = mk({ a: '#0b1f3a', b: '#0f5a55', text: '#ffffff', accent: '#14c38e', label: '#9fe8cd', number: '#c3d2de' })
       const back = mk({ a: '#e7f5ee', b: '#9be3c6', text: '#0b1f3a', accent: '#087453', label: '#0b5a43', number: '#27414a' })
       const geo = () => new RoundedBoxGeometry(3.4, 2.144, 0.07, 6, 0.16)

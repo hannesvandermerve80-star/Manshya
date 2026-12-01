@@ -1,3 +1,4 @@
+import logo from '../assets/manshya-logo.png'
 import type { ReactNode } from 'react'
 
 const defs = (id: string) => <defs>
@@ -17,7 +18,7 @@ function CardsArt() { return <Wrap id="cd">
   <ellipse cx="100" cy="106" rx="56" ry="6" fill="#0B1F3A" opacity=".1" />
   <g className="mx-card-spin" style={{ transformOrigin: '100px 60px' }}>
     <rect x="44" y="26" width="112" height="70" rx="10" fill="url(#cd-n)" /><rect x="44" y="26" width="112" height="70" rx="10" fill="url(#cd-s)" opacity=".6" />
-    <rect x="56" y="44" width="22" height="16" rx="3" fill="#e9cf8f" /><text x="56" y="38" fontSize="8" fontWeight="800" fill="#fff">manshya.</text>
+    <rect x="56" y="44" width="22" height="16" rx="3" fill="#e9cf8f" /><rect x="54" y="22" width="56" height="18" rx="4" fill="#fff" /><image href={logo.src} x="58" y="25" width="48" height="11" />
     <text x="56" y="82" fontSize="7" fill="#c3d2de" letterSpacing="1.4">••••  ••••  ••••  4829</text><circle cx="140" cy="38" r="5" fill="#35d6a2" /><path className="mx-sheen" d="M44 70 156 40V26H44Z" fill="#fff" opacity=".12" />
   </g>
 </Wrap> }
