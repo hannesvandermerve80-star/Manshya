@@ -1,6 +1,6 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
-import logo from '../assets/manshya-logo.png'
+import logo from '../assets/manshya-logo-light.png'
 import { hasWebGL, isSmallScreen, prefersReducedMotion, useOnScreen } from './scene-utils'
 
 type Palette = { a: string; b: string; text: string; accent: string; label: string; number: string }
@@ -11,8 +11,8 @@ function cardTexture(THREE: typeof import('three'), p: Palette, maxAniso: number
   // soft flowing lines for depth
   for (let i = 0; i < 9; i++) { g.beginPath(); g.lineWidth = 2; g.strokeStyle = `rgba(255,255,255,${0.035 + i * 0.006})`; for (let x = 0; x <= W; x += 16) { const y = H * 0.45 + Math.sin(x / 150 + i * 0.7) * (40 + i * 8) + i * 22; x ? g.lineTo(x, y) : g.moveTo(x, y) } g.stroke() }
   const glow = g.createRadialGradient(W * 0.85, H * 0.1, 10, W * 0.85, H * 0.1, 460); glow.addColorStop(0, p.accent + '55'); glow.addColorStop(1, p.accent + '00'); g.fillStyle = glow; g.fillRect(0, 0, W, H)
-  // the original Manshya logo on a white plate so it stays readable on the dark card
-  if (logoImg) { g.fillStyle = '#ffffff'; g.beginPath(); g.roundRect(54, 62, 372, 112, 26); g.fill(); g.drawImage(logoImg, 76, 84, 328, 68) }
+  // the Manshya logo with a transparent background (white lettering for the dark card)
+  if (logoImg) g.drawImage(logoImg, 64, 66, 352, 80)
   else { g.fillStyle = p.text; g.font = '800 70px "Plus Jakarta Sans", Inter, system-ui, sans-serif'; g.fillText('MANSHYA', 70, 150) }
   // chip
   const chip = g.createLinearGradient(70, 230, 190, 320); chip.addColorStop(0, '#f1d9a0'); chip.addColorStop(1, '#b98d3c'); g.fillStyle = chip; g.beginPath(); g.roundRect(70, 230, 120, 90, 16); g.fill()
