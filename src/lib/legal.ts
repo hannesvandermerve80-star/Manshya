@@ -191,7 +191,7 @@ export const modernSlaveryDoc: LegalDoc = {
       'Where we find a problem we will first work with the supplier to put it right, with a deadline. We will end the relationship if it is not corrected, or if the problem is serious. Where a victim is identified, the victim’s safety and wellbeing come before our commercial interests.',
     ] },
     { title: 'Our role as a bank: financial crime and trafficking', clauses: [
-      'We will carry out customer due diligence on every customer before opening an account. Our account opening already requires verified identity documents, a selfie, and confirmed email and mobile number, and staff review every application.',
+      'We will carry out customer due diligence on every customer before opening an account. Our account opening already requires verified identity documents, a selfie, and checked email and mobile number, and staff review every application.',
       'We will monitor accounts for suspicious activity, including the warning signs listed above. Our system already flags unusually large amounts and bursts of transfers for staff review, and staff can restrict an account while it is investigated.',
       'Where we suspect that an account is being used for trafficking or the laundering of its proceeds, we will report it to the Financial Intelligence Centre and, where required, to law enforcement. We may not be able to tell the customer that we have done so, because the law prohibits “tipping off”.',
       'We will not provide financial services where we cannot satisfy ourselves about the source of funds, and we will give staff guidance on recognising and escalating the signs of trafficking.',
