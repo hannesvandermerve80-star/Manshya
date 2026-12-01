@@ -19,7 +19,7 @@ function cardTexture(THREE: typeof import('three'), p: Palette, maxAniso: number
   g.strokeStyle = p.text + 'cc'; g.lineWidth = 7; g.lineCap = 'round'
   for (let i = 0; i < 3; i++) { g.beginPath(); g.arc(250, 275, 22 + i * 18, -0.9, 0.9); g.stroke() }
   g.fillStyle = p.text; g.font = '500 52px "Courier New", monospace'; g.fillText('••••  ••••  ••••  4829', 70, 440)
-  g.fillStyle = p.label; g.font = '600 26px Inter, system-ui, sans-serif'; g.fillText('ILLUSTRATIVE CARD · NOT ISSUED', 70, 545)
+  g.fillStyle = p.label; g.font = '600 26px Inter, system-ui, sans-serif'; g.fillText('MANSHYA DEBIT', 70, 545)
   g.fillStyle = p.number; g.font = '500 26px Inter, system-ui, sans-serif'; g.fillText('Applications open · licence in progress', 70, 585)
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = maxAniso; return tex
 }
