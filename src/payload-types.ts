@@ -176,6 +176,7 @@ export interface Config {
     'bill-payments': BillPayment;
     cards: Card;
     'cash-out-codes': CashOutCode;
+    leaders: Leader;
     adjustments: Adjustment;
     'risk-flags': RiskFlag;
     'payload-kv': PayloadKv;
@@ -205,6 +206,7 @@ export interface Config {
     'bill-payments': BillPaymentsSelect<false> | BillPaymentsSelect<true>;
     cards: CardsSelect<false> | CardsSelect<true>;
     'cash-out-codes': CashOutCodesSelect<false> | CashOutCodesSelect<true>;
+    leaders: LeadersSelect<false> | LeadersSelect<true>;
     adjustments: AdjustmentsSelect<false> | AdjustmentsSelect<true>;
     'risk-flags': RiskFlagsSelect<false> | RiskFlagsSelect<true>;
     'payload-kv': PayloadKvSelect<false> | PayloadKvSelect<true>;
@@ -1142,6 +1144,69 @@ export interface CashOutCode {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "leaders".
+ */
+export interface Leader {
+  id: number;
+  name: string;
+  /**
+   * For example: Board Chairperson, Independent Non-Executive Director, Chief Financial Officer.
+   */
+  role: string;
+  team: 'board' | 'executive';
+  /**
+   * Used for the filter buttons on the Board section.
+   */
+  category?: ('leadership' | 'executive' | 'non-executive' | 'independent') | null;
+  photo?: (number | null) | Media;
+  /**
+   * Two or three sentences shown on the card.
+   */
+  summary: string;
+  /**
+   * Full approved biography. Only publish verified qualifications and history.
+   */
+  biography?: string | null;
+  qualifications?: string | null;
+  experience?: string | null;
+  expertise?:
+    | {
+        area: string;
+        id?: string | null;
+      }[]
+    | null;
+  linkedin?: string | null;
+  /**
+   * Lowest number appears first.
+   */
+  order?: number | null;
+  /**
+   * Show on the website.
+   */
+  published?: boolean | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "adjustments".
  */
 export interface Adjustment {
@@ -1310,6 +1375,10 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'cash-out-codes';
         value: number | CashOutCode;
+      } | null)
+    | ({
+        relationTo: 'leaders';
+        value: number | Leader;
       } | null)
     | ({
         relationTo: 'adjustments';
@@ -1843,6 +1912,34 @@ export interface CashOutCodesSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "leaders_select".
+ */
+export interface LeadersSelect<T extends boolean = true> {
+  name?: T;
+  role?: T;
+  team?: T;
+  category?: T;
+  photo?: T;
+  summary?: T;
+  biography?: T;
+  qualifications?: T;
+  experience?: T;
+  expertise?:
+    | T
+    | {
+        area?: T;
+        id?: T;
+      };
+  linkedin?: T;
+  order?: T;
+  published?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "adjustments_select".
  */
 export interface AdjustmentsSelect<T extends boolean = true> {
@@ -1976,6 +2073,7 @@ export interface CollectionQueryWidget {
       | 'bill-payments'
       | 'cards'
       | 'cash-out-codes'
+      | 'leaders'
       | 'adjustments'
       | 'risk-flags';
     where?:
@@ -2019,6 +2117,7 @@ export interface ActivityWidget {
           | 'bill-payments'
           | 'cards'
           | 'cash-out-codes'
+          | 'leaders'
           | 'adjustments'
           | 'risk-flags'
         )[]

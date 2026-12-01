@@ -158,3 +158,6 @@ While this variable is `off`, email and SMS codes are not required. Email owners
 ## Cards and cash codes
 - Cards: customers choose Visa or Mastercard; staff issue in `/admin` (Cards). No card numbers, CVV or PINs are stored. A card processor connects only through `src/lib/card-processor.ts` (see `CARDS-ATM-PARTNER-CHECKLIST.md`).
 - Cash codes (`cash-out-codes`): one-time 8-digit code, shown once, stored only as a keyed hash, valid 24 hours, at most 2 open per account, `CASH_OUT_LIMIT_ZMW` per code (default 5000). Staff open the code in `/admin`, type the code the customer reads out into "Presented code", set status to collected. Only then is the debit posted. Check the customer's ID at the counter.
+
+## Leadership page (/leadership)
+Board and executive profiles come from the **Board and executive team** collection in `/admin` (Website group). A person appears only when "Show on website" is ticked, so publish only verified, approved biographies and photographs. The page shows "will be announced" until people are added. Committee names, governance levels and principles are fixed text in `LeadershipPage.tsx`; confirm they match the bank's actual governance before launch.

@@ -26,6 +26,7 @@ import { Notifications } from './collections/Notifications'
 import { Beneficiaries } from './collections/Beneficiaries'
 import { BillPayments } from './collections/BillPayments'
 import { Cards } from './collections/Cards'
+import { Leaders } from './collections/Leaders'
 import { CashOutCodes } from './collections/CashOutCodes'
 import { Adjustments } from './collections/Adjustments'
 import { RiskFlags } from './collections/RiskFlags'
@@ -76,7 +77,7 @@ const baseConfig: Omit<Config, 'db' | 'editor' | 'secret'> = {
     fallbackLanguage: 'en',
     supportedLanguages: { 'en': adminLanguage },
   },
-  collections: [Admins, Media, Folders, Tags, Users, Applications, ApplicationDocuments, SupportRequests, OtpChallenges, Accounts, Transactions, Deposits, CommitmentFees, WithdrawalRequests, Notifications, Beneficiaries, BillPayments, Cards, CashOutCodes, Adjustments, RiskFlags],
+  collections: [Admins, Media, Folders, Tags, Users, Applications, ApplicationDocuments, SupportRequests, OtpChallenges, Accounts, Transactions, Deposits, CommitmentFees, WithdrawalRequests, Notifications, Beneficiaries, BillPayments, Cards, CashOutCodes, Leaders, Adjustments, RiskFlags],
   onInit: async payload => {
     // Optional first super-admin from ADMIN_EMAIL / ADMIN_PASSWORD. Created only if no admin with that email exists; never overwritten.
     const email = (process.env.ADMIN_EMAIL ?? '').trim().toLowerCase(), password = process.env.ADMIN_PASSWORD ?? ''

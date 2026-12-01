@@ -3,6 +3,7 @@ import * as migration_20261129_033757_banking_ledger from './20261129_033757_ban
 import * as migration_20261129_085205_spec_features from './20261129_085205_spec_features';
 import * as migration_20261129_135943_commitment_fee from './20261129_135943_commitment_fee';
 import * as migration_20261130_183346_cards_cashout from './20261130_183346_cards_cashout';
+import * as migration_20261201_051140_leaders from './20261201_051140_leaders';
 
 export const migrations = [
   {
@@ -28,6 +29,11 @@ export const migrations = [
   {
     up: migration_20261130_183346_cards_cashout.up,
     down: migration_20261130_183346_cards_cashout.down,
-    name: '20261130_183346_cards_cashout'
+    name: '20261130_183346_cards_cashout',
+  },
+  {
+    up: migration_20261201_051140_leaders.up,
+    down: migration_20261201_051140_leaders.down,
+    name: '20261201_051140_leaders'
   },
 ];
