@@ -8,7 +8,7 @@ const Hero3D = dynamic(() => import('./Hero3D'), { ssr: false })
 
 /** Static CSS card shown when WebGL is unavailable, so the hero never looks empty. */
 function FallbackCard() {
-  return <div className="absolute inset-0 grid place-items-center"><Image src={visaArt} alt="" width={1385} height={732} priority className="h-auto w-[92%] max-w-[560px]" /></div>
+  return <div className="absolute inset-0 grid place-items-center"><Image src={visaArt} alt="" width={1100} height={581} priority className="h-auto w-[92%] max-w-[560px]" /></div>
 }
 
 export default function HeroStage() {

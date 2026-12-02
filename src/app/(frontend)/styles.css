@@ -279,3 +279,16 @@ html.mx-motion [data-inview]:not(.is-in) [data-chart-out] { opacity: 0; }
 @keyframes mx-scan { from { top: 4px; } to { top: calc(100% - 7px); } }
 @keyframes mx-pop { from { opacity: 0; transform: translateY(10px) scale(.92); } to { opacity: 1; transform: none; } }
 
+
+/* Skip link: hidden until it receives keyboard focus. */
+.skip-link { position: absolute; left: 12px; top: -64px; z-index: 100; padding: 12px 18px; border-radius: 10px; background: #0B1F3A; color: #fff; font-weight: 600; font-size: 14px; transition: top .15s; }
+.skip-link:focus { top: 12px; }
+
+/* Larger, on-brand checkboxes and radios (24px touch target guidance). */
+input[type='checkbox'], input[type='radio'] { width: 1.25rem; height: 1.25rem; flex-shrink: 0; accent-color: var(--green); }
+
+/* Typographic polish: balanced headings, tidier paragraph endings, sensible anchor offsets, brand selection colour. */
+h1, h2, h3 { text-wrap: balance; }
+p, li { text-wrap: pretty; }
+html { scroll-padding-top: 120px; -webkit-text-size-adjust: 100%; text-rendering: optimizeLegibility; }
+::selection { background: #14C38E55; }

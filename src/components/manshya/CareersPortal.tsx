@@ -98,14 +98,14 @@ function Landing({ nav }: { nav: (p: string) => void }) {
 
 function List({ title, items }: { title: string; items?: string[] }) {
   if (!items?.length) return null
-  return <section className="mt-8"><h3 className="text-lg font-semibold">{title}</h3><ul className="mt-3 list-disc space-y-1.5 pl-5 leading-7">{items.map(x => <li key={x}>{x}</li>)}</ul></section>
+  return <section className="mt-8"><h2 className="text-lg font-semibold">{title}</h2><ul className="mt-3 list-disc space-y-1.5 pl-5 leading-7">{items.map(x => <li key={x}>{x}</li>)}</ul></section>
 }
 
 function Job({ slug, nav }: { slug: string; nav: (p: string) => void }) {
   const [v, setV] = useState<PublicVacancy | null>(null), [error, setError] = useState('')
   useEffect(() => { get<{ vacancy: PublicVacancy }>(`vacancy?slug=${encodeURIComponent(slug)}`).then(r => setV(r.vacancy)).catch(e => setError(e.message)) }, [slug])
   if (error) return <section className="section"><Banner tone="error">{error}</Banner><button className={`${secondary} mt-6`} onClick={() => nav('/careers')}>See all vacancies</button></section>
-  if (!v) return <section className="section"><p className="text-[var(--muted)]">Loading…</p></section>
+  if (!v) return <section className="section"><h1 className="sr-only">Job description</h1><p className="text-[var(--muted)]">Loading…</p></section>
   const docs = v.documents ?? []
   const group = (r: string) => docs.filter(d => d.requirement === r)
   return (
@@ -117,18 +117,18 @@ function Job({ slug, nav }: { slug: string; nav: (p: string) => void }) {
           <h1 className="mt-3 text-[36px] leading-tight font-semibold tracking-[-1px] md:text-[48px]">{v.title}</h1>
           {v.demonstration && <div className="mt-4"><Banner>Demonstration vacancy for testing only. It is not a real recruitment opportunity.</Banner></div>}
           <p className="mt-6 text-lg leading-8">{v.summary}</p>
-          {v.about && <section className="mt-8"><h3 className="text-lg font-semibold">About the bank and the position</h3><p className="mt-3 leading-7">{v.about}</p></section>}
+          {v.about && <section className="mt-8"><h2 className="text-lg font-semibold">About the bank and the position</h2><p className="mt-3 leading-7">{v.about}</p></section>}
           <List title="Key responsibilities" items={v.responsibilities} />
           <List title="Academic qualifications" items={v.academic} />
           <List title="Professional qualifications" items={v.professional} />
           <List title="Experience requirements" items={v.experienceRequirements} />
           <List title="Skills and competencies" items={v.skills} />
-          <section className="mt-8"><h3 className="text-lg font-semibold">Required documents</h3>
-            {(['mandatory', 'conditional', 'optional'] as const).map(r => group(r).length > 0 && <div key={r} className="mt-4"><h4 className="text-sm font-semibold tracking-wide text-[var(--muted)] uppercase">{r === 'mandatory' ? 'Mandatory' : r === 'conditional' ? 'Where applicable' : 'Optional'}</h4><ul className="mt-2 space-y-2">{group(r).map(d => <li key={d.key} className="rounded-xl border border-[var(--line)] p-3"><span className="font-medium">{d.label}</span>{d.description && <span className="block text-sm text-[var(--muted)]">{d.description}</span>}</li>)}</ul></div>)}
+          <section className="mt-8"><h2 className="text-lg font-semibold">Required documents</h2>
+            {(['mandatory', 'conditional', 'optional'] as const).map(r => group(r).length > 0 && <div key={r} className="mt-4"><h3 className="text-sm font-semibold tracking-wide text-[var(--muted)] uppercase">{r === 'mandatory' ? 'Mandatory' : r === 'conditional' ? 'Where applicable' : 'Optional'}</h3><ul className="mt-2 space-y-2">{group(r).map(d => <li key={d.key} className="rounded-xl border border-[var(--line)] p-3"><span className="font-medium">{d.label}</span>{d.description && <span className="block text-sm text-[var(--muted)]">{d.description}</span>}</li>)}</ul></div>)}
           </section>
           <List title="Additional requirements" items={v.additional} />
           {v.regulated && <div className="mt-6"><Banner>This is a regulated position. You will be asked to make additional declarations, and the bank will run a separate regulatory verification step. Submitting an application is not a submission to the Bank of Zambia.</Banner></div>}
-          <section className="mt-8"><h3 className="text-lg font-semibold">How to apply</h3>
+          <section className="mt-8"><h2 className="text-lg font-semibold">How to apply</h2>
             <p className="mt-3 leading-7">{v.applicationInstructions || `Select Apply Now, complete each step of the online form and upload your documents as ${v.formats ?? 'PDF, DOC, DOCX, JPG, JPEG or PNG'} files of up to ${v.maxUploadMB ?? 10} MB each. You will receive a reference number when you submit. Applications must be received by the closing date.`}</p></section>
         </div>
         <aside className="lg:sticky lg:top-28 lg:self-start"><div className={card}>
