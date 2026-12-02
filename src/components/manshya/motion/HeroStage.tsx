@@ -2,14 +2,13 @@
 import { useCallback, useState } from 'react'
 import dynamic from 'next/dynamic'
 import Image from 'next/image'
-import logo from '../assets/manshya-logo-light.png'
+import visaArt from '../assets/hero-visa.png'
 
 const Hero3D = dynamic(() => import('./Hero3D'), { ssr: false })
 
 /** Static CSS card shown when WebGL is unavailable, so the hero never looks empty. */
 function FallbackCard() {
-  return <div className="absolute inset-0 grid place-items-center"><div className="relative aspect-[1.586] w-[78%] max-w-[420px] rotate-[-8deg] rounded-[22px] bg-gradient-to-br from-[#0b1f3a] to-[#0f5a55] p-7 text-white shadow-2xl">
-    <Image src={logo} alt="Manshya" width={1372} height={312} className="h-auto w-[150px]" /><div className="mt-8 h-9 w-14 rounded-md bg-gradient-to-br from-[#f1d9a0] to-[#b98d3c]" /><p className="mt-6 font-mono text-lg tracking-widest">•••• •••• •••• 4829</p><p className="mt-3 text-[11px] tracking-wide text-[#9fe8cd]">MANSHYA DEBIT</p></div></div>
+  return <div className="absolute inset-0 grid place-items-center"><Image src={visaArt} alt="" width={1385} height={732} priority className="h-auto w-[92%] max-w-[560px]" /></div>
 }
 
 export default function HeroStage() {

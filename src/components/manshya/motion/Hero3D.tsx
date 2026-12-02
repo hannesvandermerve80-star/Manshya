@@ -1,30 +1,8 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
-import logo from '../assets/manshya-logo-light.png'
+import visaArt from '../assets/hero-visa.png'
+import mastercardArt from '../assets/hero-mastercard.png'
 import { hasWebGL, isSmallScreen, prefersReducedMotion, useOnScreen } from './scene-utils'
-
-type Palette = { a: string; b: string; text: string; accent: string; label: string; number: string }
-function cardTexture(THREE: typeof import('three'), p: Palette, maxAniso: number, logoImg: HTMLImageElement | null) {
-  const W = 1024, H = 646, c = document.createElement('canvas'); c.width = W; c.height = H
-  const g = c.getContext('2d')!
-  const grad = g.createLinearGradient(0, 0, W, H); grad.addColorStop(0, p.a); grad.addColorStop(1, p.b); g.fillStyle = grad; g.fillRect(0, 0, W, H)
-  // soft flowing lines for depth
-  for (let i = 0; i < 9; i++) { g.beginPath(); g.lineWidth = 2; g.strokeStyle = `rgba(255,255,255,${0.035 + i * 0.006})`; for (let x = 0; x <= W; x += 16) { const y = H * 0.45 + Math.sin(x / 150 + i * 0.7) * (40 + i * 8) + i * 22; x ? g.lineTo(x, y) : g.moveTo(x, y) } g.stroke() }
-  const glow = g.createRadialGradient(W * 0.85, H * 0.1, 10, W * 0.85, H * 0.1, 460); glow.addColorStop(0, p.accent + '55'); glow.addColorStop(1, p.accent + '00'); g.fillStyle = glow; g.fillRect(0, 0, W, H)
-  // the Manshya logo with a transparent background (white lettering for the dark card)
-  if (logoImg) g.drawImage(logoImg, 64, 66, 352, 80)
-  else { g.fillStyle = p.text; g.font = '800 70px "Plus Jakarta Sans", Inter, system-ui, sans-serif'; g.fillText('MANSHYA', 70, 150) }
-  // chip
-  const chip = g.createLinearGradient(70, 230, 190, 320); chip.addColorStop(0, '#f1d9a0'); chip.addColorStop(1, '#b98d3c'); g.fillStyle = chip; g.beginPath(); g.roundRect(70, 230, 120, 90, 16); g.fill()
-  g.strokeStyle = 'rgba(80,50,0,.45)'; g.lineWidth = 2; g.beginPath(); g.moveTo(70, 275); g.lineTo(190, 275); g.moveTo(130, 230); g.lineTo(130, 320); g.stroke()
-  // contactless
-  g.strokeStyle = p.text + 'cc'; g.lineWidth = 7; g.lineCap = 'round'
-  for (let i = 0; i < 3; i++) { g.beginPath(); g.arc(250, 275, 22 + i * 18, -0.9, 0.9); g.stroke() }
-  g.fillStyle = p.text; g.font = '500 52px "Courier New", monospace'; g.fillText('••••  ••••  ••••  4829', 70, 440)
-  g.fillStyle = p.label; g.font = '600 26px Inter, system-ui, sans-serif'; g.fillText('MANSHYA DEBIT', 70, 545)
-  g.fillStyle = p.number; g.font = '500 26px Inter, system-ui, sans-serif'; g.fillText('Applications open · licence in progress', 70, 585)
-  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = maxAniso; return tex
-}
 
 /** Cinematic 3D card with reflections, depth lighting, particles and mouse response. Loads three.js on demand. */
 export default function Hero3D({ onFail }: { onFail: () => void }) {
@@ -36,8 +14,8 @@ export default function Hero3D({ onFail }: { onFail: () => void }) {
     let disposed = false, raf = 0, cleanup = () => {}
     ;(async () => {
       const THREE = await import('three')
-      const logoImg = await new Promise<HTMLImageElement | null>(res => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = logo.src })
-      const { RoundedBoxGeometry } = await import('three/examples/jsm/geometries/RoundedBoxGeometry.js')
+      const load = (src: string) => new Promise<HTMLImageElement>((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('card image')); im.src = src })
+      const [visaImg, mcImg] = await Promise.all([load(visaArt.src), load(mastercardArt.src)])
       const { RoomEnvironment } = await import('three/examples/jsm/environments/RoomEnvironment.js')
       if (disposed) return
       const small = isSmallScreen(), still = prefersReducedMotion()
@@ -50,13 +28,13 @@ export default function Hero3D({ onFail }: { onFail: () => void }) {
       const aniso = renderer.capabilities.getMaxAnisotropy()
       const rim = new THREE.PointLight(0x14c38e, 14, 18); rim.position.set(-3.5, 2.5, 3); scene.add(rim)
       const key = new THREE.PointLight(0xffffff, 18, 20); key.position.set(3, 3, 5); scene.add(key)
-      const edge = new THREE.MeshPhysicalMaterial({ color: 0x0b1f3a, metalness: 0.8, roughness: 0.3 })
-      const mk = (p: Palette) => { const t = cardTexture(THREE, p, aniso, logoImg); return new THREE.MeshPhysicalMaterial({ map: t, metalness: 0.35, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.08, envMapIntensity: 1.2 }) }
-      const front = mk({ a: '#0b1f3a', b: '#0f5a55', text: '#ffffff', accent: '#14c38e', label: '#9fe8cd', number: '#c3d2de' })
-      const back = mk({ a: '#e7f5ee', b: '#9be3c6', text: '#0b1f3a', accent: '#087453', label: '#0b5a43', number: '#27414a' })
-      const geo = () => new RoundedBoxGeometry(3.4, 2.144, 0.07, 6, 0.16)
-      const card = new THREE.Mesh(geo(), [edge, edge, edge, edge, front, edge]); const card2 = new THREE.Mesh(geo(), [edge, edge, edge, edge, back, edge])
-      const group = new THREE.Group(); group.add(card); card2.position.set(1.15, -0.95, -1.5); card2.rotation.set(0.05, -0.35, -0.12); group.add(card2); scene.add(group)
+      // The supplied card artwork, with transparent backgrounds, drawn on flat planes so nothing is cropped or recoloured.
+      const tex = (img: HTMLImageElement) => { const t = new THREE.Texture(img); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = aniso; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.needsUpdate = true; return t }
+      const plane = (img: HTMLImageElement, width: number) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(width, width * img.naturalHeight / img.naturalWidth), new THREE.MeshBasicMaterial({ map: tex(img), transparent: true, toneMapped: false, depthWrite: false })); return m }
+      const card = plane(visaImg, 4.2), card2 = plane(mcImg, 2.1)
+      card.position.set(-0.4, 0.75, 0); card.renderOrder = 1
+      card2.position.set(1.45, -0.95, 0.5); card2.rotation.set(0, -0.1, -0.04); card2.renderOrder = 2
+      const group = new THREE.Group(); group.add(card); group.add(card2); scene.add(group)
       // soft contact shadow
       const sc = document.createElement('canvas'); sc.width = sc.height = 128; const sg = sc.getContext('2d')!; const rg = sg.createRadialGradient(64, 64, 4, 64, 64, 62); rg.addColorStop(0, 'rgba(11,31,58,.38)'); rg.addColorStop(1, 'rgba(11,31,58,0)'); sg.fillStyle = rg; sg.fillRect(0, 0, 128, 128)
       const shadow = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 1.5), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sc), transparent: true, depthWrite: false })); shadow.rotation.x = -Math.PI / 2; shadow.position.y = -2.1; scene.add(shadow)
@@ -88,7 +66,7 @@ export default function Hero3D({ onFail }: { onFail: () => void }) {
       const loop = () => { raf = requestAnimationFrame(loop); if (!onRef.current) return; const dt = Math.min(clock.getDelta(), 0.05); frame(dt) }
       resize(); setReady(true)
       if (still) frame(0); else { clock.start(); loop() }
-      cleanup = () => { cancelAnimationFrame(raf); ro.disconnect(); window.removeEventListener('pointermove', move); host.removeEventListener('pointerleave', leave); [geo, ].forEach(() => {}); card.geometry.dispose(); card2.geometry.dispose(); [edge, front, back].forEach(m => { m.map?.dispose(); m.dispose() }); pg.dispose(); env.dispose(); pmrem.dispose(); renderer.dispose(); renderer.domElement.remove() }
+      cleanup = () => { cancelAnimationFrame(raf); ro.disconnect(); window.removeEventListener('pointermove', move); host.removeEventListener('pointerleave', leave); [card, card2].forEach(c => { const m = c.material as import('three').MeshBasicMaterial; c.geometry.dispose(); m.map?.dispose(); m.dispose() }); pg.dispose(); env.dispose(); pmrem.dispose(); renderer.dispose(); renderer.domElement.remove() }
     })().catch(() => { if (!disposed) onFail() })
     return () => { disposed = true; cleanup() }
   }, [onFail])
