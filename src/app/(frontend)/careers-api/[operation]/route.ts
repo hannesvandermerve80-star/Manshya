@@ -3,7 +3,7 @@ import { getPayloadClient } from '@/lib/payload'
 import { checkOrigin, rateLimit, readJsonObject, readMultipart } from '@/lib/request-security'
 import { sendEmail } from '@/lib/notify'
 import { audit } from '@/collections/Careers'
-import { WORK_AUTHORISATION } from '@/lib/careers'
+import { WORK_AUTHORISATION, publishesPhoto, withSelfie } from '@/lib/careers'
 import { EMAIL_RE, effectiveStatus, findVacancy, maxUploadMB, newDraftToken, newReference, publicVacancy, retentionMonths, saveDocument, str, sweepOrphans } from '@/lib/careers-server'
 
 export const dynamic = 'force-dynamic'
@@ -50,8 +50,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ ope
       if (!(file instanceof File)) throw new APIError('Choose a document to upload.', 400)
       const vacancy = await findVacancy(payload, slug)
       if (!vacancy || effectiveStatus(vacancy) !== 'open') throw new APIError('This position is no longer accepting applications.', 410)
-      const spec = (vacancy.documents ?? []).find(d => d.key === docKey)
+      const spec = withSelfie(vacancy.documents ?? []).find(d => d.key === docKey)
       if (!spec) throw new APIError('That document is not part of this application.', 400)
+      if (docKey === 'selfie' && !/\.(jpe?g|png)$/i.test(file.name)) throw new APIError('Take the selfie with your camera.', 400)
       void sweepOrphans(payload)
       const mine = await payload.find({ collection: 'job-application-documents', overrideAccess: true, depth: 0, limit: 60, where: { and: [{ draftToken: { equals: token } }, { application: { exists: false } }] } })
       if (mine.totalDocs >= 40 && !mine.docs.some(d => d.docKey === docKey)) throw new APIError('Too many documents for one application.', 400)
@@ -90,7 +91,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ ope
       if (isUpload) {
         if (['Successful', 'Unsuccessful'].includes(app.status ?? '')) throw new APIError('This application is closed to new documents.', 409)
         const docKey = get('docKey'), file = form!.get('file')
-        const spec = (vacancy.documents ?? []).find(d => d.key === docKey)
+        const spec = withSelfie(vacancy.documents ?? []).find(d => d.key === docKey)
         if (!spec || !(file instanceof File)) throw new APIError('Choose the document and the file.', 400)
         const saved = await saveDocument(payload, { vacancyId: vacancy.id, docKey, label: spec.label, fileName: file.name, bytes: Buffer.from(await file.arrayBuffer()), applicationId: app.id })
         await audit(payload, undefined, 'document.added-by-applicant', reference, spec.label)
@@ -99,7 +100,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ ope
       const docs = await payload.find({ collection: 'job-application-documents', overrideAccess: true, depth: 0, limit: 100, where: { application: { equals: app.id } } })
       const latest = new Map<string, (typeof docs.docs)[number]>()
       for (const d of docs.docs) { const cur = latest.get(d.docKey); if (!cur || d.createdAt > cur.createdAt) latest.set(d.docKey, d) }
-      const specs = vacancy.documents ?? []
+      const specs = withSelfie(vacancy.documents ?? [])
       return json({
         application: {
           reference: app.reference, vacancyTitle: app.vacancyTitle, jobReference: app.jobReference, status: app.status, submittedAt: app.submittedAt, message: app.publicMessage ?? '',
@@ -170,9 +171,10 @@ async function submit(payload: Awaited<ReturnType<typeof getPayloadClient>>, bod
   const decl = (body.declarations ?? {}) as Record<string, unknown>
   const declarations = {
     accuracy: decl.accuracy === true, verification: decl.verification === true, privacy: decl.privacy === true, falseInformation: decl.falseInformation === true, conflictOfInterest: decl.conflictOfInterest === true,
-    conflictDetails: str(decl.conflictDetails, 1000), regulatoryFitAndProper: decl.regulatoryFitAndProper === true, regulatoryBackground: decl.regulatoryBackground === true,
+    conflictDetails: str(decl.conflictDetails, 1000), regulatoryFitAndProper: decl.regulatoryFitAndProper === true, regulatoryBackground: decl.regulatoryBackground === true, photoPublication: decl.photoPublication === true,
   }
   for (const k of ['accuracy', 'verification', 'privacy', 'falseInformation', 'conflictOfInterest'] as const) if (!declarations[k]) errors[`declarations.${k}`] = 'You must accept this to apply.'
+  if (publishesPhoto(vacancy.category) && !declarations.photoPublication) errors['declarations.photoPublication'] = 'You must agree for this position, or choose a different one.'
   if (vacancy.regulated) for (const k of ['regulatoryFitAndProper', 'regulatoryBackground'] as const) if (!declarations[k]) errors[`declarations.${k}`] = 'You must accept this to apply for this position.'
 
   const sig = str(body.signatureName, 160)
@@ -181,7 +183,7 @@ async function submit(payload: Awaited<ReturnType<typeof getPayloadClient>>, bod
   // Mandatory documents must all be present.
   const uploaded = await payload.find({ collection: 'job-application-documents', overrideAccess: true, depth: 0, limit: 100, where: { and: [{ draftToken: { equals: token } }, { application: { exists: false } }, { vacancy: { equals: vacancy.id } }] } })
   const have = new Set(uploaded.docs.map(d => d.docKey))
-  const missing = (vacancy.documents ?? []).filter(d => d.requirement === 'mandatory' && !have.has(d.key)).map(d => d.label)
+  const missing = withSelfie(vacancy.documents ?? []).filter(d => d.requirement === 'mandatory' && !have.has(d.key)).map(d => d.label)
   if (missing.length) errors.documents = `Upload the mandatory documents: ${missing.join('; ')}.`
 
   if (Object.keys(errors).length) throw new APIError('Please correct the highlighted details.', 400, errors)

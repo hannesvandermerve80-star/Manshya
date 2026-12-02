@@ -6,6 +6,7 @@ import * as migration_20261130_183346_cards_cashout from './20261130_183346_card
 import * as migration_20261201_051140_leaders from './20261201_051140_leaders';
 import * as migration_20261201_053818_leader_slot from './20261201_053818_leader_slot';
 import * as migration_20261201_213618_careers from './20261201_213618_careers';
+import * as migration_20261202_063511_careers_selfie from './20261202_063511_careers_selfie';
 
 export const migrations = [
   {
@@ -46,6 +47,11 @@ export const migrations = [
   {
     up: migration_20261201_213618_careers.up,
     down: migration_20261201_213618_careers.down,
-    name: '20261201_213618_careers'
+    name: '20261201_213618_careers',
+  },
+  {
+    up: migration_20261202_063511_careers_selfie.up,
+    down: migration_20261202_063511_careers_selfie.down,
+    name: '20261202_063511_careers_selfie'
   },
 ];

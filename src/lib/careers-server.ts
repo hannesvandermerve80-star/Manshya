@@ -1,7 +1,7 @@
 import 'server-only'
 import { randomInt, randomBytes } from 'node:crypto'
 import { APIError, type Payload } from 'payload'
-import { CATEGORY_LABELS, UPLOAD_FORMATS_TEXT, lines, uploadLimitMB, type CareerCategory, type DocSpec } from './careers'
+import { CATEGORY_LABELS, UPLOAD_FORMATS_TEXT, lines, uploadLimitMB, withSelfie, type CareerCategory, type DocSpec } from './careers'
 
 export const maxUploadMB = () => uploadLimitMB(process.env.CAREERS_MAX_UPLOAD_MB)
 export const retentionMonths = () => { const n = Number(process.env.CAREERS_RETENTION_MONTHS); return Number.isFinite(n) && n >= 1 ? Math.floor(n) : 12 }
@@ -31,7 +31,8 @@ export function publicVacancy(v: VacancyDoc, detail = false) {
   return {
     ...base, about: v.about ?? '', responsibilities: lines(v.responsibilities), academic: lines(v.academic), professional: lines(v.professional), experienceRequirements: lines(v.experienceRequirements),
     skills: lines(v.skills), additional: lines(v.additional), applicationInstructions: v.applicationInstructions ?? '', maxUploadMB: maxUploadMB(), formats: UPLOAD_FORMATS_TEXT,
-    documents: (v.documents ?? []).map(d => ({ key: d.key, label: d.label, description: d.description ?? '', requirement: d.requirement as DocSpec['requirement'] })),
+    documents: withSelfie((v.documents ?? []).map(d => ({ key: d.key, label: d.label, description: d.description ?? '', requirement: d.requirement as DocSpec['requirement'] }))),
+    photoPublication: v.category === 'board' || v.category === 'executive',
   }
 }
 

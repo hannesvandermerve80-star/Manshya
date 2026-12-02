@@ -3,6 +3,7 @@ import { APIError, type CollectionConfig, type Payload, type PayloadRequest } fr
 import { hasRole, hasRoleField } from './banking-access'
 import { APPLICATION_STATUSES, CATEGORY_OPTIONS, DOC_VERIFICATION, EMPLOYMENT_TYPES, WORK_AUTHORISATION, defaultDocuments, jobReference, slugify, type CareerCategory } from '../lib/careers'
 import { sendEmail } from '../lib/notify'
+import { syncLeaderFromApplication } from '../lib/careers-publish'
 
 const hr = hasRole('hr')
 const hrField = hasRoleField('hr')
@@ -121,6 +122,8 @@ export const JobApplications: CollectionConfig = {
     }],
     afterChange: [async ({ doc, previousDoc, operation, req }) => {
       if (operation !== 'update' || previousDoc?.status === doc.status) return
+      try { const shown = await syncLeaderFromApplication(req.payload, doc, previousDoc?.status); if (shown) await audit(req.payload, req, 'leadership.sync', doc.reference, shown) }
+      catch (error) { await audit(req.payload, req, 'leadership.sync-failed', doc.reference, error instanceof Error ? error.message : 'error') }
       let emailed = 'not sent'
       try {
         if (doc.email) {
@@ -145,6 +148,7 @@ export const JobApplications: CollectionConfig = {
     { name: 'jobReference', type: 'text', access: { update: never } },
     { name: 'status', type: 'select', required: true, defaultValue: 'Application Received', index: true, options: APPLICATION_STATUSES.map(value => ({ label: value, value })), admin: { position: 'sidebar', description: 'Changing the status emails the applicant (once email is configured) and records it in the history.' } },
     { name: 'publicMessage', type: 'textarea', maxLength: 1000, admin: { position: 'sidebar', description: 'Shown to the applicant on the tracking page and in the status email. Do not put internal comments here.' } },
+    { name: 'publishedLeader', type: 'relationship', relationTo: 'leaders', access: { update: never }, admin: { position: 'sidebar', readOnly: true, description: 'Set when this appointment was shown on the Leadership page.' } },
     { name: 'interviewDetails', type: 'textarea', maxLength: 600, admin: { position: 'sidebar', description: 'Date, time, place or link. Shown to the applicant when the status is Interview Scheduled.' } },
     {
       type: 'tabs', tabs: [
@@ -177,7 +181,7 @@ export const JobApplications: CollectionConfig = {
         { label: 'Declarations', fields: [
           { name: 'declarations', type: 'group', access: { update: never }, fields: [
             { name: 'accuracy', type: 'checkbox' }, { name: 'verification', type: 'checkbox' }, { name: 'privacy', type: 'checkbox' }, { name: 'falseInformation', type: 'checkbox' }, { name: 'conflictOfInterest', type: 'checkbox' },
-            { name: 'conflictDetails', type: 'textarea' }, { name: 'regulatoryFitAndProper', type: 'checkbox' }, { name: 'regulatoryBackground', type: 'checkbox' },
+            { name: 'conflictDetails', type: 'textarea' }, { name: 'regulatoryFitAndProper', type: 'checkbox' }, { name: 'regulatoryBackground', type: 'checkbox' }, { name: 'photoPublication', type: 'checkbox' },
           ] },
           { name: 'signatureName', type: 'text', access: { update: never } }, { name: 'signatureDate', type: 'text', access: { update: never } },
           { name: 'submittedAt', type: 'date', access: { update: never } },

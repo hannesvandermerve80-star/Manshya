@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Banner, Field, card, primary, secondary } from './banking-ui'
 import { dateOnly, type PublicVacancy } from './CareersPortal'
+import SelfieCapture from './SelfieCapture'
 import { UPLOAD_ACCEPT, WORK_AUTHORISATION } from '@/lib/careers'
 
 type Edu = { kind: 'Academic' | 'Professional'; qualification: string; institution: string; fieldOfStudy: string; yearCompleted: string; country: string; membershipBody: string; membershipNumber: string }
@@ -25,7 +26,7 @@ export default function CareersApply({ slug }: { slug: string }) {
   const [edu, setEdu] = useState<Edu[]>([emptyEdu()]), [highest, setHighest] = useState('')
   const [exp, setExp] = useState<Exp[]>([emptyExp()]), [years, setYears] = useState(''), [leadership, setLeadership] = useState('')
   const [ups, setUps] = useState<Record<string, Up>>({})
-  const [d, setD] = useState({ accuracy: false, verification: false, privacy: false, falseInformation: false, conflictOfInterest: false, conflictDetails: '', regulatoryFitAndProper: false, regulatoryBackground: false })
+  const [d, setD] = useState({ accuracy: false, verification: false, privacy: false, falseInformation: false, conflictOfInterest: false, conflictDetails: '', regulatoryFitAndProper: false, regulatoryBackground: false, photoPublication: false })
   const [sig, setSig] = useState(''), [done, setDone] = useState<{ reference: string; emailSent: boolean } | null>(null)
 
   useEffect(() => {
@@ -56,6 +57,12 @@ export default function CareersApply({ slug }: { slug: string }) {
     x.onload = () => { let j: { error?: string } = {}; try { j = JSON.parse(x.responseText) } catch { /* not JSON */ } setUps(o => ({ ...o, [key]: x.status === 200 ? { name: file.name, size: file.size, progress: 100, done: true } : { name: file.name, size: file.size, progress: 0, error: j.error || 'The upload failed. Please try again.' } })) }
     x.onerror = () => setUps(o => ({ ...o, [key]: { name: file.name, size: file.size, progress: 0, error: 'The upload failed. Check your connection and try again.' } }))
     x.send(f)
+  }
+  async function sendSelfie(file: File) {
+    const f = new FormData(); f.set('slug', slug); f.set('docKey', 'selfie'); f.set('draftToken', token); f.set('file', file)
+    const r = await fetch('/careers-api/upload', { method: 'POST', body: f }); const j = await r.json().catch(() => ({}))
+    if (!r.ok || j.error) throw new Error(j.error || 'The selfie could not be uploaded. Please try again.')
+    setUps(o => ({ ...o, selfie: { name: 'selfie.jpg', size: file.size, progress: 100, done: true } })); setError('')
   }
   async function remove(key: string) {
     setUps(o => { const n = { ...o }; delete n[key]; return n })
@@ -170,7 +177,8 @@ export default function CareersApply({ slug }: { slug: string }) {
           <h2 className="text-xl font-semibold">Upload your documents</h2>
           <p className="text-sm leading-6 text-[var(--muted)]">Accepted files: PDF, DOC, DOCX, JPG, JPEG or PNG, up to {limit} MB each. Uploads are private and seen only by authorised HR staff.</p>
           {err('documents') && <Banner tone="error">{err('documents')}</Banner>}
-          {docs.map(x => { const u = ups[x.key]; return (
+          <SelfieCapture count={ups.selfie?.done ? 1 : 0} busy={false} onUpload={sendSelfie} note={v.photoPublication ? 'HR compares it with your identity document. If you are appointed and you agreed below, it is also the photograph shown on our website.' : 'HR compares it with your identity document.'} />
+          {docs.filter(x => x.key !== 'selfie').map(x => { const u = ups[x.key]; return (
             <div key={x.key} className="rounded-xl border border-[var(--line)] p-4">
               <div className="flex flex-wrap items-start justify-between gap-2"><div><p className="font-medium">{x.label}</p>{x.description && <p className="text-sm text-[var(--muted)]">{x.description}</p>}</div><span className={`rounded-full px-3 py-1 text-xs font-semibold ${x.requirement === 'mandatory' ? 'bg-[var(--mint)] text-[var(--green)]' : 'border border-[var(--line)] text-[var(--muted)]'}`}>{x.requirement === 'mandatory' ? 'Mandatory' : x.requirement === 'conditional' ? 'Where applicable' : 'Optional'}</span></div>
               {u && <div className="mt-3 text-sm"><p className="break-all"><span className="font-medium">{u.name}</span> · {(u.size / 1048576).toFixed(2)} MB</p>
@@ -187,6 +195,7 @@ export default function CareersApply({ slug }: { slug: string }) {
           {([['accuracy', 'I declare that the information and documents I have provided are true, complete and accurate.'], ['verification', 'I authorise Manshya Bank to verify my qualifications, employment history, references and identity, including with third parties.'], ['privacy', 'I consent to Manshya Bank processing my personal data for recruitment, in line with its Privacy Notice and the Zambian data protection law.'], ['falseInformation', 'I understand that false or misleading information may lead to disqualification, or to withdrawal of any offer or termination of appointment.'], ['conflictOfInterest', 'I have disclosed, or I have no, conflict of interest that may affect my suitability for this position.']] as [keyof typeof d, string][]).map(([k, t]) =>
             <div key={k}><label className="flex items-start gap-3 text-sm leading-6"><input type="checkbox" className="mt-1" checked={d[k] as boolean} onChange={e => setD(o => ({ ...o, [k]: e.target.checked }))} /><span>{t}</span></label>{err(`declarations.${k}`) && <p className="ml-8 text-sm text-[var(--danger)]">{err(`declarations.${k}`)}</p>}</div>)}
           <TextArea id="cd" label="Conflict of interest details (if any)" value={d.conflictDetails} onChange={val => setD(o => ({ ...o, conflictDetails: val }))} rows={3} />
+          {v.photoPublication && <div><label className="flex items-start gap-3 text-sm leading-6"><input type="checkbox" className="mt-1" checked={d.photoPublication} onChange={e => setD(o => ({ ...o, photoPublication: e.target.checked }))} /><span>If I am appointed, I agree that my name, position and the selfie I took with this application may be published on the Manshya Bank website. I understand it is shown only after an HR administrator approves my appointment.</span></label>{err('declarations.photoPublication') && <p className="ml-8 text-sm text-[var(--danger)]">{err('declarations.photoPublication')}</p>}</div>}
           {regulated && <>
             {([['regulatoryFitAndProper', 'I confirm that I am willing to meet the fit-and-proper requirements that apply to this position, and to complete the forms the bank and the Bank of Zambia require.'], ['regulatoryBackground', 'I confirm that I know of no matter, such as a conviction, insolvency, disqualification or regulatory sanction, that I have not disclosed and that could affect my fitness and propriety.']] as [keyof typeof d, string][]).map(([k, t]) =>
               <div key={k}><label className="flex items-start gap-3 text-sm leading-6"><input type="checkbox" className="mt-1" checked={d[k] as boolean} onChange={e => setD(o => ({ ...o, [k]: e.target.checked }))} /><span>{t}</span></label>{err(`declarations.${k}`) && <p className="ml-8 text-sm text-[var(--danger)]">{err(`declarations.${k}`)}</p>}</div>)}

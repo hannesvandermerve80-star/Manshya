@@ -1386,6 +1386,10 @@ export interface JobApplication {
    */
   publicMessage?: string | null;
   /**
+   * Set when this appointment was shown on the Leadership page.
+   */
+  publishedLeader?: (number | null) | Leader;
+  /**
    * Date, time, place or link. Shown to the applicant when the status is Interview Scheduled.
    */
   interviewDetails?: string | null;
@@ -1451,6 +1455,7 @@ export interface JobApplication {
     conflictDetails?: string | null;
     regulatoryFitAndProper?: boolean | null;
     regulatoryBackground?: boolean | null;
+    photoPublication?: boolean | null;
   };
   signatureName?: string | null;
   signatureDate?: string | null;
@@ -2399,6 +2404,7 @@ export interface JobApplicationsSelect<T extends boolean = true> {
   jobReference?: T;
   status?: T;
   publicMessage?: T;
+  publishedLeader?: T;
   interviewDetails?: T;
   firstName?: T;
   middleName?: T;
@@ -2454,6 +2460,7 @@ export interface JobApplicationsSelect<T extends boolean = true> {
         conflictDetails?: T;
         regulatoryFitAndProper?: T;
         regulatoryBackground?: T;
+        photoPublication?: T;
       };
   signatureName?: T;
   signatureDate?: T;

@@ -214,3 +214,9 @@ export function seedContent(s: Seed) {
   }
   return { ...common, regulated, minExperience: years }
 }
+
+/** Every application includes a live selfie. It is built in, so vacancies created earlier get it too. */
+export const SELFIE_SPEC: DocSpec = { key: 'selfie', label: 'Live selfie', requirement: 'mandatory', description: 'Taken with your camera while you apply. HR compares it with your identity document.' }
+export const withSelfie = <T extends { key: string }>(docs: T[]): (T | DocSpec)[] => docs.some(x => x.key === 'selfie') ? docs : [...docs, SELFIE_SPEC]
+/** Board and executive appointees appear on the Leadership page, so they must agree to their photograph being published. */
+export const publishesPhoto = (category: string) => category === 'board' || category === 'executive'

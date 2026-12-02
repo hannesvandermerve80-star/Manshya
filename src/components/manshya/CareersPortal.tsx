@@ -8,7 +8,7 @@ export type PublicVacancy = {
   slug: string; reference: string; title: string; category: string; categoryLabel: string; department: string; employmentType: string; location: string; minExperience: string; minExperienceYears: number
   closingDate: string | null; status: 'open' | 'closed'; summary: string; regulated: boolean; demonstration: boolean
   about?: string; responsibilities?: string[]; academic?: string[]; professional?: string[]; experienceRequirements?: string[]; skills?: string[]; additional?: string[]; applicationInstructions?: string
-  documents?: { key: string; label: string; description: string; requirement: 'mandatory' | 'conditional' | 'optional' }[]; maxUploadMB?: number; formats?: string
+  documents?: { key: string; label: string; description: string; requirement: 'mandatory' | 'conditional' | 'optional' }[]; maxUploadMB?: number; formats?: string; photoPublication?: boolean
 }
 export const dateOnly = (iso: string | null) => iso ? new Date(iso).toLocaleDateString('en-ZM', { timeZone: 'Africa/Lusaka', day: '2-digit', month: 'long', year: 'numeric' }) : 'Open until filled'
 
