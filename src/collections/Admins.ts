@@ -24,6 +24,7 @@ export const Admins: CollectionConfig = {
         { label: 'Teller (record deposits, view accounts)', value: 'teller' },
         { label: 'Compliance (review risk flags, freeze accounts, reports)', value: 'compliance' },
         { label: 'Support (customer enquiries, read-only accounts)', value: 'support' },
+        { label: 'HR (manage vacancies and job applications)', value: 'hr' },
       ],
       access: { create: ({ req }) => roleOf(req) === 'super-admin', update: ({ req }) => roleOf(req) === 'super-admin' },
       admin: { description: 'Controls what this employee can do. Only a super admin can change it. Accounts created before roles existed keep full access.' },

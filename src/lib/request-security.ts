@@ -23,7 +23,7 @@ export function rateLimit(request: Request, operation: string) {
   const now = Date.now()
   for (const [key, value] of windows) if (value.expires < now) windows.delete(key)
   const auth = ['login', 'signup', 'change-password'].includes(operation)
-  const sensitive = ['lookup', 'transfer', 'withdraw', 'otp-send', 'otp-verify', 'reset-request', 'reset-confirm', 'bill-pay', 'contact-change-send', 'contact-change-verify', 'address-save', 'beneficiary-save'].includes(operation)
+  const sensitive = ['lookup', 'transfer', 'withdraw', 'otp-send', 'otp-verify', 'reset-request', 'reset-confirm', 'bill-pay', 'contact-change-send', 'contact-change-verify', 'address-save', 'beneficiary-save', 'careers-apply', 'careers-track', 'careers-track-upload'].includes(operation)
   const limit = operation === 'support' ? 5 : auth ? 12 : sensitive ? 20 : 60
   const duration = operation === 'support' || auth || sensitive ? 10 * 60_000 : 60_000
   const address = (request.headers.get('x-forwarded-for')?.split(',')[0] || request.headers.get('x-real-ip') || 'unknown').trim().slice(0, 128)
@@ -60,10 +60,10 @@ export async function readJsonObject(request: Request): Promise<Record<string, u
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new APIError('Send a JSON object.', 400)
   return value as Record<string, unknown>
 }
-export async function readMultipart(request: Request) {
+export async function readMultipart(request: Request, maxBytes = 6 * 1024 * 1024) {
   const contentType = request.headers.get('content-type')
   if (!contentType?.toLowerCase().startsWith('multipart/form-data;')) throw new APIError('Choose a document to upload.', 415)
-  const body = await readBody(request, 6 * 1024 * 1024)
+  const body = await readBody(request, maxBytes)
   try { return await new Response(new Uint8Array(body), { headers: { 'Content-Type': contentType } }).formData() }
   catch { throw new APIError('The upload could not be read. Please choose the file again.', 400) }
 }

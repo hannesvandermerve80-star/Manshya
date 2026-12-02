@@ -161,3 +161,28 @@ While this variable is `off`, email and SMS codes are not required. Email owners
 
 ## Leadership page (/leadership)
 Board and executive profiles come from the **Board and executive team** collection in `/admin` (Website group). Every planned Board and executive position (`src/lib/positions.ts`) always shows as a card marked "To be confirmed". To fill a card, add a person, pick the **Position** they fill and tick "Show on website"; they appear only when ticked, so publish only verified, approved biographies and photographs. The page shows "will be announced" until people are added. Committee names, governance levels and principles are fixed text in `LeadershipPage.tsx`; confirm they match the bank's actual governance before launch.
+
+## Careers and recruitment portal
+
+**Pages:** `/careers`, `/careers/jobs/<slug>`, `/careers/apply/<slug>`, `/careers/track-application`. Public data comes from `/careers-api/*`.
+
+**Who does what**
+- The **HR** staff role (set by a super admin on the staff account) manages Careers in the admin panel: Vacancies, Job applications, Recruitment documents and the Recruitment audit log. Other roles cannot see applicants.
+- All suggested positions are created once as **drafts** the first time the system starts with no vacancies. Nothing is public until an HR administrator sets a vacancy to **Open** and gives it a closing date. A vacancy past its closing date shows as closed.
+- Vacancies marked **Demonstration vacancy** cannot be opened on a production site.
+- The document checklist on each vacancy is filled in from its category when created and can be edited. The apply form always reads the checklist stored on the vacancy.
+
+**Applicant data**
+- Applicants have no account. Their uploads are private: the file route needs an HR sign-in, files are sent as downloads and never cached.
+- Tracking needs the reference **and** the email address. A wrong reference and a wrong email give the same answer. Only the status, a message written for the applicant, interview details, and document requests are shown. Internal notes and review comments are never returned.
+- Status changes email the applicant once email is working, and are written to the audit log either way ("applicant email sent / not sent").
+- Set `CAREERS_HR_EMAIL` to be told about each new application. `CAREERS_MAX_UPLOAD_MB` (default 10, maximum 25) sets the per-document limit. `CAREERS_RETENTION_MONTHS` (default 12) sets each application's "retain until" date.
+
+**Limits to know about (be honest with applicants and regulators)**
+- Uploads are checked for type, size and file signature, and PDFs with scripts and Word files with macros are refused. This is **not antivirus scanning**. Add a scanning service before large-scale use.
+- Encryption of stored files is whatever the hosting volume provides. The app does not encrypt files itself.
+- Retention is recorded, not enforced: HR must review and delete applications after their "retain until" date.
+- The audit log records vacancy, status and document-review changes. It does not record who merely viewed or downloaded a file.
+- HR reports and exports use the admin panel's list views and export. There is no separate dashboard.
+- Regulated roles (Board and executive) collect extra declarations and documents. That is the bank's own fit-and-proper screening. It is **not** a submission to the Bank of Zambia, and nothing is approved automatically.
+- The data-protection wording and retention period need review by your advocate against the Zambian Data Protection Act.

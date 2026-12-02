@@ -15,7 +15,7 @@ export const editableDraft: Access = ({ req }) => {
 }
 
 /** Staff roles. Admins created before roles existed (no role set) keep full access. */
-export type StaffRole = 'super-admin' | 'operations' | 'teller' | 'compliance' | 'support'
+export type StaffRole = 'super-admin' | 'operations' | 'teller' | 'compliance' | 'support' | 'hr'
 export const roleOf = (req: { user?: { collection?: string; role?: string | null } | null }): StaffRole | null =>
   req.user?.collection === 'admins' ? ((req.user.role as StaffRole | null | undefined) ?? 'super-admin') : null
 export const hasRole = (...roles: StaffRole[]): Access => ({ req }) => { const r = roleOf(req); return r === 'super-admin' || (r !== null && roles.includes(r)) }

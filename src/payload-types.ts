@@ -177,6 +177,10 @@ export interface Config {
     cards: Card;
     'cash-out-codes': CashOutCode;
     leaders: Leader;
+    vacancies: Vacancy;
+    'job-applications': JobApplication;
+    'job-application-documents': JobApplicationDocument;
+    'careers-audit': CareersAudit;
     adjustments: Adjustment;
     'risk-flags': RiskFlag;
     'payload-kv': PayloadKv;
@@ -207,6 +211,10 @@ export interface Config {
     cards: CardsSelect<false> | CardsSelect<true>;
     'cash-out-codes': CashOutCodesSelect<false> | CashOutCodesSelect<true>;
     leaders: LeadersSelect<false> | LeadersSelect<true>;
+    vacancies: VacanciesSelect<false> | VacanciesSelect<true>;
+    'job-applications': JobApplicationsSelect<false> | JobApplicationsSelect<true>;
+    'job-application-documents': JobApplicationDocumentsSelect<false> | JobApplicationDocumentsSelect<true>;
+    'careers-audit': CareersAuditSelect<false> | CareersAuditSelect<true>;
     adjustments: AdjustmentsSelect<false> | AdjustmentsSelect<true>;
     'risk-flags': RiskFlagsSelect<false> | RiskFlagsSelect<true>;
     'payload-kv': PayloadKvSelect<false> | PayloadKvSelect<true>;
@@ -280,7 +288,7 @@ export interface Admin {
   /**
    * Controls what this employee can do. Only a super admin can change it. Accounts created before roles existed keep full access.
    */
-  role?: ('super-admin' | 'operations' | 'teller' | 'compliance' | 'support') | null;
+  role?: ('super-admin' | 'operations' | 'teller' | 'compliance' | 'support' | 'hr') | null;
   createdBy?:
     | ({
         relationTo: 'admins';
@@ -1239,6 +1247,358 @@ export interface Leader {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "vacancies".
+ */
+export interface Vacancy {
+  id: number;
+  title: string;
+  /**
+   * The web address: /careers/jobs/<slug>. Set when created.
+   */
+  slug: string;
+  /**
+   * Job reference. Assigned automatically, for example MB-EXE-003.
+   */
+  reference?: string | null;
+  /**
+   * Draft vacancies are hidden. Only an HR administrator can set a vacancy to Open. A vacancy past its closing date shows as closed.
+   */
+  status: 'draft' | 'open' | 'closed';
+  /**
+   * Demonstration vacancy for testing only. Cannot be opened on the live site.
+   */
+  demonstration?: boolean | null;
+  category: 'board' | 'executive' | 'specialist' | 'graduate';
+  department: string;
+  employmentType: 'Full-time' | 'Part-time' | 'Contract' | 'Graduate programme' | 'Board appointment';
+  location: string;
+  /**
+   * Used by the experience filter.
+   */
+  minExperienceYears?: number | null;
+  /**
+   * Shown to applicants, for example "10 years".
+   */
+  minExperience: string;
+  /**
+   * Required to open a vacancy.
+   */
+  closingDate?: string | null;
+  /**
+   * Regulated position: the applicant must also complete regulatory declarations, and a separate verification step applies. An application is never a Bank of Zambia submission.
+   */
+  regulated?: boolean | null;
+  summary: string;
+  /**
+   * About the bank and the position.
+   */
+  about?: string | null;
+  /**
+   * One responsibility per line.
+   */
+  responsibilities?: string | null;
+  /**
+   * Minimum academic qualifications. One per line.
+   */
+  academic?: string | null;
+  /**
+   * Professional qualifications. One per line.
+   */
+  professional?: string | null;
+  /**
+   * Experience requirements. One per line.
+   */
+  experienceRequirements?: string | null;
+  /**
+   * Skills and competencies. One per line.
+   */
+  skills?: string | null;
+  /**
+   * Additional requirements, including fit-and-proper where it applies. One per line.
+   */
+  additional?: string | null;
+  /**
+   * Leave empty to use the standard instructions.
+   */
+  applicationInstructions?: string | null;
+  /**
+   * Documents the applicant is asked to upload. Filled in from the category when the vacancy is created. Edit freely.
+   */
+  documents?:
+    | {
+        /**
+         * Short code, lower case with dashes, for example "cv".
+         */
+        key: string;
+        label: string;
+        description?: string | null;
+        requirement: 'mandatory' | 'conditional' | 'optional';
+        id?: string | null;
+      }[]
+    | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "job-applications".
+ */
+export interface JobApplication {
+  id: number;
+  reference: string;
+  vacancy: number | Vacancy;
+  vacancyTitle?: string | null;
+  jobReference?: string | null;
+  /**
+   * Changing the status emails the applicant (once email is configured) and records it in the history.
+   */
+  status:
+    | 'Application Received'
+    | 'Under HR Review'
+    | 'Documents Required'
+    | 'Shortlisted'
+    | 'Interview Scheduled'
+    | 'Assessment in Progress'
+    | 'Background Verification'
+    | 'Regulatory Approval Pending'
+    | 'Successful'
+    | 'Unsuccessful';
+  /**
+   * Shown to the applicant on the tracking page and in the status email. Do not put internal comments here.
+   */
+  publicMessage?: string | null;
+  /**
+   * Date, time, place or link. Shown to the applicant when the status is Interview Scheduled.
+   */
+  interviewDetails?: string | null;
+  firstName: string;
+  middleName?: string | null;
+  surname: string;
+  fullName?: string | null;
+  email: string;
+  phone?: string | null;
+  altPhone?: string | null;
+  dateOfBirth?: string | null;
+  nationality?: string | null;
+  /**
+   * NRC or passport number.
+   */
+  idNumber?: string | null;
+  workAuthorisation?:
+    | (
+        | 'Zambian citizen'
+        | 'Permanent resident of Zambia'
+        | 'Holds a valid Zambian work permit'
+        | 'Not yet authorised to work in Zambia'
+      )
+    | null;
+  address?: string | null;
+  city?: string | null;
+  province?: string | null;
+  country?: string | null;
+  highestQualification?: string | null;
+  education?:
+    | {
+        kind?: ('Academic' | 'Professional') | null;
+        qualification?: string | null;
+        institution?: string | null;
+        fieldOfStudy?: string | null;
+        yearCompleted?: string | null;
+        country?: string | null;
+        membershipBody?: string | null;
+        membershipNumber?: string | null;
+        id?: string | null;
+      }[]
+    | null;
+  totalYearsExperience?: number | null;
+  leadershipExperience?: string | null;
+  experience?:
+    | {
+        employer?: string | null;
+        position?: string | null;
+        startDate?: string | null;
+        endDate?: string | null;
+        current?: boolean | null;
+        responsibilities?: string | null;
+        achievements?: string | null;
+        id?: string | null;
+      }[]
+    | null;
+  declarations?: {
+    accuracy?: boolean | null;
+    verification?: boolean | null;
+    privacy?: boolean | null;
+    falseInformation?: boolean | null;
+    conflictOfInterest?: boolean | null;
+    conflictDetails?: string | null;
+    regulatoryFitAndProper?: boolean | null;
+    regulatoryBackground?: boolean | null;
+  };
+  signatureName?: string | null;
+  signatureDate?: string | null;
+  submittedAt?: string | null;
+  /**
+   * End of the retention period set by CAREERS_RETENTION_MONTHS. Applications are not deleted automatically: HR reviews and deletes them after this date.
+   */
+  retainUntil?: string | null;
+  /**
+   * Never shown to the applicant.
+   */
+  internalNotes?:
+    | {
+        note: string;
+        by?: string | null;
+        at?: string | null;
+        id?: string | null;
+      }[]
+    | null;
+  statusHistory?:
+    | {
+        status?: string | null;
+        at?: string | null;
+        message?: string | null;
+        id?: string | null;
+      }[]
+    | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "job-application-documents".
+ */
+export interface JobApplicationDocument {
+  id: number;
+  application?: (number | null) | JobApplication;
+  vacancy: number | Vacancy;
+  draftToken?: string | null;
+  docKey: string;
+  label: string;
+  /**
+   * File name as the applicant had it.
+   */
+  originalName?: string | null;
+  verification?: ('Not Reviewed' | 'Verified' | 'Rejected' | 'Replacement Required') | null;
+  /**
+   * Internal. Never shown to the applicant.
+   */
+  reviewComment?: string | null;
+  /**
+   * Shown to the applicant when the document is Rejected or needs replacement. Say what is wrong and what to send.
+   */
+  requestNote?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+  url?: string | null;
+  thumbnailURL?: string | null;
+  filename?: string | null;
+  mimeType?: string | null;
+  filesize?: number | null;
+  width?: number | null;
+  height?: number | null;
+  _stored?: boolean | null;
+  _transforms?: UploadTransforms;
+  original?: {
+    filename?: string | null;
+    url?: string | null;
+    mimeType?: string | null;
+    filesize?: number | null;
+    width?: number | null;
+    height?: number | null;
+    prefix?: string | null;
+    _objectKey?: string | null;
+    _stored?: boolean | null;
+  };
+  focalX?: number | null;
+  focalY?: number | null;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "careers-audit".
+ */
+export interface CareersAudit {
+  id: number;
+  action: string;
+  actor: string;
+  target: string;
+  detail?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "adjustments".
  */
 export interface Adjustment {
@@ -1411,6 +1771,22 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'leaders';
         value: number | Leader;
+      } | null)
+    | ({
+        relationTo: 'vacancies';
+        value: number | Vacancy;
+      } | null)
+    | ({
+        relationTo: 'job-applications';
+        value: number | JobApplication;
+      } | null)
+    | ({
+        relationTo: 'job-application-documents';
+        value: number | JobApplicationDocument;
+      } | null)
+    | ({
+        relationTo: 'careers-audit';
+        value: number | CareersAudit;
       } | null)
     | ({
         relationTo: 'adjustments';
@@ -1973,6 +2349,196 @@ export interface LeadersSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "vacancies_select".
+ */
+export interface VacanciesSelect<T extends boolean = true> {
+  title?: T;
+  slug?: T;
+  reference?: T;
+  status?: T;
+  demonstration?: T;
+  category?: T;
+  department?: T;
+  employmentType?: T;
+  location?: T;
+  minExperienceYears?: T;
+  minExperience?: T;
+  closingDate?: T;
+  regulated?: T;
+  summary?: T;
+  about?: T;
+  responsibilities?: T;
+  academic?: T;
+  professional?: T;
+  experienceRequirements?: T;
+  skills?: T;
+  additional?: T;
+  applicationInstructions?: T;
+  documents?:
+    | T
+    | {
+        key?: T;
+        label?: T;
+        description?: T;
+        requirement?: T;
+        id?: T;
+      };
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "job-applications_select".
+ */
+export interface JobApplicationsSelect<T extends boolean = true> {
+  reference?: T;
+  vacancy?: T;
+  vacancyTitle?: T;
+  jobReference?: T;
+  status?: T;
+  publicMessage?: T;
+  interviewDetails?: T;
+  firstName?: T;
+  middleName?: T;
+  surname?: T;
+  fullName?: T;
+  email?: T;
+  phone?: T;
+  altPhone?: T;
+  dateOfBirth?: T;
+  nationality?: T;
+  idNumber?: T;
+  workAuthorisation?: T;
+  address?: T;
+  city?: T;
+  province?: T;
+  country?: T;
+  highestQualification?: T;
+  education?:
+    | T
+    | {
+        kind?: T;
+        qualification?: T;
+        institution?: T;
+        fieldOfStudy?: T;
+        yearCompleted?: T;
+        country?: T;
+        membershipBody?: T;
+        membershipNumber?: T;
+        id?: T;
+      };
+  totalYearsExperience?: T;
+  leadershipExperience?: T;
+  experience?:
+    | T
+    | {
+        employer?: T;
+        position?: T;
+        startDate?: T;
+        endDate?: T;
+        current?: T;
+        responsibilities?: T;
+        achievements?: T;
+        id?: T;
+      };
+  declarations?:
+    | T
+    | {
+        accuracy?: T;
+        verification?: T;
+        privacy?: T;
+        falseInformation?: T;
+        conflictOfInterest?: T;
+        conflictDetails?: T;
+        regulatoryFitAndProper?: T;
+        regulatoryBackground?: T;
+      };
+  signatureName?: T;
+  signatureDate?: T;
+  submittedAt?: T;
+  retainUntil?: T;
+  internalNotes?:
+    | T
+    | {
+        note?: T;
+        by?: T;
+        at?: T;
+        id?: T;
+      };
+  statusHistory?:
+    | T
+    | {
+        status?: T;
+        at?: T;
+        message?: T;
+        id?: T;
+      };
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "job-application-documents_select".
+ */
+export interface JobApplicationDocumentsSelect<T extends boolean = true> {
+  application?: T;
+  vacancy?: T;
+  draftToken?: T;
+  docKey?: T;
+  label?: T;
+  originalName?: T;
+  verification?: T;
+  reviewComment?: T;
+  requestNote?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+  url?: T;
+  thumbnailURL?: T;
+  filename?: T;
+  mimeType?: T;
+  filesize?: T;
+  width?: T;
+  height?: T;
+  _stored?: T;
+  _transforms?: T;
+  original?:
+    | T
+    | {
+        filename?: T;
+        url?: T;
+        mimeType?: T;
+        filesize?: T;
+        width?: T;
+        height?: T;
+        prefix?: T;
+        _objectKey?: T;
+        _stored?: T;
+      };
+  focalX?: T;
+  focalY?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "careers-audit_select".
+ */
+export interface CareersAuditSelect<T extends boolean = true> {
+  action?: T;
+  actor?: T;
+  target?: T;
+  detail?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "adjustments_select".
  */
 export interface AdjustmentsSelect<T extends boolean = true> {
@@ -2107,6 +2673,10 @@ export interface CollectionQueryWidget {
       | 'cards'
       | 'cash-out-codes'
       | 'leaders'
+      | 'vacancies'
+      | 'job-applications'
+      | 'job-application-documents'
+      | 'careers-audit'
       | 'adjustments'
       | 'risk-flags';
     where?:
@@ -2151,6 +2721,10 @@ export interface ActivityWidget {
           | 'cards'
           | 'cash-out-codes'
           | 'leaders'
+          | 'vacancies'
+          | 'job-applications'
+          | 'job-application-documents'
+          | 'careers-audit'
           | 'adjustments'
           | 'risk-flags'
         )[]
@@ -2164,7 +2738,7 @@ export interface ActivityWidget {
  */
 export interface UploadDropzoneWidget {
   data?: {
-    excludedCollections?: ('media' | 'application-documents')[] | null;
+    excludedCollections?: ('media' | 'application-documents' | 'job-application-documents')[] | null;
   };
   width: 'x-small' | 'small' | 'medium' | 'large' | 'x-large' | 'full';
 }

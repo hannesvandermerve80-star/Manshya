@@ -28,3 +28,4 @@ logs/
 # uploaded documents (local storage)
 /application-documents/
 /media/
+/job-application-documents
