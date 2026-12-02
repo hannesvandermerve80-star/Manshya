@@ -177,6 +177,7 @@ export interface Config {
     cards: Card;
     'cash-out-codes': CashOutCode;
     leaders: Leader;
+    'whatsapp-sessions': WhatsappSession;
     vacancies: Vacancy;
     'job-applications': JobApplication;
     'job-application-documents': JobApplicationDocument;
@@ -211,6 +212,7 @@ export interface Config {
     cards: CardsSelect<false> | CardsSelect<true>;
     'cash-out-codes': CashOutCodesSelect<false> | CashOutCodesSelect<true>;
     leaders: LeadersSelect<false> | LeadersSelect<true>;
+    'whatsapp-sessions': WhatsappSessionsSelect<false> | WhatsappSessionsSelect<true>;
     vacancies: VacanciesSelect<false> | VacanciesSelect<true>;
     'job-applications': JobApplicationsSelect<false> | JobApplicationsSelect<true>;
     'job-application-documents': JobApplicationDocumentsSelect<false> | JobApplicationDocumentsSelect<true>;
@@ -536,6 +538,10 @@ export interface Application {
    * Application reference. This is not a bank account number.
    */
   demoAccountNumber?: string | null;
+  /**
+   * Where the application was started.
+   */
+  channel?: ('web' | 'whatsapp') | null;
   submittedAt?: string | null;
   accountType?: ('Everyday' | 'Savings' | 'Business') | null;
   fullName?: string | null;
@@ -1247,6 +1253,60 @@ export interface Leader {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "whatsapp-sessions".
+ */
+export interface WhatsappSession {
+  id: number;
+  phone: string;
+  step: string;
+  data?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  user?: (number | null) | User;
+  application?: (number | null) | Application;
+  processedIds?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  claimTokenHash?: string | null;
+  claimExpiresAt?: string | null;
+  optedOut?: boolean | null;
+  consentAt?: string | null;
+  lastMessageAt?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "vacancies".
  */
 export interface Vacancy {
@@ -1778,6 +1838,10 @@ export interface PayloadLockedDocument {
         value: number | Leader;
       } | null)
     | ({
+        relationTo: 'whatsapp-sessions';
+        value: number | WhatsappSession;
+      } | null)
+    | ({
         relationTo: 'vacancies';
         value: number | Vacancy;
       } | null)
@@ -2029,6 +2093,7 @@ export interface ApplicationsSelect<T extends boolean = true> {
   owner?: T;
   status?: T;
   demoAccountNumber?: T;
+  channel?: T;
   submittedAt?: T;
   accountType?: T;
   fullName?: T;
@@ -2347,6 +2412,27 @@ export interface LeadersSelect<T extends boolean = true> {
   linkedin?: T;
   order?: T;
   published?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "whatsapp-sessions_select".
+ */
+export interface WhatsappSessionsSelect<T extends boolean = true> {
+  phone?: T;
+  step?: T;
+  data?: T;
+  user?: T;
+  application?: T;
+  processedIds?: T;
+  claimTokenHash?: T;
+  claimExpiresAt?: T;
+  optedOut?: T;
+  consentAt?: T;
+  lastMessageAt?: T;
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;

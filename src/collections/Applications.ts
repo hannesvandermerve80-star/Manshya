@@ -34,6 +34,8 @@ export const Applications: CollectionConfig = {
         if (user.email) void notifyEmail(user.email, next === 'approved' ? 'Manshya: your account is approved' : 'Manshya: update on your application', next === 'approved'
           ? `Good news: your application was approved. Your account number is ${account.accountNumber}. Make your first deposit to activate it, then sign in to use your account.`
           : 'We could not approve your application. Sign in or call +260 955 548 500 for details.')
+        // Applicants who applied on WhatsApp also get a short chat message. Best effort: it never blocks the decision.
+        if (doc.channel === 'whatsapp') void import('../lib/whatsapp-handler').then(m => m.notifyDecision(req.payload, doc.id, next === 'approved' ? 'Manshya Bank: your application has been approved. Make your first deposit to activate your account, then sign in online. Call +260 955 548 500 if you need help.' : 'Manshya Bank: we could not approve your application. Call +260 955 548 500 for details.'))
       }
       return doc
     }],
@@ -78,6 +80,7 @@ export const Applications: CollectionConfig = {
     { name: 'owner', type: 'relationship', relationTo: 'users', required: true, unique: true, index: true, access: { create: noField, update: noField } },
     { name: 'status', type: 'select', defaultValue: 'draft', options: ['draft', 'submitted', 'under-review', 'needs-information', 'approved', 'declined'], access: { create: noField, update: staffField } },
     { name: 'demoAccountNumber', type: 'text', unique: true, index: true, access: { create: noField, update: noField }, admin: { readOnly: true, description: 'Application reference. This is not a bank account number.' } },
+    { name: 'channel', type: 'select', defaultValue: 'web', options: ['web', 'whatsapp'], index: true, access: { create: noField, update: noField }, admin: { readOnly: true, description: 'Where the application was started.' } },
     { name: 'submittedAt', type: 'date', access: { create: noField, update: noField }, admin: { readOnly: true } },
     { name: 'accountType', type: 'select', options: ['Everyday', 'Savings', 'Business'], defaultValue: 'Everyday' },
     ...['fullName', 'phone', 'birthDate', 'nationality', 'idNumber', 'address', 'city', 'province', 'employment', 'sourceOfFunds'].map(name => ({ name, type: 'text' as const, maxLength: 250 })),

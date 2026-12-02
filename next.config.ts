@@ -28,7 +28,7 @@ const nextConfig: NextConfig = {
         { key: 'Permissions-Policy', value: 'camera=(self), microphone=(), geolocation=(self)' },
         { key: 'Content-Security-Policy', value: "base-uri 'self'; object-src 'none'; form-action 'self'" },
       ],
-    }, ...['application-documents', 'applications', 'users', 'support-requests', 'job-applications', 'job-application-documents', 'careers-audit', 'vacancies'].map(collection => ({
+    }, ...['application-documents', 'applications', 'users', 'support-requests', 'job-applications', 'job-application-documents', 'careers-audit', 'vacancies', 'whatsapp-sessions'].map(collection => ({
       source: `/api/${collection}/:path*`,
       headers: [
         { key: 'Cache-Control', value: 'private, no-store' },

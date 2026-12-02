@@ -186,3 +186,27 @@ Board and executive profiles come from the **Board and executive team** collecti
 - HR reports and exports use the admin panel's list views and export. There is no separate dashboard.
 - Regulated roles (Board and executive) collect extra declarations and documents. That is the bank's own fit-and-proper screening. It is **not** a submission to the Bank of Zambia, and nothing is approved automatically.
 - The data-protection wording and retention period need review by your advocate against the Zambian Data Protection Act.
+
+## Applying for an account on WhatsApp
+
+People can open an application by chatting with Manshya on WhatsApp. It uses the same validation, the same `applications` records, the same documents and the same staff review as the website. Nothing is approved by the chat: a submitted application waits for staff like any other. The website offers an "Apply on WhatsApp" button only when the bot is connected.
+
+**How it works.** Meta (WhatsApp Business Cloud API) sends each message to `/whatsapp/webhook`. The request is accepted only if its `X-Hub-Signature-256` matches the app secret, checked on the exact bytes received. The conversation (`src/lib/whatsapp-flow.ts`) collects the same fields as the website form, and each answer goes through the same validation (NRC format, 18+, provinces, and so on). When the person accepts the terms and privacy notice, a user and a draft application are created (`channel = whatsapp`) and the number is recorded as verified (WhatsApp proves they hold it). They then send an ID photo, proof of address and a selfie, which are checked (JPG/PNG/PDF, up to 5 MB, real file signature) and stored as application documents. On "Submit" the application is submitted exactly as on the website. They receive a reference (MSH-…) and a one-time link to `/claim-account`, where they set a password and continue online. The link works once, for 7 days; only a hash is stored. Sending WEBSITE issues a fresh link. Other keywords: STATUS, HELP, RESTART, STOP.
+
+**Things to know.**
+- The selfie sent over WhatsApp is an ordinary photo, not the live capture the website uses. Staff must compare it with the ID document by eye, as for any application.
+- Photos pass through Meta (WhatsApp). The opening message says so and links the privacy notice. The privacy notice should mention WhatsApp and Meta as a channel; have your advocate review that wording.
+- If verification codes are switched on (no `OTP_VERIFICATION=off`), the email still has to be confirmed on the website, so the application is left as a draft and the person is sent the link to finish it.
+- Only Zambian (+260) numbers can apply on WhatsApp. Others are pointed to the website.
+- Half-finished conversations are forgotten after 30 days; after 7 days of silence they restart. Retried deliveries are ignored (message ids are remembered).
+- Decision notices (approved / declined) are also sent on WhatsApp, best effort. WhatsApp only allows free-text messages within 24 hours of the person's last message, so a later notice may not be delivered; the email and in-app notices are unchanged. To message people after 24 hours reliably, create a message template in Meta Business Manager (needs Meta approval) and ask for it to be added.
+
+**Setting it up (done by the account owner, in Meta's tools).**
+1. Create a Meta developer app of type Business, add the WhatsApp product, and link it to the VINK Group Pty Ltd Meta Business account (business verification is needed to go live).
+2. Add the Manshya WhatsApp number and note its **Phone number ID**. Create a **System User** access token with `whatsapp_business_messaging` and `whatsapp_business_management` permissions (a permanent token, not the 24-hour test token).
+3. Copy the **App secret** (App settings > Basic).
+4. In Railway set `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` (any long random string you make up) and `WHATSAPP_NUMBER` (digits, for example 260955548500). Never put these in the repository or in chat.
+5. In the Meta app's WhatsApp > Configuration, set the callback URL to `https://<your site>/whatsapp/webhook`, the verify token to the same `WHATSAPP_VERIFY_TOKEN`, and subscribe to the **messages** field.
+6. Message the number from a Zambian phone and test a full application. Until step 4 is complete the website shows no WhatsApp button and the webhook answers 503.
+
+`WHATSAPP_API_BASE` exists only so tests can point at a mock server; leave it unset in production.

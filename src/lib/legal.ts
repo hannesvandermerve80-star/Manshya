@@ -57,6 +57,7 @@ export const privacyDoc: LegalDoc = {
       'You can see your own application and documents when you are signed in.',
       'Authorised Manshya staff can see applications and documents when they need to in order to review them. Access is limited by role, and the documents are not publicly accessible.',
       'We use service providers, for example to host the site, and they may process your data only on our instructions and under contract.',
+      'If you apply for an account through WhatsApp, your messages, details and photos pass through WhatsApp, which is operated by Meta and has its own terms and privacy notice. We use the same information as for an online application. You can apply on our website instead, and reply STOP in the chat at any time.',
       'We may disclose data to regulators and authorities when the law requires or permits it, such as the Bank of Zambia, the Financial Intelligence Centre, law enforcement, the Zambia Revenue Authority and the courts, and to credit reference agencies where the law permits.',
       'We do not sell your personal data.',
     ] },
