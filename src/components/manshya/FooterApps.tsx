@@ -12,10 +12,11 @@ const PhoneGlyph = ({ children }: { children: ReactNode }) => <span className="g
 const apple = <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2.5" /><path d="M10.5 18.5h3" /></svg>
 const android = <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><rect x="6" y="3" width="12" height="18" rx="2" /><path d="M10 6h4M11 18h2" /></svg>
 
-const steps: [string, string][] = [
-  ['Banking licence', 'We are in the process of registering our banking licence. This comes first.'],
-  ['Card network approval', 'We then apply to join the Visa and Mastercard networks. Their approval is theirs to give.'],
-  ['Card issuing', 'Only after both, we issue cards. We will announce it here and write to people with an account.'],
+const steps: [string, string, 'done' | 'next' | 'later'][] = [
+  ['Sandbox integration', 'Complete. Our card integration works in the card networks\u2019 test (sandbox) environments, with no real money or real cards.', 'done'],
+  ['Banking licence', 'In the process of registration. Production access follows our licence.', 'next'],
+  ['Production approval', 'Once the licence is approved, we move the integration to production with Visa and Mastercard. Their approval is theirs to give.', 'later'],
+  ['Cards go live', 'Only then do we issue cards. We will announce it here and write to people with an account.', 'later'],
 ]
 
 export default function FooterApps({ onInstall }: { onInstall: () => void }) {
@@ -33,10 +34,10 @@ export default function FooterApps({ onInstall }: { onInstall: () => void }) {
       </div>
       <div>
         <h3 className="text-lg font-semibold">Cards: Visa and Mastercard</h3>
-        <div className="mt-3 flex items-center gap-4 text-[var(--text)]"><span className="grid h-11 min-w-[92px] place-items-center rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3"><VisaMark /></span><span className="grid h-11 min-w-[92px] place-items-center rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3"><MastercardMark /></span><span className="rounded-full border border-[var(--line)] px-3 py-1 text-xs font-semibold text-[var(--muted)]">Integration in progress</span></div>
-        <p className="mt-3 max-w-[520px] text-sm leading-6 text-[var(--muted)]">We plan to offer Visa and Mastercard cards. We are not yet connected to either network and cannot issue cards today. Here is the process:</p>
-        <ol className="mt-3 max-w-[520px] space-y-2.5">{steps.map(([t, d], i) => <li key={t} className="flex gap-3 text-sm leading-6"><span aria-hidden="true" className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#14C38E]/15 text-xs font-semibold text-[var(--green)]">{i + 1}</span><span><b className="font-semibold">{t}.</b> <span className="text-[var(--muted)]">{d}</span></span></li>)}</ol>
-        <p className="mt-3 text-xs leading-5 text-[var(--muted)]">Visa and Mastercard are trademarks of their owners. Their marks are shown only to name the networks we are working towards; they do not mean we are approved or affiliated.</p>
+        <div className="mt-3 flex items-center gap-4 text-[var(--text)]"><span className="grid h-11 min-w-[92px] place-items-center rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3"><VisaMark /></span><span className="grid h-11 min-w-[92px] place-items-center rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3"><MastercardMark /></span><span className="rounded-full border border-[var(--line)] px-3 py-1 text-xs font-semibold text-[var(--muted)]">Sandbox integration complete</span></div>
+        <p className="mt-3 max-w-[520px] text-sm leading-6 text-[var(--muted)]">We plan to offer Visa and Mastercard cards. Our integration is built and tested in sandbox. It is not live in production, so we cannot issue real cards today. Here is the process:</p>
+        <ol className="mt-3 max-w-[520px] space-y-2.5">{steps.map(([t, d, state], i) => <li key={t} className="flex gap-3 text-sm leading-6"><span aria-hidden="true" className={`mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full text-xs font-semibold ${state === 'done' ? 'bg-[#14C38E] text-[#0B1F3A]' : 'bg-[#14C38E]/15 text-[var(--green)]'}`}>{state === 'done' ? '\u2713' : i + 1}</span><span><b className="font-semibold">{t}.{state === 'done' && <span className="sr-only"> (done)</span>}</b> <span className="text-[var(--muted)]">{d}</span></span></li>)}</ol>
+        <p className="mt-3 text-xs leading-5 text-[var(--muted)]">Visa and Mastercard are trademarks of their owners. Their marks are shown only to name the networks we are working towards; they do not mean we are approved for production or affiliated.</p>
       </div>
     </section>
   )
