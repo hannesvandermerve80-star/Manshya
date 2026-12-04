@@ -1,6 +1,7 @@
 import { getPayload, APIError, type RequiredDataFromCollectionSlug } from 'payload'
 import config from '@payload-config'
 import { appAuth } from '@/lib/app-auth'
+import { isLocked } from '@/lib/app-lock'
 import { applicationFields, validateApplication, type ApplicationValues } from '@/lib/application-validation'
 import { randomUUID } from 'node:crypto'
 import { checkOrigin, rateLimit, readJsonObject, readMultipart } from '@/lib/request-security'
@@ -20,9 +21,9 @@ export async function GET(_request: Request, context: Context) {
   const operation = (await context.params).operation
   if (!['identity', 'session', 'security', 'accounts', 'statement', ...readOperations].includes(operation)) return json({ error: 'Not found.' }, 404)
   try {
-    const user = await appAuth.currentUser()
+    const user = await appAuth.currentUser({ allowLocked: operation === 'identity' })
     if (!user) return operation === 'security' ? json({ error: 'Please sign in to view security settings.' }, 401) : json({ user: null, application: null, documents: [], requests: [] })
-    if (operation === 'identity') return json({ user: { name: user.name } })
+    if (operation === 'identity') return json({ user: { name: user.name }, locked: await isLocked(user.id) })
     const payload = await getPayload({ config })
     if (readOperations.includes(operation)) return await handleRead(operation, payload, user)
     if (operation === 'accounts' || operation === 'statement') {

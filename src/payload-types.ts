@@ -178,6 +178,7 @@ export interface Config {
     'cash-out-codes': CashOutCode;
     leaders: Leader;
     'whatsapp-sessions': WhatsappSession;
+    'push-subscriptions': PushSubscription;
     vacancies: Vacancy;
     'job-applications': JobApplication;
     'job-application-documents': JobApplicationDocument;
@@ -213,6 +214,7 @@ export interface Config {
     'cash-out-codes': CashOutCodesSelect<false> | CashOutCodesSelect<true>;
     leaders: LeadersSelect<false> | LeadersSelect<true>;
     'whatsapp-sessions': WhatsappSessionsSelect<false> | WhatsappSessionsSelect<true>;
+    'push-subscriptions': PushSubscriptionsSelect<false> | PushSubscriptionsSelect<true>;
     vacancies: VacanciesSelect<false> | VacanciesSelect<true>;
     'job-applications': JobApplicationsSelect<false> | JobApplicationsSelect<true>;
     'job-application-documents': JobApplicationDocumentsSelect<false> | JobApplicationDocumentsSelect<true>;
@@ -357,6 +359,18 @@ export interface User {
   contactProvince?: string | null;
   emailAlerts?: boolean | null;
   marketingConsent?: boolean | null;
+  appPinHash?: string | null;
+  appPinFails?: number | null;
+  passkeys?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  pushEnabled?: boolean | null;
   /**
    * Ngwee. Customer is alerted when a balance falls below this.
    */
@@ -1307,6 +1321,37 @@ export interface WhatsappSession {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "push-subscriptions".
+ */
+export interface PushSubscription {
+  id: number;
+  owner: number | User;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "vacancies".
  */
 export interface Vacancy {
@@ -1842,6 +1887,10 @@ export interface PayloadLockedDocument {
         value: number | WhatsappSession;
       } | null)
     | ({
+        relationTo: 'push-subscriptions';
+        value: number | PushSubscription;
+      } | null)
+    | ({
         relationTo: 'vacancies';
         value: number | Vacancy;
       } | null)
@@ -2059,6 +2108,10 @@ export interface UsersSelect<T extends boolean = true> {
   contactProvince?: T;
   emailAlerts?: T;
   marketingConsent?: T;
+  appPinHash?: T;
+  appPinFails?: T;
+  passkeys?: T;
+  pushEnabled?: T;
   lowBalanceThreshold?: T;
   createdBy?: T;
   updatedBy?: T;
@@ -2433,6 +2486,20 @@ export interface WhatsappSessionsSelect<T extends boolean = true> {
   optedOut?: T;
   consentAt?: T;
   lastMessageAt?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "push-subscriptions_select".
+ */
+export interface PushSubscriptionsSelect<T extends boolean = true> {
+  owner?: T;
+  endpoint?: T;
+  p256dh?: T;
+  auth?: T;
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;

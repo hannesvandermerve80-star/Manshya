@@ -8,9 +8,12 @@ import { Beneficiaries, Bills, Cards, ForgotPassword, Notifications, Savings, Se
 import CashCode from './CashCode'
 import CommitmentPanel from './CommitmentPanel'
 import ConfirmationLetter from './ConfirmationLetter'
+import { AppSecurity, call, getStatus, LockScreen } from './app-security'
 
 type Tab = 'home' | 'pay' | 'cards' | 'activity' | 'more'
-const IDLE_MS = 5 * 60_000 // signed out after five minutes of no use, or five minutes in the background
+const IDLE_MS = 5 * 60_000 // without an app lock: signed out after five minutes of no use or in the background
+const LOCK_AFTER_BACKGROUND_MS = 60_000 // with an app lock: locks after a minute away, or five minutes of no use
+const SIGN_OUT_MS = 15 * 60_000 // with an app lock: fully signed out after fifteen minutes
 
 const Icon = ({ d }: { d: ReactNode }) => <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{d}</svg>
 const icons: Record<Tab, ReactNode> = {
@@ -25,38 +28,51 @@ const isTab = (v: string | null): v is Tab => !!v && v in tabNames
 
 export default function MobileApp() {
   const [user, setUser] = useState<{ name: string } | null | undefined>(undefined)
+  const [locked, setLocked] = useState(false), [lockable, setLockable] = useState(false)
   const [notice, setNotice] = useState('')
+  const refreshLockable = useCallback(async () => { try { const s = await getStatus(); setLockable(s.pin || s.passkeys.length > 0) } catch { /* keep the old value */ } }, [])
   const checkSession = useCallback(async () => {
-    try { setUser((await api<{ user: { name: string } | null }>('identity')).user) } catch { setUser(null) }
-  }, [])
+    try {
+      const d = await api<{ user: { name: string } | null; locked?: boolean }>('identity')
+      setUser(d.user); setLocked(Boolean(d.user && d.locked))
+      if (d.user && !d.locked) void refreshLockable()
+    } catch { setUser(null) }
+  }, [refreshLockable])
   useEffect(() => { void checkSession() }, [checkSession])
   useEffect(() => { if ('serviceWorker' in navigator && process.env.NODE_ENV === 'production') navigator.serviceWorker.register('/sw.js').catch(() => undefined) }, [])
 
   const signOut = useCallback(async (message = '') => {
     try { await api('logout', {}) } catch { /* the cookie may already be gone */ }
-    setNotice(message); setUser(null)
+    setNotice(message); setLocked(false); setLockable(false); setUser(null)
   }, [])
+  const lockNow = useCallback(async () => { try { await call('lock', {}); setLocked(true) } catch { void signOut('You were signed out to keep your money safe. Please sign in again.') } }, [signOut])
 
-  // Sign out after five idle minutes, and when the app has been in the background that long.
+  // Idle handling. With an app lock set, the app locks after a minute away (or five idle minutes) and signs out after fifteen.
+  // Without one, it simply signs out after five minutes.
   const lastActive = useRef(Date.now())
   useEffect(() => {
     if (!user) return
     const touch = () => { lastActive.current = Date.now() }
-    const check = () => { if (Date.now() - lastActive.current > IDLE_MS) void signOut('You were signed out to keep your money safe. Please sign in again.') }
-    const visible = () => { if (document.visibilityState === 'visible') check(); else touch() }
+    const check = (returning = false) => {
+      const idle = Date.now() - lastActive.current
+      if (!lockable) { if (idle > IDLE_MS) void signOut('You were signed out to keep your money safe. Please sign in again.'); return }
+      if (idle > SIGN_OUT_MS) void signOut('You were signed out to keep your money safe. Please sign in again.')
+      else if (!locked && (idle > IDLE_MS || (returning && idle > LOCK_AFTER_BACKGROUND_MS))) void lockNow()
+    }
+    const visible = () => { if (document.visibilityState === 'visible') check(true); else touch() }
     const events = ['pointerdown', 'keydown', 'scroll', 'touchstart'] as const
     events.forEach(e => window.addEventListener(e, touch, { passive: true }))
     document.addEventListener('visibilitychange', visible)
-    const timer = window.setInterval(check, 15_000)
+    const timer = window.setInterval(() => check(), 15_000)
     return () => { events.forEach(e => window.removeEventListener(e, touch)); document.removeEventListener('visibilitychange', visible); window.clearInterval(timer) }
-  }, [user, signOut])
+  }, [user, lockable, locked, signOut, lockNow])
 
   if (user === undefined) return <Shell><div role="status" className="grid flex-1 place-items-center text-sm text-[var(--muted)]">Loading…</div></Shell>
   if (!user) return <Shell><SignIn notice={notice} onDone={() => { setNotice(''); void checkSession() }} /></Shell>
-  return <Signed name={user.name} onSignOut={() => void signOut()} />
+  if (locked) return <Shell><LockScreen name={user.name} onUnlocked={() => { lastActive.current = Date.now(); setLocked(false) }} onSignedOut={m => void signOut(m)} /></Shell>
+  return <Signed name={user.name} lockable={lockable} onLockChanged={refreshLockable} onSignOut={() => void signOut()} />
 }
 
-// The app follows the phone's light or dark setting, using the same colour themes as the website.
 function Shell({ children }: { children: ReactNode }) {
   const [dark, setDark] = useState(false)
   useEffect(() => {
@@ -97,7 +113,7 @@ function SignIn({ notice, onDone }: { notice: string; onDone: () => void }) {
   </main>
 }
 
-function Signed({ name, onSignOut }: { name: string; onSignOut: () => void }) {
+function Signed({ name, lockable, onLockChanged, onSignOut }: { name: string; lockable: boolean; onLockChanged: () => void; onSignOut: () => void }) {
   const [tab, setTab] = useState<Tab>('home'), [sub, setSub] = useState<string | null>(null)
   const [data, setData] = useState<Data | null>(null), [error, setError] = useState('')
   const [filters, setFilters] = useState<Filters>(noFilters), [page, setPage] = useState(1), [current, setCurrent] = useState(''), [unread, setUnread] = useState(0)
@@ -127,7 +143,7 @@ function Signed({ name, onSignOut }: { name: string; onSignOut: () => void }) {
   if (error) body = <Banner tone="error">{error}</Banner>
   else if (!data) body = <div role="status" className={card}>Loading your account…</div>
   else if (!account) body = <div className={card}><h2 className="text-2xl font-semibold">Open your account</h2><p className="mt-3 text-sm leading-6 text-[var(--muted)]">You do not have an account yet. Finish your application and your account number appears here.</p><a href="/apply" className={`${primary} mt-5 w-full`}>Continue your application</a></div>
-  else if (tab === 'home') body = <Home data={data} account={account} opened={!!opened} active={!!active} savings={savings} go={go} refresh={refresh} setCurrent={n => { setCurrent(n); setPage(1); setFilters(noFilters) }} />
+  else if (tab === 'home') body = <Home lockable={lockable} data={data} account={account} opened={!!opened} active={!!active} savings={savings} go={go} refresh={refresh} setCurrent={n => { setCurrent(n); setPage(1); setFilters(noFilters) }} />
   else if (!opened) body = <Banner>This area opens when your account is approved. You will get an email and a message here.</Banner>
   else if (tab === 'pay') body = (
     <Menu title="Pay and receive" sub={sub} setSub={setSub} items={[
@@ -155,12 +171,14 @@ function Signed({ name, onSignOut }: { name: string; onSignOut: () => void }) {
       ['savings', 'Savings', 'Goals and moving money to savings'],
       ['people', 'Saved people', 'Beneficiaries you pay often'],
       ['letter', 'Account letter', 'Proof of your account'],
+      ['security', 'App lock and phone alerts', 'PIN, fingerprint or face, alerts on this phone'],
       ['settings', 'Settings and security', 'Address, contact details, password, devices'],
     ]} footer={<MoreFooter installEvent={installEvent} onSignOut={onSignOut} />}>{id => {
       if (id === 'notifications') return <Notifications onRead={loadUnread} />
       if (id === 'savings') return <Locked locked={!live}><Savings accounts={data.accounts} onDone={refresh} /></Locked>
       if (id === 'people') return <Beneficiaries />
       if (id === 'letter') return <ConfirmationLetter />
+      if (id === 'security') return <AppSecurity onChanged={onLockChanged} />
       return <Settings />
     }}</Menu>)
 
@@ -181,7 +199,7 @@ function Signed({ name, onSignOut }: { name: string; onSignOut: () => void }) {
   </Shell>
 }
 
-function Home({ data, account, opened, active, savings, go, refresh, setCurrent }: { data: Data; account: Account; opened: boolean; active: boolean; savings: boolean; go: (t: Tab, s?: string | null) => void; refresh: (open?: string) => Promise<void>; setCurrent: (n: string) => void }) {
+function Home({ lockable, data, account, opened, active, savings, go, refresh, setCurrent }: { lockable: boolean; data: Data; account: Account; opened: boolean; active: boolean; savings: boolean; go: (t: Tab, s?: string | null) => void; refresh: (open?: string) => Promise<void>; setCurrent: (n: string) => void }) {
   void setCurrent
   const [hide, setHide] = useState(false)
   const quick: [string, string, () => void][] = [['Send', 'send', () => go('pay', 'send')], ['Cash code', 'code', () => go('pay', 'code')], ['Pay bills', 'bills', () => go('pay', 'bills')], ['Card', 'card', () => go('cards')]]
@@ -193,6 +211,7 @@ function Home({ data, account, opened, active, savings, go, refresh, setCurrent 
       <p className="mt-3 text-sm text-[#c3d2de]">Account <b className="font-mono tracking-wide text-white">{account.accountNumber}</b></p>
       <p className="mt-1 text-xs text-[#c3d2de]">{account.status === 'active' ? 'Active' : account.status === 'approved' ? 'Approved. Awaiting first deposit' : account.status === 'pending-approval' ? 'Pending approval' : account.status}</p>
     </section>
+    {!lockable && <button className="w-full rounded-xl border border-[var(--line)] bg-[var(--soft)] p-4 text-start text-sm" onClick={() => go('more', 'security')}><b>Protect your app.</b> Set a PIN or fingerprint unlock so it locks when you step away. <span className="underline">Set up</span></button>}
     {!data.live && <Banner>We do not hold a banking licence yet. You cannot make deposits, transfers, withdrawals or payments until the Bank of Zambia grants our licence. Your balance stays K 0.00 until then.</Banner>}
     {account.status === 'pending-approval' && <Banner>Your application is waiting for approval. We will email you when it is approved.</Banner>}
     {['frozen', 'closed', 'declined'].includes(account.status) && <Banner tone="error">This account is {account.status}. Call +260 955 548 500 for help.</Banner>}

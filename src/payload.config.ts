@@ -28,6 +28,7 @@ import { BillPayments } from './collections/BillPayments'
 import { Cards } from './collections/Cards'
 import { Leaders } from './collections/Leaders'
 import { WhatsappSessions } from './collections/WhatsappSessions'
+import { PushSubscriptions } from './collections/PushSubscriptions'
 import { careersCollections } from './collections/Careers'
 import { openAllIfRequested, seedDraftVacancies } from './lib/careers-seed'
 import { CashOutCodes } from './collections/CashOutCodes'
@@ -80,7 +81,7 @@ const baseConfig: Omit<Config, 'db' | 'editor' | 'secret'> = {
     fallbackLanguage: 'en',
     supportedLanguages: { 'en': adminLanguage },
   },
-  collections: [Admins, Media, Folders, Tags, Users, Applications, ApplicationDocuments, SupportRequests, OtpChallenges, Accounts, Transactions, Deposits, CommitmentFees, WithdrawalRequests, Notifications, Beneficiaries, BillPayments, Cards, CashOutCodes, Leaders, WhatsappSessions, ...careersCollections, Adjustments, RiskFlags],
+  collections: [Admins, Media, Folders, Tags, Users, Applications, ApplicationDocuments, SupportRequests, OtpChallenges, Accounts, Transactions, Deposits, CommitmentFees, WithdrawalRequests, Notifications, Beneficiaries, BillPayments, Cards, CashOutCodes, Leaders, WhatsappSessions, PushSubscriptions, ...careersCollections, Adjustments, RiskFlags],
   onInit: async payload => {
     await seedDraftVacancies(payload)
     await openAllIfRequested(payload)

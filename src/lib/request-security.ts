@@ -23,7 +23,7 @@ export function rateLimit(request: Request, operation: string) {
   const now = Date.now()
   for (const [key, value] of windows) if (value.expires < now) windows.delete(key)
   const auth = ['login', 'signup', 'change-password'].includes(operation)
-  const sensitive = ['lookup', 'transfer', 'withdraw', 'otp-send', 'otp-verify', 'reset-request', 'reset-confirm', 'bill-pay', 'contact-change-send', 'contact-change-verify', 'address-save', 'beneficiary-save', 'careers-apply', 'careers-track', 'careers-track-upload', 'whatsapp-claim'].includes(operation)
+  const sensitive = ['lookup', 'transfer', 'withdraw', 'otp-send', 'otp-verify', 'reset-request', 'reset-confirm', 'bill-pay', 'contact-change-send', 'contact-change-verify', 'address-save', 'beneficiary-save', 'careers-apply', 'careers-track', 'careers-track-upload', 'whatsapp-claim', 'app-unlock', 'app-lock'].includes(operation)
   const limit = operation === 'support' ? 5 : auth ? 12 : sensitive ? 20 : 60
   const duration = operation === 'support' || auth || sensitive ? 10 * 60_000 : 60_000
   const address = (request.headers.get('x-forwarded-for')?.split(',')[0] || request.headers.get('x-real-ip') || 'unknown').trim().slice(0, 128)

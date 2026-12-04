@@ -2,10 +2,12 @@ import 'server-only'
 import { cookies } from 'next/headers'
 import { createPayloadRequest, getPayload, JWTAuthentication, logoutOperation } from 'payload'
 import config from '@payload-config'
+import { clearLocked, isLocked } from './app-lock'
 
 const cookieName = 'app-session'
 export function createAppAuth(collection: 'users') {
-  const currentUser = async () => {
+  /** The signed-in user. A locked app (PIN or fingerprint pending) counts as signed out unless allowLocked is set. */
+  const currentUser = async (opts?: { allowLocked?: boolean }) => {
     const token = (await cookies()).get(cookieName)?.value
     if (!token) return null
     const payload = await getPayload({ config })
@@ -13,7 +15,9 @@ export function createAppAuth(collection: 'users') {
     // Use Payload's own local strategy for locally issued app-user credentials.
     // The managed CMS strategy validates platform SSO tokens, not these tokens.
     const { user } = await JWTAuthentication({ headers: authHeaders, payload })
-    return user?.collection === collection ? user : null
+    if (user?.collection !== collection) return null
+    if (!opts?.allowLocked && (await isLocked(user.id))) return null
+    return user
   }
   const login = async (email: string, password: string) => {
     const payload = await getPayload({ config })
@@ -21,6 +25,7 @@ export function createAppAuth(collection: 'users') {
     if (!result.token) throw new Error('Unable to sign in.')
     const secure = process.env.NODE_ENV === 'production' || Boolean(process.env.FIGMA_PUBLIC_URL?.startsWith('https://'))
     ;(await cookies()).set(cookieName, result.token, { httpOnly: true, secure, sameSite: process.env.FIGMA_PUBLIC_URL && secure ? 'none' : 'lax', path: '/', maxAge: 2 * 60 * 60 })
+    await clearLocked() // a fresh password sign-in starts unlocked
     return result.user
   }
   const logout = async (allSessions = false) => {
@@ -34,6 +39,7 @@ export function createAppAuth(collection: 'users') {
       }
     }
     ;(await cookies()).delete(cookieName)
+    await clearLocked()
   }
   const confirmPassword = async (email: string, password: string) => {
     const payload = await getPayload({ config })

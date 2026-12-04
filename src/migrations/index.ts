@@ -8,6 +8,7 @@ import * as migration_20261201_053818_leader_slot from './20261201_053818_leader
 import * as migration_20261201_213618_careers from './20261201_213618_careers';
 import * as migration_20261202_063511_careers_selfie from './20261202_063511_careers_selfie';
 import * as migration_20261202_220314_whatsapp from './20261202_220314_whatsapp';
+import * as migration_20261204_042648_app_lock_push from './20261204_042648_app_lock_push';
 
 export const migrations = [
   {
@@ -58,6 +59,11 @@ export const migrations = [
   {
     up: migration_20261202_220314_whatsapp.up,
     down: migration_20261202_220314_whatsapp.down,
-    name: '20261202_220314_whatsapp'
+    name: '20261202_220314_whatsapp',
+  },
+  {
+    up: migration_20261204_042648_app_lock_push.up,
+    down: migration_20261204_042648_app_lock_push.down,
+    name: '20261204_042648_app_lock_push'
   },
 ];

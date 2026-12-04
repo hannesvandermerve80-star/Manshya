@@ -1,9 +1,14 @@
 import type { Payload, PayloadRequest } from 'payload'
 import { notifyEmail } from './notify'
+import { sendPush } from './push'
 
 /** In-app notification, written in the caller's database transaction when one is passed. */
 export async function addNotification(payload: Payload, req: Partial<PayloadRequest> | undefined, ownerId: number, title: string, body: string, kind: 'money' | 'security' | 'account' | 'card' | 'info' = 'info') {
-  try { await payload.create({ collection: 'notifications', req, depth: 0, overrideAccess: true, data: { owner: ownerId, title, body, kind } }) }
+  try {
+    await payload.create({ collection: 'notifications', req, depth: 0, overrideAccess: true, data: { owner: ownerId, title, body, kind } })
+    // A generic phone alert (no amounts or names). Inside a transaction, wait a moment so a payment that rolls back is unlikely to ping.
+    setTimeout(() => void sendPush(payload, ownerId, kind), req ? 2000 : 0)
+  }
   catch (error) { console.error('[alerts] notification not saved:', error instanceof Error ? error.message : error) }
 }
 

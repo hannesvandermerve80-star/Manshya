@@ -26,6 +26,11 @@ export const Users: CollectionConfig = {
     { name: 'contactProvince', type: 'text', maxLength: 100, access: { create: noField, update: noField } },
     { name: 'emailAlerts', type: 'checkbox', defaultValue: true, access: { create: noField, update: noField } },
     { name: 'marketingConsent', type: 'checkbox', defaultValue: false, access: { create: noField, update: noField } },
+    // App lock (PIN and passkeys). Written only by the server. The PIN is stored as a salted scrypt hash, never in clear.
+    { name: 'appPinHash', type: 'text', access: { create: noField, update: noField, read: noField }, admin: { hidden: true } },
+    { name: 'appPinFails', type: 'number', defaultValue: 0, access: { create: noField, update: noField, read: noField }, admin: { hidden: true } },
+    { name: 'passkeys', type: 'json', access: { create: noField, update: noField, read: noField }, admin: { hidden: true } },
+    { name: 'pushEnabled', type: 'checkbox', defaultValue: false, access: { create: noField, update: noField }, admin: { hidden: true } },
     { name: 'lowBalanceThreshold', type: 'number', defaultValue: 10000, access: { create: noField, update: noField }, admin: { description: 'Ngwee. Customer is alerted when a balance falls below this.' } },
   ],
 }
