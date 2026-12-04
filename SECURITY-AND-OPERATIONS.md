@@ -210,3 +210,15 @@ People can open an application by chatting with Manshya on WhatsApp. It uses the
 6. Message the number from a Zambian phone and test a full application. Until step 4 is complete the website shows no WhatsApp button and the webhook answers 503.
 
 `WHATSAPP_API_BASE` exists only so tests can point at a mock server; leave it unset in production.
+
+## Mobile app (installable web app)
+
+The Manshya mobile app is an installable web app (a PWA) at `/app`. It uses the same sign-in, accounts, payments and security rules as the website, so there is one set of money logic to protect. On Android, Chrome offers "Add to home screen" (and the app shows its own button); on iPhone, Safari > Share > "Add to Home Screen". It then opens full screen with the Manshya icon. It follows the phone's light or dark setting.
+
+**Screens.** Home (balance, quick actions, recent activity), Pay (send money, send cash, cash code, withdraw, bills, receive), Cards, Activity (transactions, statements) and More (notifications, savings, saved people, account letter, settings and security, call us, sign out). Money services stay locked while the banking licence is not held, with the same wording as the website.
+
+**What is and is not kept on the phone.** The service worker (`public/sw.js`) keeps only the app's own scripts, styles and icons, plus an offline page. It never stores balances, transactions or any API response, never touches non-GET requests, and always fetches the app page fresh. `/app` and `/sw.js` are served with no-store headers. Offline, the app shows a plain "You are offline" page. Nothing works offline, by design.
+
+**Session safety.** The app signs the person out after 5 minutes with no use, or 5 minutes in the background, and ends the server session too. There is no biometric or PIN lock yet; it relies on the phone's own lock screen. Do not describe it as having either.
+
+**Not built:** native iOS/Android store apps, push notifications and biometric sign-in. Store listings would need Apple and Google developer accounts and, for a bank, evidence of licensing; revisit once the licence is granted.

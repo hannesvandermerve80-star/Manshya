@@ -8,25 +8,25 @@ import ConfirmationLetter from './ConfirmationLetter'
 import CommitmentPanel, { type Commitment } from './CommitmentPanel'
 import { Beneficiaries, Bills, Cards, Notifications, Savings, Settings, type AccountLite, type Beneficiary } from './BankingExtras'
 
-type Account = AccountLite & { currency: string; activatedAt: string | null }
+export type Account = AccountLite & { currency: string; activatedAt: string | null }
 type Tx = { id: number; createdAt: string; reference: string; type: string; direction: 'credit' | 'debit'; amount: number; balanceAfter: number; narrative: string; counterpartyAccount: string | null; counterpartyName: string | null }
 type Withdrawal = { id: number; reference: string; amount: number; status: string; payoutMethod: string; createdAt: string; staffNote: string | null }
-type Data = { live: boolean; limits: { perTransfer: number; perDay: number }; depositInstructions: string | null; commitment: Commitment | null; accounts: AccountLite[]; account: Account | null; transactions: Tx[]; totalPages: number; page: number; withdrawals: Withdrawal[] }
-type Filters = { type: string; q: string; min: string; max: string; from: string; to: string }
-const noFilters: Filters = { type: '', q: '', min: '', max: '', from: '', to: '' }
+export type Data = { live: boolean; limits: { perTransfer: number; perDay: number }; depositInstructions: string | null; commitment: Commitment | null; accounts: AccountLite[]; account: Account | null; transactions: Tx[]; totalPages: number; page: number; withdrawals: Withdrawal[] }
+export type Filters = { type: string; q: string; min: string; max: string; from: string; to: string }
+export const noFilters: Filters = { type: '', q: '', min: '', max: '', from: '', to: '' }
 
-const labels: Record<string, string> = { deposit: 'Deposit', withdrawal: 'Withdrawal', 'transfer-in': 'Received', 'transfer-out': 'Sent', 'own-transfer-in': 'Moved in', 'own-transfer-out': 'Moved out', payment: 'Bill payment', fee: 'Fee', refund: 'Refund', reversal: 'Reversal' }
+export const labels: Record<string, string> = { deposit: 'Deposit', withdrawal: 'Withdrawal', 'transfer-in': 'Received', 'transfer-out': 'Sent', 'own-transfer-in': 'Moved in', 'own-transfer-out': 'Moved out', payment: 'Bill payment', fee: 'Fee', refund: 'Refund', reversal: 'Reversal' }
 const statusText: Record<string, string> = { 'pending-approval': 'Pending approval', approved: 'Approved. Awaiting first deposit', active: 'Active', frozen: 'Frozen', closed: 'Closed', declined: 'Declined' }
-const accountName = (a: { type: string; nickname?: string | null }) => a.nickname || `${a.type} account`
+export const accountName = (a: { type: string; nickname?: string | null }) => a.nickname || `${a.type} account`
 const tabs = ['Transactions', 'Send money', 'Send cash', 'Cash code', 'Receive money', 'Withdraw', 'Pay bills', 'Savings', 'Card', 'Beneficiaries', 'Statements', 'Account letter', 'Notifications', 'Settings']
 
 /** Before we are licensed every money service is shown in full but cannot be used. The server refuses these requests as well. */
-function Locked({ locked, children }: { locked: boolean; children: ReactNode }) {
+export function Locked({ locked, children }: { locked: boolean; children: ReactNode }) {
   if (!locked) return <>{children}</>
   return <div className="space-y-4"><Banner>This service opens as soon as the Bank of Zambia grants our banking licence. You can see exactly how it will work now, but it cannot be used until then.</Banner><fieldset disabled className="min-w-0 space-y-6 border-0 p-0 opacity-70">{children}</fieldset></div>
 }
 
-function SendCash({ account, onDone }: { account: Account; onDone: () => Promise<void> }) {
+export function SendCash({ account, onDone }: { account: Account; onDone: () => Promise<void> }) {
   const [phone, setPhone] = useState(''), [amount, setAmount] = useState(''), [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [errors, setErrors] = useState<Record<string, string>>({}), [done, setDone] = useState('')
   async function submit(e: FormEvent) {
@@ -99,7 +99,7 @@ export default function AccountDashboard() {
   </div>
 }
 
-function Transactions({ data, filters, setFilters, page, setPage }: { data: Data; filters: Filters; setFilters: (f: Filters) => void; page: number; setPage: (n: number) => void }) {
+export function Transactions({ data, filters, setFilters, page, setPage }: { data: Data; filters: Filters; setFilters: (f: Filters) => void; page: number; setPage: (n: number) => void }) {
   const [draft, setDraft] = useState(filters), set = (k: keyof Filters) => (v: string) => setDraft({ ...draft, [k]: v })
   const apply = (e: FormEvent) => { e.preventDefault(); setFilters(draft) }
   const filtered = Object.values(filters).some(Boolean)
@@ -120,7 +120,7 @@ function Transactions({ data, filters, setFilters, page, setPage }: { data: Data
 }
 
 type Target = { key: string; label: string; number?: string; name?: string; external?: Beneficiary }
-function SendMoney({ data, account, onDone }: { data: Data; account: Account; onDone: () => Promise<void> }) {
+export function SendMoney({ data, account, onDone }: { data: Data; account: Account; onDone: () => Promise<void> }) {
   const [bens, setBens] = useState<Beneficiary[]>([]), [choice, setChoice] = useState('number'), [to, setTo] = useState(''), [name, setName] = useState(''), [amount, setAmount] = useState(''), [narrative, setNarrative] = useState(''), [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [errors, setErrors] = useState<Record<string, string>>({}), [done, setDone] = useState(''), [key, setKey] = useState(() => crypto.randomUUID())
   useEffect(() => { api<{ beneficiaries: Beneficiary[] }>('beneficiaries').then(r => setBens(r.beneficiaries)).catch(() => setBens([])) }, [])
@@ -158,7 +158,7 @@ function SendMoney({ data, account, onDone }: { data: Data; account: Account; on
   </form>
 }
 
-function Withdraw({ data, account, onDone }: { data: Data; account: Account; onDone: () => Promise<void> }) {
+export function Withdraw({ data, account, onDone }: { data: Data; account: Account; onDone: () => Promise<void> }) {
   const [amount, setAmount] = useState(''), [method, setMethod] = useState('mobile-money'), [details, setDetails] = useState(''), [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [errors, setErrors] = useState<Record<string, string>>({}), [done, setDone] = useState('')
   async function submit(e: FormEvent) {
@@ -178,7 +178,7 @@ function Withdraw({ data, account, onDone }: { data: Data; account: Account; onD
   {data.withdrawals.length > 0 && <div className={card}><h3 className="text-lg font-semibold">Your withdrawal requests</h3><ul className="mt-3 divide-y divide-[var(--line)]">{data.withdrawals.map(w => <li key={w.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span>{w.reference} · {formatMoney(w.amount)} · {when(w.createdAt)}</span><span className="font-medium">{w.status === 'pending' ? 'Waiting' : w.status === 'paid' ? 'Paid' : 'Rejected'}{w.staffNote ? ` — ${w.staffNote}` : ''}</span></li>)}</ul></div>}</div>
 }
 
-function Statements({ account }: { account: Account }) {
+export function Statements({ account }: { account: Account }) {
   const [from, setFrom] = useState(''), [to, setTo] = useState('')
   const href = `/banking/statement?${new URLSearchParams({ account: account.accountNumber, ...(from ? { from } : {}), ...(to ? { to } : {}) })}`
   return <div className={`${card} space-y-4`}><h2 className="text-2xl font-semibold">Statements</h2><p className="text-sm leading-6 text-[var(--muted)]">Download your transactions for account {account.accountNumber} as a spreadsheet (CSV). Leave the dates empty for everything.</p>
