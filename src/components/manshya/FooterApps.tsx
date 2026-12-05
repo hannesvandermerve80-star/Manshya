@@ -19,8 +19,8 @@ const steps: [string, string, boolean][] = [
 
 /** The top of the footer: logo, card networks and app install on one row, so the footer stays short. The process sits behind a disclosure. */
 export default function FooterTop({ brand, onInstall }: { brand: ReactNode; onInstall: () => void }) {
-  const chip = 'grid h-10 min-w-[72px] place-items-center rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 text-[var(--text)]'
-  const button = 'flex min-h-11 items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2 text-sm font-semibold transition-colors hover:border-[var(--green)]'
+  const chip = 'grid h-10 place-items-center bg-transparent px-1 text-[var(--text)]'
+  const button = 'flex min-h-11 items-center gap-2 rounded-xl border border-[var(--muted)]/40 bg-transparent px-3.5 py-2 text-sm font-semibold transition-colors hover:border-[var(--green)]'
   return (
     <div className="grid items-start gap-7 border-b border-[var(--line)] pb-8 md:grid-cols-[1fr_auto_auto] md:gap-12">
       <div>{brand}<p className="mt-3 text-base text-[var(--muted)]">Banking that begins with you.</p></div>
