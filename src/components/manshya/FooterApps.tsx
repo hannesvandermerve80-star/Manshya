@@ -8,8 +8,6 @@ export function MastercardMark() {
   return <svg viewBox="0 0 40 26" width="34" height="22" role="img" aria-label="Mastercard"><circle cx="14" cy="13" r="12" fill="#EB001B" /><circle cx="26" cy="13" r="12" fill="#F79E1B" /><path d="M20 3.6a12 12 0 0 1 0 18.8 12 12 0 0 1 0-18.8z" fill="#FF5F00" /></svg>
 }
 
-const phone = (extra: ReactNode) => <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5" />{extra}</svg>
-
 const steps: [string, string, boolean][] = [
   ['Sandbox integration', 'Complete. It works in the card networks’ test environments, with no real money or cards.', true],
   ['Banking licence', 'In the process of registration. Production access follows our licence.', false],
@@ -20,8 +18,7 @@ const steps: [string, string, boolean][] = [
 /** The top of the footer: logo, card networks and app install on one row, so the footer stays short. The process sits behind a disclosure. */
 export default function FooterTop({ brand, onInstall }: { brand: ReactNode; onInstall: () => void }) {
   const chip = 'grid h-10 place-items-center bg-transparent px-1 text-[var(--text)]'
-  const button = 'flex min-h-11 items-center gap-2 rounded-xl border border-[var(--muted)]/40 bg-transparent px-3.5 py-2 text-sm font-semibold transition-colors hover:border-[var(--green)]'
-  return (
+    return (
     <div className="grid items-start gap-7 border-b border-[var(--line)] pb-8 md:grid-cols-[1fr_auto_auto] md:gap-12">
       <div>{brand}<p className="mt-3 text-base text-[var(--muted)]">Banking that begins with you.</p></div>
       <div>
@@ -35,10 +32,11 @@ export default function FooterTop({ brand, onInstall }: { brand: ReactNode; onIn
       </div>
       <div>
         <p className="text-sm font-semibold">Get the app</p>
-        <div className="mt-2 flex flex-wrap gap-2">
-          <button type="button" onClick={onInstall} className={button}>{phone(<path d="M10.5 18.5h3" />)}<span className="text-start leading-4"><span className="block text-[10px] font-normal text-[var(--muted)]">Add to Home Screen</span>iPhone</span></button>
-          <button type="button" onClick={onInstall} className={button}>{phone(<path d="M10 5.5h4M11 18.5h2" />)}<span className="text-start leading-4"><span className="block text-[10px] font-normal text-[var(--muted)]">Install the app</span>Android</span></button>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <button type="button" onClick={onInstall} aria-label="Install on iPhone: add Manshya to your Home Screen" className="min-h-11 rounded-xl transition-opacity hover:opacity-80"><img src="/store-app-store.png" alt="" width={307} height={100} className="h-11 w-auto" /></button>
+          <button type="button" onClick={onInstall} aria-label="Install on Android: add the Manshya app from your browser" className="min-h-11 rounded-xl transition-opacity hover:opacity-80"><img src="/store-google-play.png" alt="" width={307} height={100} className="h-11 w-auto" /></button>
         </div>
+        <p className="mt-1 max-w-[280px] text-[11px] leading-4 text-[var(--muted)]">Install from your browser today. Store listings follow our banking licence.</p>
       </div>
     </div>
   )
