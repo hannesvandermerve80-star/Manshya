@@ -35,42 +35,50 @@ function Select({ id, label, value, onChange }: { id: string; label: string; val
   return <div><label htmlFor={id} className="text-sm font-medium">{label}</label><select id={id} className="field mt-2" value={value} onChange={e => onChange(e.target.value)}>{fxCurrencies.map(([c, n]) => <option key={c} value={c}>{c} · {n}</option>)}</select></div>
 }
 
-export function RateStatus({ state, retry }: { state: ReturnType<typeof useRates>['state']; retry: () => void }) {
-  if (state.status === 'loading') return <p role="status" className="text-sm text-[var(--muted)]">Loading reference rates…</p>
-  if (state.status === 'error') return <p role="alert" className="rounded-xl border border-[var(--danger)] p-4 text-sm text-[var(--danger)]">Reference rates are not available right now. We do not show estimated numbers. <button className="ms-1 min-h-11 underline underline-offset-4" onClick={retry}>Try again</button></p>
-  return <p className="text-xs leading-5 text-[var(--muted)]">Reference rates as of {when(state.data.updatedAt)} (Lusaka time){state.data.stale ? '. The latest refresh failed, so these may be a little out of date' : ''}.</p>
+const navySelect = 'mt-1.5 min-h-12 w-full rounded-xl border border-white/15 bg-white/[0.06] px-3 text-base font-semibold text-white outline-none transition focus:border-[#14C38E] [&>option]:text-[#0B1F3A]'
+function DarkSelect({ id, label, value, onChange }: { id: string; label: string; value: string; onChange: (v: string) => void }) {
+  return <div><label htmlFor={id} className="text-sm font-medium text-white/70">{label}</label><select id={id} className={navySelect} value={value} onChange={e => onChange(e.target.value)}>{fxCurrencies.map(([c, n]) => <option key={c} value={c}>{c} · {n}</option>)}</select></div>
 }
 
 export function Converter() {
   const { state, retry } = useRates()
   const [amount, setAmount] = useState('1000'), [from, setFrom] = useState('USD'), [to, setTo] = useState('ZMW')
-  const value = Number(amount.replace(/,/g, ''))
-  const valid = amount.trim() !== '' && /^\d{1,12}(\.\d{1,2})?$/.test(amount.replace(/,/g, '')) && value > 0
+  const clean = amount.replace(/,/g, '')
+  const value = Number(clean)
+  const valid = clean.trim() !== '' && /^\d{1,12}(\.\d{1,2})?$/.test(clean) && value > 0
   const rate = state.status === 'ok' ? crossRate(state.data.usdRates, from, to) : null
   const result = valid && rate ? value * rate : null
-  return <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5 shadow-sm md:p-6">
-    <h2 className="text-xl font-semibold">Currency converter</h2>
-    <div className="mt-4 grid items-end gap-x-3 gap-y-1 sm:grid-cols-[1fr_auto_1fr]">
-      <div className="sm:col-span-3"><label htmlFor="fx-amount" className="text-sm font-medium">Amount</label><input id="fx-amount" className={`field mt-2 ${amount && !valid ? '!border-[var(--danger)]' : ''}`} inputMode="decimal" autoComplete="off" value={amount} onChange={e => setAmount(e.target.value)} aria-invalid={amount !== '' && !valid} aria-describedby="fx-amount-help" /><p id="fx-amount-help" className={`mt-1 min-h-4 text-xs ${amount && !valid ? 'text-[var(--danger)]' : 'text-[var(--muted)]'}`}>{amount && !valid ? 'Enter a number above zero, up to two decimals.' : ''}</p></div>
-      <Select id="fx-from" label="From" value={from} onChange={setFrom} />
-      <button type="button" aria-label="Swap currencies" className="min-h-11 min-w-11 justify-self-center min-w-11 mb-0 rounded-xl border border-[var(--line)] text-lg hover:border-[var(--green)] sm:mb-0.5" onClick={() => { setFrom(to); setTo(from) }}>⇄</button>
-      <Select id="fx-to" label="To" value={to} onChange={setTo} />
+  return <div className="overflow-hidden rounded-3xl bg-[#0B1F3A] text-white shadow-[0_24px_60px_-28px_rgba(11,31,58,.7)] ring-1 ring-white/10">
+    <div className="p-6 md:p-8">
+      <h2 className="text-xl font-semibold">Convert</h2>
+      <div className="mt-5 rounded-2xl border border-white/15 bg-white/[0.05] p-4 transition focus-within:border-[#14C38E]">
+        <label htmlFor="fx-amount" className="text-sm font-medium text-white/70">You send</label>
+        <div className="mt-1 flex items-baseline gap-3"><input id="fx-amount" className="min-w-0 flex-1 bg-transparent text-4xl font-semibold tracking-tight tabular-nums outline-none placeholder:text-white/30 md:text-5xl" inputMode="decimal" autoComplete="off" value={amount} onChange={e => setAmount(e.target.value)} aria-invalid={amount !== '' && !valid} aria-describedby="fx-amount-help" /><span className="text-xl font-semibold text-[#14C38E]">{from}</span></div>
+        <p id="fx-amount-help" className={`mt-1 min-h-5 text-sm ${amount && !valid ? 'text-[#ffb3b6]' : 'text-white/50'}`}>{amount && !valid ? 'Enter a number above zero, up to two decimals.' : names[from]}</p>
+      </div>
+      <div className="my-3 grid items-end gap-3 sm:grid-cols-[1fr_auto_1fr]">
+        <DarkSelect id="fx-from" label="From" value={from} onChange={setFrom} />
+        <button type="button" aria-label="Swap currencies" className="mx-auto grid h-11 w-11 place-items-center rounded-full bg-[#14C38E] text-lg font-bold text-[#0B1F3A] transition hover:bg-[#42d3a7]" onClick={() => { setFrom(to); setTo(from) }}>⇄</button>
+        <DarkSelect id="fx-to" label="To" value={to} onChange={setTo} />
+        
+      </div>
+      <div className="mt-4 rounded-2xl bg-white/[0.07] p-5" aria-live="polite">
+        {result !== null && rate ? <><p className="text-sm text-white/70">They receive about</p><p className="mt-1 break-words text-4xl font-semibold tracking-tight tabular-nums text-[#14C38E] md:text-5xl">{fmt(result)} <span className="text-2xl">{to}</span></p><p className="mt-3 text-sm text-white/70 tabular-nums">1 {from} = {rateText(rate)} {to}<span className="mx-2 text-white/30">|</span>1 {to} = {rateText(1 / rate)} {from}</p></> : <p className="text-sm text-white/70">{state.status === 'ok' ? (from === to ? 'Choose two different currencies to compare.' : 'Enter an amount to see the reference value.') : state.status === 'loading' ? 'Loading reference rates…' : 'The reference value appears here once rates load.'}</p>}
+      </div>
     </div>
-    <div className="mt-2 rounded-xl bg-[var(--mint)] p-5" aria-live="polite">
-      {result !== null && rate ? <><p className="text-sm text-[var(--muted)]">{fmt(value)} {from} ({names[from]}) is about</p><p className="mt-1 text-3xl font-semibold tracking-tight">{fmt(result)} {to}</p><p className="mt-2 text-sm text-[var(--muted)]">1 {from} = {rateText(rate)} {to} · 1 {to} = {rateText(1 / rate)} {from}</p></> : <p className="text-sm text-[var(--muted)]">{state.status === 'ok' ? (from === to ? 'Choose two different currencies to compare.' : 'Enter an amount to see the reference value.') : 'The reference value appears here once rates load.'}</p>}
+    <div className="border-t border-white/10 bg-black/15 px-6 py-4 text-sm leading-6 text-white/70 md:px-8">
+      {state.status === 'error' ? <p role="alert" className="text-[#ffb3b6]">Reference rates are not available right now. We do not show estimated numbers. <button className="ms-1 min-h-11 font-semibold underline underline-offset-4" onClick={retry}>Try again</button></p> : state.status === 'ok' ? <p>Reference rates as of {when(state.data.updatedAt)}, Lusaka time{state.data.stale ? '. The latest refresh failed, so these may be slightly out of date' : ''}.</p> : null}
+      <p className="mt-1">Mid-market rates, not an offer. The rate we quote for a deal will differ and is confirmed on your quote. No money moves from this page.</p>
     </div>
-    <div className="mt-3"><RateStatus state={state} retry={retry} /></div>
-    <p className="mt-2 text-xs leading-5 text-[var(--muted)]">Mid-market reference rates only. They are not an offer, and the rate we quote you for a deal will differ and is confirmed on your quote. No money moves from this page.</p>
   </div>
 }
 
 export function RateBoard() {
   const { state, retry } = useRates()
-  return <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5 md:p-6">
-    <h2 className="text-xl font-semibold">Kwacha reference rates</h2>
-    {state.status === 'ok' ? <table className="mt-4 w-full text-sm"><caption className="sr-only">Zambian kwacha per one unit of each currency</caption><thead><tr className="border-b border-[var(--line)] text-start text-xs text-[var(--muted)]"><th scope="col" className="py-2 text-start font-medium">Currency</th><th scope="col" className="py-2 text-end font-medium">1 unit buys (ZMW)</th><th scope="col" className="py-2 text-end font-medium">1 ZMW buys</th></tr></thead>
-      <tbody>{majors.map(([c, z]) => { const r = crossRate(state.data.usdRates, c, z); return r ? <tr key={c} className="border-b border-[var(--line)] last:border-0"><th scope="row" className="py-3 text-start font-medium">{c} <span className="font-normal text-[var(--muted)]">{names[c]}</span></th><td className="py-3 text-end tabular-nums">{rateText(r)}</td><td className="py-3 text-end tabular-nums">{rateText(1 / r)} {c}</td></tr> : null })}</tbody></table> : null}
-    <div className="mt-3"><RateStatus state={state} retry={retry} /></div>
+  return <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-6 md:p-8">
+    <h2 className="text-xl font-semibold">What one unit buys in kwacha</h2>
+    {state.status === 'ok' ? <ul className="mt-4 divide-y divide-[var(--line)]">{majors.map(([c, z]) => { const r = crossRate(state.data.usdRates, c, z); return r ? <li key={c} className="flex items-center gap-4 py-3.5"><span aria-hidden="true" className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[var(--mint)] text-xs font-bold text-[var(--green)]">{c}</span><span className="min-w-0 flex-1"><span className="block font-semibold">{names[c]}</span><span className="block text-sm text-[var(--muted)] tabular-nums">1 ZMW = {rateText(1 / r)} {c}</span></span><span className="text-end"><span className="block text-xl font-semibold tabular-nums">{rateText(r)}</span><span className="block text-sm text-[var(--muted)]">ZMW</span></span></li> : null })}</ul> : state.status === 'loading' ? <div className="mt-4 space-y-3" role="status" aria-label="Loading reference rates">{majors.map(([c]) => <div key={c} className="h-14 animate-pulse rounded-xl bg-[var(--soft)]" />)}</div> : <p role="alert" className="mt-4 rounded-xl border border-[var(--danger)] p-4 text-sm text-[var(--danger)]">Reference rates are not available right now. We do not show estimated numbers. <button className="ms-1 min-h-11 underline underline-offset-4" onClick={retry}>Try again</button></p>}
+    {state.status === 'ok' && <p className="mt-3 text-sm text-[var(--muted)]">As of {when(state.data.updatedAt)}, Lusaka time.</p>}
   </div>
 }
 
@@ -105,7 +113,7 @@ export function QuoteForm() {
   }
   if (reference) return <div role="status" className="rounded-2xl border border-[#59b494] bg-[var(--mint)] p-6"><h3 className="text-2xl font-semibold">Quote request received.</h3><p className="mt-3 text-sm leading-7 text-[var(--muted)]">Saved for our treasury staff to review. Keep this reference:</p><p className="mt-3 break-all font-mono text-lg font-semibold">{reference}</p><p className="mt-3 text-sm leading-6 text-[var(--muted)]">This is a request, not a deal: nothing is bought or sold until a quote is accepted, and we cannot deal in foreign exchange until our banking licence is in place.</p></div>
   const err = (k: string) => errors[k] ? <p className="mt-1 text-xs text-[var(--danger)]">{errors[k]}</p> : null
-  return <form onSubmit={submit} noValidate className="space-y-5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5 md:p-6">
+  return <form onSubmit={submit} noValidate className="space-y-5 rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-6 md:p-8">
     <div><h2 className="text-xl font-semibold">Request an FX quote</h2><p className="mt-2 text-sm leading-6 text-[var(--muted)]">Tell us what you need to exchange. Our treasury staff review requests. Do not include card numbers, passwords or identity documents.</p></div>
     {error && <p role="alert" className="rounded-xl border border-[var(--danger)] p-4 text-sm text-[var(--danger)]">{error}</p>}
     <div className="grid gap-5 sm:grid-cols-2">
@@ -123,14 +131,25 @@ export function QuoteForm() {
   </form>
 }
 
+function Headline() {
+  const { state } = useRates()
+  const r = state.status === 'ok' ? crossRate(state.data.usdRates, 'USD', 'ZMW') : null
+  return <div className="rounded-3xl bg-[#0B1F3A] p-6 text-white ring-1 ring-white/10 md:p-8" aria-live="polite">
+    <p className="text-sm text-white/70">US dollar in kwacha</p>
+    <p className="mt-2 text-6xl font-semibold tracking-tight tabular-nums md:text-7xl">{r ? rateText(r) : <span className="text-white/30">––.––</span>}</p>
+    <p className="mt-3 text-sm text-white/70">{r && state.status === 'ok' ? `1 USD, as of ${when(state.data.updatedAt)}` : state.status === 'error' ? 'Rates are not available right now' : 'Loading the latest rate'}</p>
+  </div>
+}
+
 export default function FxPage({ go }: { go: (page: string) => void }) {
+  const steps = [['Check the reference rate', 'Mid-market, refreshed about every 30 minutes.'], ['Request a quote', 'Say what you sell, what you buy and how much.'], ['Treasury reviews it', 'A person reads your request and replies.'], ['Dealing follows our licence', 'Our banking licence registration is in progress. Until it is granted we cannot buy or sell foreign exchange for you.']]
   return <>
-    <section className="bg-[var(--hero)]"><div className="section !py-14"><p className="eyebrow">TREASURY AND FX</p><h1 className="mt-4 max-w-[760px] text-[40px] leading-tight font-semibold tracking-[-1.5px] md:text-[56px]">Know the rate before you move money.</h1><p className="mt-5 max-w-[640px] text-lg leading-8 text-[var(--muted)]">See where the kwacha stands against the currencies Zambian businesses use most, and ask our treasury team for a quote.</p></div></section>
-    <section className="section grid items-start gap-8 lg:grid-cols-[1.15fr_.85fr]"><Converter /><RateBoard /></section>
-    <section className="section !pt-0 grid items-start gap-8 lg:grid-cols-[.8fr_1.2fr]">
-      <div><p className="eyebrow">HOW IT WORKS</p><h2 className="mt-3 text-[32px] leading-tight font-semibold tracking-[-1px]">Rates today, dealing once we are licensed</h2>
-        <ol className="mt-5 space-y-3 text-sm leading-6 text-[var(--muted)]"><li><b className="text-[var(--text)]">1. Check the reference rate.</b> Mid-market, refreshed about every 30 minutes.</li><li><b className="text-[var(--text)]">2. Request a quote.</b> Say what you sell, what you buy and how much.</li><li><b className="text-[var(--text)]">3. Treasury reviews it.</b> A person reads your request and replies.</li><li><b className="text-[var(--text)]">4. Dealing follows our licence.</b> Our banking licence registration is in progress. Until it is granted we cannot buy or sell foreign exchange for you.</li></ol>
-        <button className="mt-6 min-h-11 text-sm font-semibold text-[var(--green)] underline underline-offset-4" onClick={() => go('Onboarding')}>Open an application</button></div>
+    <section className="bg-[var(--hero)]"><div className="section grid items-center gap-10 !py-14 lg:grid-cols-[1.2fr_.8fr]"><div><h1 className="max-w-[640px] text-[40px] leading-[1.05] font-semibold tracking-[-1.5px] md:text-[56px]">Know the rate before you move money.</h1><p className="mt-5 max-w-[560px] text-lg leading-8 text-[var(--muted)]">See where the kwacha stands against the currencies Zambian businesses use most, then ask our treasury team for a quote.</p><div className="mt-7 flex flex-wrap gap-3"><a href="#fx-convert" className="inline-flex min-h-12 items-center rounded-xl bg-[#14C38E] px-5 text-sm font-semibold text-[#0B1F3A] transition hover:bg-[#42d3a7]">Convert an amount</a><a href="#fx-quote" className="inline-flex min-h-12 items-center rounded-xl border border-[var(--line)] px-5 text-sm font-semibold transition hover:border-[var(--green)]">Request a quote</a></div></div><Headline /></div></section>
+    <section id="fx-convert" className="section grid items-start gap-6 lg:grid-cols-[1.1fr_.9fr]"><Converter /><RateBoard /></section>
+    <section id="fx-quote" className="section !pt-0 grid items-start gap-10 lg:grid-cols-[.8fr_1.2fr]">
+      <div><h2 className="text-[32px] leading-tight font-semibold tracking-[-1px]">Rates today, dealing once we are licensed</h2>
+        <ol className="mt-6 space-y-5">{steps.map(([t, d], i) => <li key={t} className="flex gap-4"><span aria-hidden="true" className={`mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full text-sm font-bold ${i < 3 ? 'bg-[var(--mint)] text-[var(--green)]' : 'bg-[#0B1F3A] text-white'}`}>{i + 1}</span><span className="text-sm leading-6 text-[var(--muted)]"><b className="block text-base text-[var(--text)]">{t}</b>{d}</span></li>)}</ol>
+        <button className="mt-7 min-h-11 text-sm font-semibold text-[var(--green)] underline underline-offset-4" onClick={() => go('Onboarding')}>Open an application</button></div>
       <QuoteForm />
     </section>
   </>
