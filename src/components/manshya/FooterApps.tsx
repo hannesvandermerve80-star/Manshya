@@ -33,8 +33,8 @@ export default function FooterTop({ brand, onInstall }: { brand: ReactNode; onIn
       <div>
         <p className="text-sm font-semibold">Get the app</p>
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <button type="button" onClick={onInstall} aria-label="Install on iPhone: add Manshya to your Home Screen" className="min-h-11 rounded-xl transition-opacity hover:opacity-80"><img src="/store-app-store.png" alt="" width={307} height={100} className="h-11 w-auto" /></button>
-          <button type="button" onClick={onInstall} aria-label="Install on Android: add the Manshya app from your browser" className="min-h-11 rounded-xl transition-opacity hover:opacity-80"><img src="/store-google-play.png" alt="" width={307} height={100} className="h-11 w-auto" /></button>
+          <button type="button" onClick={onInstall} aria-label="Install on iPhone: add Manshya to your Home Screen" className="min-h-11 rounded-xl transition-opacity hover:opacity-80"><img src="/store-app-store.png" alt="" width={307} height={100} className="store-badge h-11 w-auto" /></button>
+          <button type="button" onClick={onInstall} aria-label="Install on Android: add the Manshya app from your browser" className="min-h-11 rounded-xl transition-opacity hover:opacity-80"><img src="/store-google-play.png" alt="" width={307} height={100} className="store-badge h-11 w-auto" /></button>
         </div>
         <p className="mt-1 max-w-[280px] text-[11px] leading-4 text-[var(--muted)]">Install from your browser today. Store listings follow our banking licence.</p>
       </div>

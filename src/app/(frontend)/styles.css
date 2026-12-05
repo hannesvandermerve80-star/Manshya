@@ -23,6 +23,7 @@
   }
   /* The wordmark is dark navy: transparent on light surfaces, a light backing only in dark mode. */
   [data-theme='dark'] .brand-logo { background: #fff; }
+  [data-theme='dark'] .store-badge { filter: invert(1) hue-rotate(180deg); }
   [data-theme='dark'] {
     --bg: #0a1727; --surface: #112338; --text: #edf4f7; --muted: #b2c1cc;
     --line: #314457; --soft: #172d3d; --mint: #153d35; --green: #60dfb4;
