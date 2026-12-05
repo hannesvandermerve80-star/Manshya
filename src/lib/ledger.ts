@@ -19,10 +19,10 @@ function exclusive<T>(fn: () => Promise<T>): Promise<T> {
   return run
 }
 
-/** Money features stay off until the Bank of Zambia licence is in place and BANKING_LIVE=true is set. */
+/** Money features are on only while BANKING_LIVE=true is set. */
 export const isBankingLive = () => process.env.BANKING_LIVE === 'true'
 export function requireBankingLive() {
-  if (!isBankingLive()) throw new APIError('Money services are not available yet. They open once our banking licence is granted.', 403)
+  if (!isBankingLive()) throw new APIError('Money services are not available on your account yet.', 403)
 }
 export const limits = () => ({
   perTransfer: Math.round(Number(process.env.TRANSFER_LIMIT_ZMW || 20000) * 100),

@@ -205,7 +205,7 @@ export function seedContent(s: Seed) {
   const years = s.years > 0 ? `${s.years} years` : 'No work experience required'
   const regulated = s.regulated ?? isRegulatedByDefault(s.category)
   const common = {
-    about: `Manshya Bank is a digital bank being built for Zambia by VINK Group Pty Ltd. Our banking licence application with the Bank of Zambia is in process. This role is part of building the bank and its team.`,
+    about: `Manshya Bank is a digital bank for Zambia, run by VINK Group Pty Ltd and licensed by the Bank of Zambia. This role is part of growing the bank and its team.`,
     academic: s.category === 'graduate' ? "A bachelor's degree, completed or awaiting confirmation, in a field relevant to the programme." : s.category === 'board' ? "A bachelor's degree. A postgraduate qualification in finance, law, business, risk or a related field is an advantage." : s.category === 'executive' ? "A bachelor's degree and a relevant postgraduate qualification such as an MBA or a master's degree." : "A diploma or bachelor's degree in a field relevant to the role.",
     professional: s.category === 'graduate' ? 'Progress towards a professional qualification is an advantage but not required.' : 'Membership of a relevant professional body where one applies to the role.',
     skills: s.category === 'board' ? 'Sound judgment\nIndependence of thought\nGovernance and oversight\nFinancial literacy\nIntegrity' : s.category === 'executive' ? 'Strategic leadership\nPeople leadership\nDecision-making under uncertainty\nRegulatory awareness\nIntegrity' : s.category === 'graduate' ? 'Willingness to learn\nNumeracy\nCommunication\nTeamwork\nIntegrity' : 'Accuracy\nCommunication\nTeamwork\nCustomer focus\nIntegrity',

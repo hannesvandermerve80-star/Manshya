@@ -18,13 +18,13 @@
  *  - Cyber Security Act, 2025 and Cyber Crimes Act, 2025
  *  - Competition and Consumer Protection Act, 2010
  */
-export const termsMeta = { version: '1.1', updated: '29 November 2026' }
+export const termsMeta = { version: '1.2', updated: '5 December 2026' }
 
 export type TermsSection = { title: string; clauses: string[] }
 
 export const termsSummary = [
-  'We are in the process of registering as a bank. Until we hold a banking licence from the Bank of Zambia we do not take deposits or lend money, and no account can be used for transactions.',
-  'Your application records your interest. It does not open an account or oblige either of us. Once approved, you may choose to pay a K 250 founding commitment fee. It is NON-REFUNDABLE, it is not a deposit, and you cannot transact until we are licensed.',
+  'Manshya Bank is licensed by the Bank of Zambia. Accounts and products are subject to our approval of your application and to the product terms we give you.',
+  'Your application records your interest. It does not open an account or oblige either of us until we approve it. The K 250 founding commitment fee paid by early customers is NON-REFUNDABLE and is not a deposit.',
   'We must verify who you are under Zambian anti-money-laundering law, and we may be unable to tell you why if we refuse or report something.',
   'We handle your personal data under the Data Protection Act, 2021, and you have rights over it.',
   'Zambian law governs these Terms, and you can complain to us first and then to the authorities.',
@@ -34,7 +34,7 @@ export const termsSections: TermsSection[] = [
   {
     title: 'Introduction and acceptance',
     clauses: [
-      'These Terms and Conditions (“Terms”) govern your access to and use of the Manshya website, application portal and any services we make available through them (together, the “Services”) and, once we are licensed, the accounts and products we provide to you.',
+      'These Terms and Conditions (“Terms”) govern your access to and use of the Manshya website, application portal and any services we make available through them (together, the “Services”) and the accounts and products we provide to you.',
       'By creating a login, submitting an application or continuing to use the Services, you agree to these Terms. If you do not agree, please do not use the Services.',
       'Product terms, fee schedules and pricing guides that we publish or give to you form part of these Terms. If they conflict with these Terms, the product terms apply to that product.',
       'In these Terms, a reference to a law includes that law as amended, re-enacted or replaced from time to time, and “including” means “including without limitation”.',
@@ -50,21 +50,20 @@ export const termsSections: TermsSection[] = [
   {
     title: 'Our regulatory status',
     clauses: [
-      'Our application for a banking licence is in progress. Until the Bank of Zambia grants us a licence under the Banking and Financial Services Act, 2017 or, from its commencement, the Banking and Financial Services Act, 2026 (Act No. 9 of 2026), we do not carry on banking business, we do not accept deposits and we do not provide credit. Nothing on the Services is an offer to do so.',
-      'Until we are licensed, the Services are limited to providing information, receiving enquiries and applications, and communicating with you. Submitting an application records your interest. It does not open a bank account and does not oblige us to provide any product or you to take one.',
-      'When we are licensed, we will publish our licence details on our website and tell you how these Terms and our product terms apply to the accounts and products we offer.',
-      'Descriptions of products on our website show what we intend to offer. They are subject to our licence, to regulatory approval and to our approval of your application. Some features described may not yet be available.',
+      'Manshya Bank is licensed by the Bank of Zambia to carry on banking business under Zambian banking law. You can ask us for our licence details by calling +260 955 548 500.',
+      'Submitting an application records your interest. It does not open a bank account until we approve it, and it does not oblige us to provide any product or you to take one.',
+            'Descriptions of products on our website show what we intend to offer. They are subject to regulatory requirements and to our approval of your application. Some features described may not yet be available.',
     ],
   },
   {
-    title: 'Founding commitment fee (before we are licensed)',
+    title: 'Founding commitment fee (paid before launch)',
     clauses: [
-      'After your application is approved you may choose to pay a one-off founding commitment fee of K 250 (the “Fee”). Paying it is optional. Its purpose is to reserve your place and to show our investors and the Bank of Zambia that customers are ready for Manshya.',
+      'Before launch, customers whose applications were approved could pay a one-off founding commitment fee of K 250 (the “Fee”). Paying it was optional, and it is no longer offered to new customers. Its purpose was to reserve your place.',
       'THE FEE IS NON-REFUNDABLE. We will not return it if you change your mind, if you never use the account, or if our licence, launch or banking system is delayed or does not proceed. [DRAFTING CHOICE: counsel to confirm that a non-refundable fee of this kind is lawful and fair under the Competition and Consumer Protection Act, 2010, and whether any refund should apply if a licence is finally refused.]',
       'The Fee is not a deposit. It is a fee for reserving your place. It is not added to your account balance, it earns no interest, it is not covered by deposit insurance, and it cannot be withdrawn, transferred or spent. Your account balance will show K 0.00. Your dashboard shows the Fee as “paid, non-refundable” so that you can see that we received it.',
-      'You cannot make any transaction until we are granted a banking licence by the Bank of Zambia and have built and approved a banking system that complies with the law. This includes deposits, transfers, withdrawals, bill payments, savings and cards. We cannot promise when, or whether, that will happen.',
+      'Paying the Fee does not make an account active. You can make transactions only once your account is active and money services are switched on for it.',
       'We will record your acceptance of this clause, the version of these Terms and the time before we confirm any payment. We will not record a Fee unless you have accepted it. Each account carries one Fee. We will confirm to you when we receive it.',
-      'We will not use the Fee to give you any product, interest or rate. When we are licensed we will tell you how to activate your account, which will require the opening deposit described in the product terms. The Fee does not count towards it. [DRAFTING CHOICE]',
+      'We will not use the Fee to give you any product, interest or rate. We will tell you how to activate your account, which will require the opening deposit described in the product terms. The Fee does not count towards it. [DRAFTING CHOICE]',
       'If we pay you a refund in error, or you pay more than the Fee, we will return the excess.',
     ],
   },
@@ -115,9 +114,9 @@ export const termsSections: TermsSection[] = [
     ],
   },
   {
-    title: 'Accounts and services once we are licensed',
+    title: 'Accounts and services',
     clauses: [
-      'Once we are licensed and have approved your application, your account and each product will also be governed by the product terms we give you. Accounts are held in Zambian kwacha (ZMW) unless we agree otherwise.',
+      'Once we have approved your application, your account and each product will also be governed by the product terms we give you. Accounts are held in Zambian kwacha (ZMW) unless we agree otherwise.',
       'We act on instructions given through our approved channels and verified under our security procedures. We may refuse an instruction that is unclear, unlawful or not properly authorised. Cut-off times for payments will be published.',
       'Please check your statements and notifications promptly and tell us about errors or unauthorised transactions as soon as you can. Nothing in this clause limits your rights under the law.',
       'We will correct our own errors. If we credit an amount to you in error, you must repay it and we may reverse it.',
@@ -168,8 +167,8 @@ export const termsSections: TermsSection[] = [
   {
     title: 'Deposit protection',
     clauses: [
-      'Once we are licensed, eligible deposits will be protected under the deposit insurance scheme established by Zambian law, including the Zambia Deposit Insurance Corporation Act, 2026 once it is in force, up to the coverage limit set under that law. We will tell you the current limit and what is covered before you open an account.',
-      'No deposit protection applies to anything you do through the Services before we are licensed and have opened an account for you. In particular, the founding commitment fee is not a deposit and is not protected.',
+      'Deposit protection applies only as provided by Zambian law, up to the coverage limit that law sets. Ask us, before you open an account, for the current position, the limit and what is covered.',
+      'The founding commitment fee is not a deposit and is not protected.',
     ],
   },
   {

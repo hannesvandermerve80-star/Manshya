@@ -64,7 +64,7 @@ function Landing({ nav }: { nav: (p: string) => void }) {
       <section className="bg-[var(--hero)]"><div className="section !py-16">
         <p className="eyebrow">CAREERS AT MANSHYA BANK</p>
         <h1 className="mt-4 max-w-[900px] text-[40px] leading-[1.15] font-semibold tracking-[-1.5px] md:text-[56px]">Build Your Future. Shape the Future of Banking.</h1>
-        <p className="mt-6 max-w-[720px] text-lg leading-8 text-[var(--muted)]">Manshya Bank is a digital bank being built for Zambia. We are building the team that will run it, from the Board and executive management to the specialists, officers and graduates who will serve our customers.</p>
+        <p className="mt-6 max-w-[720px] text-lg leading-8 text-[var(--muted)]">Manshya Bank is a digital bank for Zambia. We are building the team that runs it, from the Board and executive management to the specialists, officers and graduates who will serve our customers.</p>
         <div className="mt-8"><a href="#vacancies" className={primary}>Browse Vacancies</a></div>
       </div></section>
       <section className="section"><div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
@@ -90,7 +90,7 @@ function Landing({ nav }: { nav: (p: string) => void }) {
               <div className={`${card} text-center`}><h3 className="text-xl font-semibold">{list.length ? 'No vacancies match your search' : 'There are no open vacancies at the moment'}</h3><p className="mt-2 text-[var(--muted)]">{list.length ? 'Try clearing a filter.' : 'We publish positions here as they open. Please check again soon.'}</p></div>}
         </div>
         <div className={`${card} mt-10 flex flex-wrap items-center justify-between gap-4`}><div><h3 className="text-lg font-semibold">Already applied?</h3><p className="text-sm text-[var(--muted)]">Use your application reference and the email address you applied with.</p></div><button className={secondary} onClick={() => nav('/careers/track-application')}>Track your application</button></div>
-        <p className="mt-6 text-xs leading-5 text-[var(--muted)]">Manshya Bank is a division of VINK Group Pty Ltd. Our banking licence is in the process of registration with the Bank of Zambia. Positions are offered subject to the bank’s needs and the applicable regulatory approvals. Applying does not guarantee an interview or appointment.</p>
+        <p className="mt-6 text-xs leading-5 text-[var(--muted)]">Manshya Bank is a division of VINK Group Pty Ltd and is licensed by the Bank of Zambia. Positions are offered subject to the bank’s needs and the applicable regulatory approvals. Applying does not guarantee an interview or appointment.</p>
       </section>
     </>
   )

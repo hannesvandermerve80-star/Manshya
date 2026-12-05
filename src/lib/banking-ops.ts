@@ -115,7 +115,7 @@ export async function handlePost(operation: string, request: Request, payload: P
     if (!account || !['approved', 'active'].includes(account.status ?? '')) return json({ error: 'Your application must be approved before you can pay the founding commitment fee.' }, 409)
     if (account.commitmentAcceptedAt) return json({ ok: true })
     await payload.update({ collection: 'accounts', id: account.id, overrideAccess: true, depth: 0, context: { ledger: true }, data: { commitmentAcceptedAt: new Date().toISOString(), commitmentTermsVersion: COMMITMENT_TERMS_VERSION } })
-    await addNotification(payload, undefined, user.id, 'Founding commitment terms accepted', `You confirmed that the ${formatMoney(commitmentFeeNgwee())} founding commitment fee is non-refundable and that you cannot transact until we are licensed. Pay it using your account number ${account.accountNumber} as the reference.`, 'account')
+    await addNotification(payload, undefined, user.id, 'Founding commitment terms accepted', `You confirmed that the ${formatMoney(commitmentFeeNgwee())} founding commitment fee is non-refundable and that it does not activate your account. Pay it using your account number ${account.accountNumber} as the reference.`, 'account')
     return json({ ok: true })
   }
 

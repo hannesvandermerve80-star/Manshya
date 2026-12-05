@@ -23,7 +23,7 @@ const tabs = ['Transactions', 'Send money', 'Send cash', 'Cash code', 'Receive m
 /** Before we are licensed every money service is shown in full but cannot be used. The server refuses these requests as well. */
 export function Locked({ locked, children }: { locked: boolean; children: ReactNode }) {
   if (!locked) return <>{children}</>
-  return <div className="space-y-4"><Banner>This service opens as soon as the Bank of Zambia grants our banking licence. You can see exactly how it will work now, but it cannot be used until then.</Banner><fieldset disabled className="min-w-0 space-y-6 border-0 p-0 opacity-70">{children}</fieldset></div>
+  return <div className="space-y-4"><Banner>This service is not switched on for your account yet. You can see how it works now, but it cannot be used until we switch it on.</Banner><fieldset disabled className="min-w-0 space-y-6 border-0 p-0 opacity-70">{children}</fieldset></div>
 }
 
 export function SendCash({ account, onDone }: { account: Account; onDone: () => Promise<void> }) {
@@ -62,7 +62,7 @@ export default function AccountDashboard() {
   const pick = async (number: string) => { setCurrent(number); setPage(1); setFilters(noFilters); setView('Transactions') }
   const refresh = async (open?: string) => { if (open) await pick(open); else await load(); void loadUnread() }
   return <div className="space-y-6">
-    {!data.live && <Banner>We do not hold a banking licence yet. You cannot make deposits, transfers, withdrawals or payments until the Bank of Zambia grants our licence and our banking system is approved. Your balance stays K 0.00 until then.</Banner>}
+    {!data.live && <Banner>Money services are not switched on for your account yet. You cannot make deposits, transfers, withdrawals or payments until they are.</Banner>}
     {data.accounts.length > 1 && <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Choose an account">{data.accounts.map(a => <button key={a.accountNumber} aria-pressed={a.accountNumber === account.accountNumber} onClick={() => void pick(a.accountNumber)} className={`min-h-11 rounded-xl px-4 text-sm font-semibold ${a.accountNumber === account.accountNumber ? 'bg-[#0B1F3A] text-white' : 'border border-[var(--line)] bg-[var(--surface)]'}`}>{accountName(a)} · {formatMoney(a.balance)}</button>)}</div>}
     <div className="rounded-2xl bg-[#0B1F3A] p-7 text-white">
       <p className="text-xs font-semibold tracking-[2px] text-[#6ce0b9]">MANSHYA {account.type.toUpperCase()} ACCOUNT · {account.currency}{account.nickname ? ` · ${account.nickname.toUpperCase()}` : ''}</p>

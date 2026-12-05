@@ -4,7 +4,7 @@ import { landCells } from './land-mask'
 import { hasWebGL, isSmallScreen, prefersReducedMotion, useOnScreen } from './scene-utils'
 
 const HOME = { name: 'Shiwa Ng’andu', lat: -11.2, lon: 31.8 }
-/** Illustrative corridors only. International transfers are not available until our licence is granted. */
+/** Illustrative corridors only. International transfers are arranged through our treasury team. */
 const ROUTES = [['Johannesburg', -26.2, 28.0], ['Nairobi', -1.3, 36.8], ['Lagos', 6.5, 3.4], ['Dubai', 25.2, 55.3], ['London', 51.5, -0.1], ['Mumbai', 19.1, 72.9], ['Shanghai', 31.2, 121.5], ['New York', 40.7, -74.0]] as const
 
 /** Dotted 3D globe with glowing animated payment routes. Rotates with scroll and the pointer. */

@@ -23,7 +23,7 @@ const list = (text: string, button: string, rows: string[]): Reply => ({ type: '
 
 export const INTRO = (siteUrl: string): Reply[] => [
   t('Welcome to Manshya Bank. I can help you apply for an account in a few minutes, right here.'),
-  t('Before we start:\n\u2022 Manshya is a digital bank being built by VINK Group Pty Ltd. Our banking licence is in the process of registration with the Bank of Zambia. Your application is reviewed by our team, and nothing here is an approval.\n\u2022 I will ask for your personal details, a photo of your ID, proof of address and a selfie.\n\u2022 WhatsApp is run by Meta, and the photos you send pass through it. If you prefer, apply on our website instead.\n\u2022 Reply STOP at any time to end, or WEBSITE for a link to continue online.\n\nOur privacy notice: ' + siteUrl + '/privacy'),
+  t('Before we start:\n\u2022 Manshya is a digital bank run by VINK Group Pty Ltd and licensed by the Bank of Zambia. Your application is reviewed by our team, and nothing here is an approval.\n\u2022 I will ask for your personal details, a photo of your ID, proof of address and a selfie.\n\u2022 WhatsApp is run by Meta, and the photos you send pass through it. If you prefer, apply on our website instead.\n\u2022 Reply STOP at any time to end, or WEBSITE for a link to continue online.\n\nOur privacy notice: ' + siteUrl + '/privacy'),
 ]
 
 const ASK: Record<Step, (d: Data, c: Ctx) => Reply[]> = {

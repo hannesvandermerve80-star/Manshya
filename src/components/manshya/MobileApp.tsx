@@ -108,7 +108,7 @@ function SignIn({ notice, onDone }: { notice: string; onDone: () => void }) {
         <button type="button" className="min-h-11 w-full text-sm font-medium underline" onClick={() => setForgot(true)}>Forgot your password?</button>
       </form>}
       <div className="border-t border-[var(--line)] pt-5 text-center text-sm text-[var(--muted)]">New to Manshya? <a className="font-semibold underline text-[var(--text)]" href="/apply">Apply for an account</a></div>
-      <p className="text-center text-xs leading-5 text-[var(--muted)]">Manshya is a digital bank being built by VINK Group Pty Ltd. Our banking licence is in the process of registration.</p>
+      <p className="text-center text-xs leading-5 text-[var(--muted)]">Manshya is a digital bank run by VINK Group Pty Ltd and licensed by the Bank of Zambia.</p>
     </div>
   </main>
 }
@@ -189,7 +189,7 @@ function Signed({ name, lockable, onLockChanged, onSignOut }: { name: string; lo
       </button></header>
     <main id="app-main" className="flex-1 space-y-5 px-4 pt-5" style={{ paddingBottom: 'calc(96px + env(safe-area-inset-bottom))' }}>
       {data && data.accounts.length > 1 && tab === 'home' && <div className="flex gap-2 overflow-x-auto" role="group" aria-label="Choose an account">{data.accounts.map(a => <button key={a.accountNumber} aria-pressed={a.accountNumber === account?.accountNumber} onClick={() => { setCurrent(a.accountNumber); setPage(1); setFilters(noFilters) }} className={`min-h-11 shrink-0 rounded-full px-4 text-sm font-semibold ${a.accountNumber === account?.accountNumber ? 'bg-[#14C38E] text-[#0B1F3A]' : 'border border-[var(--line)] bg-[var(--surface)]'}`}>{accountName(a)}</button>)}</div>}
-      {data && !live && tab !== 'home' && <Banner>We do not hold a banking licence yet, so money services cannot be used until the Bank of Zambia grants it.</Banner>}
+      {data && !live && tab !== 'home' && <Banner>Money services are not available on your account yet. We will tell you when they are.</Banner>}
       {body}
     </main>
     <nav aria-label="App" className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--line)] bg-[var(--surface)]" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
@@ -212,7 +212,7 @@ function Home({ lockable, data, account, opened, active, savings, go, refresh, s
       <p className="mt-1 text-xs text-[#c3d2de]">{account.status === 'active' ? 'Active' : account.status === 'approved' ? 'Approved. Awaiting first deposit' : account.status === 'pending-approval' ? 'Pending approval' : account.status}</p>
     </section>
     {!lockable && <button className="w-full rounded-xl border border-[var(--line)] bg-[var(--soft)] p-4 text-start text-sm" onClick={() => go('more', 'security')}><b>Protect your app.</b> Set a PIN or fingerprint unlock so it locks when you step away. <span className="underline">Set up</span></button>}
-    {!data.live && <Banner>We do not hold a banking licence yet. You cannot make deposits, transfers, withdrawals or payments until the Bank of Zambia grants our licence. Your balance stays K 0.00 until then.</Banner>}
+    {!data.live && <Banner>Money services are not available on your account yet. You cannot make deposits, transfers, withdrawals or payments until they are switched on.</Banner>}
     {account.status === 'pending-approval' && <Banner>Your application is waiting for approval. We will email you when it is approved.</Banner>}
     {['frozen', 'closed', 'declined'].includes(account.status) && <Banner tone="error">This account is {account.status}. Call +260 955 548 500 for help.</Banner>}
     {data.commitment && (account.status === 'approved' || data.commitment.paidAt) && (data.live ? !!data.commitment.paidAt : true) && <CommitmentPanel c={data.commitment} accountNumber={account.accountNumber} onDone={refresh} />}
@@ -246,7 +246,7 @@ function MoreFooter({ installEvent, onSignOut }: { installEvent: { prompt: () =>
       : ios ? <Banner>To add Manshya to your home screen, tap the Share button in Safari, then “Add to Home Screen”.</Banner> : null)}
     <a href="tel:+260955548500" className={`${secondary} w-full`}>Call us: +260 955 548 500</a>
     <button className={`${secondary} w-full`} onClick={onSignOut}>Sign out</button>
-    <p className="px-2 text-center text-xs leading-5 text-[var(--muted)]">Manshya is a digital bank being built by VINK Group Pty Ltd. Our banking licence is in the process of registration. Nothing from your account is kept on this phone.</p>
+    <p className="px-2 text-center text-xs leading-5 text-[var(--muted)]">Manshya is a digital bank run by VINK Group Pty Ltd and licensed by the Bank of Zambia. Nothing from your account is kept on this phone.</p>
   </div>
 }
 

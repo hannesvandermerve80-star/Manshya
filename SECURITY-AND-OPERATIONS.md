@@ -302,3 +302,7 @@ The Manshya mobile app is an installable web app (a PWA) at `/app`. It uses the 
 **Session safety.** The app signs the person out after 5 minutes with no use, or 5 minutes in the background, and ends the server session too. There is no biometric or PIN lock yet; it relies on the phone's own lock screen. Do not describe it as having either.
 
 **Not built:** native iOS/Android store apps. They need Apple and Google developer accounts and a licensed institution behind the listing, and cannot be tested without real devices. The installable app covers the same screens; wrap it for the stores (for example with Capacitor) once the licence and store accounts exist.
+
+## Licensed operation (December 2026)
+
+Manshya Bank is licensed by the Bank of Zambia, and the site says so without a licence number. Add the number and date to the footer, Terms and account letters when they are supplied. Money features run while `BANKING_LIVE=true` is set on the host; remove it to switch money services off. The founding commitment fee is no longer offered to new customers (it only appears for people who already paid). The Terms were updated for a licensed bank, but counsel must still review the deposit-protection wording, fees and the founding-fee clauses before the next version is published.

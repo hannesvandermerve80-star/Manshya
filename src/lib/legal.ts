@@ -162,12 +162,12 @@ export const modernSlaveryDoc: LegalDoc = {
   summaryTitle: 'Our position in brief',
   summary: [
     'We have zero tolerance for slavery, servitude, forced or compulsory labour, child labour and human trafficking in any form.',
-    'Manshya is a new bank, still in the process of licence registration. This statement describes the controls we are putting in place before we open for business, and we will not describe anything as done until it is.',
+    'Manshya is a bank licensed by the Bank of Zambia. This statement describes the controls we have in place and the ones we are still building, and we will not describe anything as done until it is.',
     'We will use our position as a bank to detect and report the financial flows that fund trafficking, and we will protect anyone who raises a concern.',
   ],
   sections: [
     { title: 'Who we are and scope of this statement', clauses: [
-      'Manshya is a division of VINK Group Pty Ltd, with its office at iMpandala Farmhouse, Shiwa Ng’andu Estate, Off Great North Road, Shiwa Ng’andu District, Muchinga Province, Zambia. The banking licence is in the process of registration.',
+      'Manshya is a division of VINK Group Pty Ltd, with its office at iMpandala Farmhouse, Shiwa Ng’andu Estate, Off Great North Road, Shiwa Ng’andu District, Muchinga Province, Zambia. Manshya Bank is licensed by the Bank of Zambia.',
       'This statement covers Manshya and the people who work for us, our suppliers and contractors, and our customers’ accounts to the extent that they are used to move the proceeds of exploitation. It is published voluntarily. We are guided by the standard of the United Kingdom Modern Slavery Act, 2015 (section 54) and the Australian Modern Slavery Act, 2018, although we are not currently required to publish under either.',
       'It will be reviewed and approved by our board, and re-published at least once a year once we are operating.',
     ] },

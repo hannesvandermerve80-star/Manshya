@@ -33,7 +33,7 @@ export default function TermsPage({ onBack }: { onBack: () => void }) {
                 </ol>
               </section>
             ))}
-            <p className="mt-12 border-t border-[var(--line)] pt-6 text-sm text-[var(--muted)]">Manshya is a division of VINK Group Pty Ltd (registration number 2018/079316/07). Our banking licence registration is in progress. Questions about these Terms: call +260 955 548 500.</p>
+            <p className="mt-12 border-t border-[var(--line)] pt-6 text-sm text-[var(--muted)]">Manshya is a division of VINK Group Pty Ltd (registration number 2018/079316/07). Manshya Bank is licensed by the Bank of Zambia. Questions about these Terms: call +260 955 548 500.</p>
           </div>
         </div>
       </section>

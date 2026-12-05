@@ -12,7 +12,7 @@ import { formatMoney } from '../lib/money'
 export const CommitmentFees: CollectionConfig = {
   slug: 'commitment-fees',
   labels: { singular: 'Commitment fee', plural: 'Commitment fees' },
-  admin: { group: 'Banking operations', useAsTitle: 'externalReference', defaultColumns: ['externalReference', 'account', 'amountKwacha', 'method', 'createdAt'], description: 'Non-refundable founding fees paid before we are licensed. These are not deposits and never change a balance.' },
+  admin: { group: 'Banking operations', useAsTitle: 'externalReference', defaultColumns: ['externalReference', 'account', 'amountKwacha', 'method', 'createdAt'], description: 'Non-refundable founding fees paid before launch. These are not deposits and never change a balance.' },
   access: { create: hasRole('teller', 'operations'), read: hasRole('teller', 'operations', 'compliance', 'support'), update: () => false, delete: () => false },
   hooks: {
     beforeChange: [async ({ data, operation, req }) => {
@@ -34,7 +34,7 @@ export const CommitmentFees: CollectionConfig = {
       const account = await req.payload.update({ collection: 'accounts', id: accountId, depth: 1, overrideAccess: true, req, context: { ledger: true }, data: { commitmentPaidAt: new Date().toISOString() } })
       const owner = typeof account.owner === 'object' ? account.owner : null
       if (!owner) return
-      const message = `We received your founding commitment fee of ${formatMoney(doc.amount)} for account ${account.accountNumber}. Thank you. It is non-refundable and is not a deposit. Your balance stays K 0.00 and you cannot transact until we are granted our banking licence. We will tell you as soon as that changes.`
+      const message = `We received your founding commitment fee of ${formatMoney(doc.amount)} for account ${account.accountNumber}. Thank you. It is non-refundable and is not a deposit. It does not change your balance or activate your account.`
       await addNotification(req.payload, req, owner.id, 'Founding commitment fee received', message, 'account')
       void emailAlert(req.payload, owner.id, 'Founding commitment fee received', message, true)
     }],
