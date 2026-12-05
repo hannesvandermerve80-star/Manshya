@@ -40,7 +40,11 @@ staff-only and are not automatically linked to a later signup.
 - JSON content-type and object-shape checks; streamed request-body size limits.
 - Per-file size, MIME type, and signature checks; private upload cache headers.
 - A bounded **per-instance** request-rate guard and a support-form honeypot.
-- Browser security-header baseline and TypeScript validation during production builds.
+- Browser security headers: a content security policy (own origin plus optional Google Analytics only; no framing by other sites), HSTS for two years, `X-Frame-Options`, `nosniff`, a restrictive permissions policy, cross-origin opener/resource policies. Account, application, staff and admin routes are sent `no-store`. The Figma Make preview (`FIGMA=1`) and `next dev` skip the anti-framing rules so the preview can embed the site.
+- Fonts are bundled at build time with `next/font`, so visitors do not contact Google to read a page.
+- The request-rate guard keys on `x-real-ip` (set by the platform) or the last `x-forwarded-for` entry; the first entry is client-supplied and is not trusted.
+- `/.well-known/security.txt` (RFC 9116) lists the security contact; the expiry is regenerated on every request.
+- TypeScript validation during production builds.
 - Automated application/support validation tests.
 
 The request-rate guard is not a distributed limiter: it resets when the process

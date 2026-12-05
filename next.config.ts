@@ -17,19 +17,51 @@ const makePublicPreviewURL = (() => {
   }
 })()
 
+const isDev = process.env.NODE_ENV === 'development'
+// The Figma Make preview shows the site inside a frame, so framing is only blocked outside it.
+const allowFraming = isDev || process.env.FIGMA === '1'
+const googleTags = 'https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com'
+const contentSecurityPolicy = [
+  "default-src 'self'",
+  // Next.js writes small inline scripts into each page, so scripts cannot be restricted to files alone.
+  `script-src 'self' 'unsafe-inline' ${isDev ? "'unsafe-eval' " : ''}${googleTags}`,
+  "style-src 'self' 'unsafe-inline'",
+  `img-src 'self' data: blob: ${googleTags}`,
+  "font-src 'self' data:",
+  `connect-src 'self' ${googleTags}${isDev ? ' ws: wss:' : ''}`,
+  "media-src 'self' blob:",
+  "worker-src 'self' blob:",
+  "manifest-src 'self'",
+  "frame-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  allowFraming ? '' : "frame-ancestors 'none'",
+  isDev ? '' : 'upgrade-insecure-requests',
+].filter(Boolean).join('; ')
+const noStore = [{ key: 'Cache-Control', value: 'private, no-store, max-age=0' }, { key: 'X-Content-Type-Options', value: 'nosniff' }]
+
 const nextConfig: NextConfig = {
+  poweredByHeader: false,
   async headers() {
     return [{
       source: '/:path*',
       headers: [
-        { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' },
+        { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains' },
         { key: 'X-Content-Type-Options', value: 'nosniff' },
         { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
-        { key: 'Permissions-Policy', value: 'camera=(self), microphone=(), geolocation=(self)' },
-        { key: 'Content-Security-Policy', value: "base-uri 'self'; object-src 'none'; form-action 'self'" },
+        { key: 'Permissions-Policy', value: 'camera=(self), microphone=(), geolocation=(self), payment=(), usb=(), bluetooth=(), serial=(), accelerometer=(), gyroscope=(), magnetometer=(), interest-cohort=()' },
+        { key: 'Content-Security-Policy', value: contentSecurityPolicy },
+        { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' },
+        { key: 'Cross-Origin-Resource-Policy', value: 'same-origin' },
+        { key: 'X-Permitted-Cross-Domain-Policies', value: 'none' },
+        { key: 'X-DNS-Prefetch-Control', value: 'off' },
+        ...(allowFraming ? [] : [{ key: 'X-Frame-Options', value: 'SAMEORIGIN' }]),
       ],
     }, { source: '/sw.js', headers: [{ key: 'Cache-Control', value: 'no-cache, no-store, must-revalidate' }, { key: 'Service-Worker-Allowed', value: '/' }] },
     { source: '/app', headers: [{ key: 'Cache-Control', value: 'private, no-store' }] },
+    // Anything that carries account, application or staff data is never stored by browsers or shared caches.
+    ...['/banking/:path*', '/app-api/:path*', '/whatsapp-api/:path*', '/careers-api/:path*', '/staff/:path*', '/claim-account/:path*', '/admin/:path*'].map(source => ({ source, headers: noStore })),
     ...['application-documents', 'applications', 'users', 'support-requests', 'job-applications', 'job-application-documents', 'careers-audit', 'vacancies', 'whatsapp-sessions'].map(collection => ({
       source: `/api/${collection}/:path*`,
       headers: [

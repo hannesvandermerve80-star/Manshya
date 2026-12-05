@@ -1,8 +1,7 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
 @import 'tailwindcss';
 
 @theme {
-  --font-sans: 'Inter', sans-serif;
+  --font-sans: var(--font-inter), 'Inter', sans-serif;
   --text-xs: 0.875rem;
   --text-xs--line-height: 1.5;
   --text-sm: 0.9375rem;
@@ -11,7 +10,7 @@
 
 @layer base {
   :root {
-    font-family: 'Inter', sans-serif;
+    font-family: var(--font-inter), 'Inter', sans-serif;
     font-synthesis: none;
     -webkit-font-smoothing: antialiased;
   }
@@ -29,7 +28,7 @@
     --line: #314457; --soft: #172d3d; --mint: #153d35; --green: #60dfb4;
     --hero: #101f30; --sand: #242d32; --danger: #ffb3b6;
   }
-  h1, h2, h3 { font-family: 'Plus Jakarta Sans', sans-serif; }
+  h1, h2, h3 { font-family: var(--font-jakarta), 'Plus Jakarta Sans', sans-serif; }
   button, summary { cursor: pointer; }
   input, select, textarea { color-scheme: light; }
   [data-theme='dark'] input, [data-theme='dark'] select { color-scheme: dark; }
@@ -232,7 +231,7 @@ html.mx-motion [data-inview]:not(.is-in) [data-chart-out] { opacity: 0; }
 /* Footer */
 .mx-footer-glow { position: absolute; inset: 0 0 auto 0; height: 2px; background: linear-gradient(90deg, transparent, #14C38E, #5fe9bd, transparent); background-size: 200% 100%; }
 .mx-footer-fade { height: 110px; margin-top: -1px; background: linear-gradient(180deg, #0B1F3A, var(--soft)); }
-.mx-wordmark { display: flex; justify-content: center; overflow: hidden; margin-top: 28px; font-family: 'Plus Jakarta Sans', sans-serif; font-weight: 800; font-size: clamp(64px, 17vw, 250px); letter-spacing: -.045em; line-height: .9; padding-bottom: .06em; user-select: none; }
+.mx-wordmark { display: flex; justify-content: center; overflow: hidden; margin-top: 28px; font-family: var(--font-jakarta), 'Plus Jakarta Sans', sans-serif; font-weight: 800; font-size: clamp(64px, 17vw, 250px); letter-spacing: -.045em; line-height: .9; padding-bottom: .06em; user-select: none; }
 .mx-wordmark span { display: block; background: linear-gradient(180deg, rgba(20,195,142,.55), rgba(20,195,142,0) 88%); -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-stroke: 1px var(--line); }
 .footer-link { position: relative; }
 .footer-link:hover { color: var(--green); transform: translateX(2px); }

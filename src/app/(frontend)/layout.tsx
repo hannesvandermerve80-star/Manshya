@@ -1,12 +1,17 @@
 import React from "react"
 import type { Metadata } from "next"
 import Script from "next/script"
+import { Inter, Plus_Jakarta_Sans } from "next/font/google"
 import { BodyCustomCode, renderHeadCustomCode } from "@/lib/make-custom-code"
 import {
   makeSiteSettings,
   sanitizeHtmlAttribute,
 } from "@/lib/make-site-settings"
 import "./styles.css"
+
+// Fonts are downloaded at build time and served from this site, so visitors never contact Google to read a page.
+const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" })
+const jakarta = Plus_Jakarta_Sans({ subsets: ["latin"], variable: "--font-jakarta", display: "swap" })
 
 const defaultTitle = "Manshya · Banking that begins with you."
 const title = makeSiteSettings.title ?? defaultTitle
@@ -63,7 +68,7 @@ export default function RootLayout({
   const customScripts = makeSiteSettings.customScripts
 
   return (
-    <html lang={language}>
+    <html lang={language} className={`${inter.variable} ${jakarta.variable}`}>
       <head>
         {renderHeadCustomCode(customScripts?.headStart, "head-start")}
         {renderHeadCustomCode(customScripts?.headEnd, "head-end")}

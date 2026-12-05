@@ -26,7 +26,10 @@ export function rateLimit(request: Request, operation: string) {
   const sensitive = ['lookup', 'transfer', 'withdraw', 'otp-send', 'otp-verify', 'reset-request', 'reset-confirm', 'bill-pay', 'contact-change-send', 'contact-change-verify', 'address-save', 'beneficiary-save', 'careers-apply', 'careers-track', 'careers-track-upload', 'whatsapp-claim', 'app-unlock', 'app-lock'].includes(operation)
   const limit = operation === 'support' ? 5 : auth ? 12 : sensitive ? 20 : 60
   const duration = operation === 'support' || auth || sensitive ? 10 * 60_000 : 60_000
-  const address = (request.headers.get('x-forwarded-for')?.split(',')[0] || request.headers.get('x-real-ip') || 'unknown').trim().slice(0, 128)
+  // The first x-forwarded-for entry is whatever the caller typed, so it would let anyone dodge the limit by changing it.
+  // The platform sets x-real-ip itself; otherwise use the entry its own proxy appended, which is the last one.
+  const forwarded = request.headers.get('x-forwarded-for')?.split(',').map(part => part.trim()).filter(Boolean).pop()
+  const address = (request.headers.get('x-real-ip') || forwarded || 'unknown').trim().slice(0, 128)
   const key = createHash('sha256').update(`${operation}:${address}`).digest('hex')
   const value = windows.get(key) ?? { count: 0, expires: now + duration }
   value.count += 1
