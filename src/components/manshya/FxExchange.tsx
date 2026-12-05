@@ -73,6 +73,18 @@ export function Converter() {
   </div>
 }
 
+/** A compact live strip of kwacha rates for the home page. It shows nothing at all when rates are unavailable. */
+export function RateStrip() {
+  const { state } = useRates()
+  if (state.status !== 'ok') return null
+  const items = (['USD', 'EUR', 'GBP', 'ZAR'] as const).map(c => [c, crossRate(state.data.usdRates, c, 'ZMW')] as const).filter(([, r]) => r)
+  if (!items.length) return null
+  return <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5 sm:p-6">
+    <div className="flex items-baseline justify-between gap-3"><h3 className="text-base font-semibold">Kwacha today</h3><p className="text-xs text-[var(--muted)]">Reference rates, {when(state.data.updatedAt)}</p></div>
+    <ul className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">{items.map(([c, r]) => <li key={c} className="rounded-xl bg-[var(--mint)] px-3 py-3"><span className="block text-xs font-medium text-[var(--muted)]">1 {c}</span><span className="block text-xl font-semibold tabular-nums">{rateText(r!)}</span><span className="block text-xs text-[var(--muted)]">ZMW</span></li>)}</ul>
+  </div>
+}
+
 export function RateBoard() {
   const { state, retry } = useRates()
   return <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-6 md:p-8">
