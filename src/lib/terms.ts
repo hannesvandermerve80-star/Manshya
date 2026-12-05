@@ -114,6 +114,13 @@ export const termsSections: TermsSection[] = [
     ],
   },
   {
+    title: 'Cards and trademarks',
+    clauses: [
+      'Visa and Mastercard debit cards for Manshya account holders.',
+      'Visa and Mastercard are trademarks of their owners.',
+    ],
+  },
+  {
     title: 'Accounts and services',
     clauses: [
       'Once we have approved your application, your account and each product will also be governed by the product terms we give you. Accounts are held in Zambian kwacha (ZMW) unless we agree otherwise.',

@@ -17,7 +17,6 @@ export default function FooterTop({ brand, onInstall }: { brand: ReactNode; onIn
       <div>
         <p className="text-sm font-semibold">Cards</p>
         <div className="mt-2 flex items-center gap-2"><span className={chip}><VisaMark /></span><span className={chip}><MastercardMark /></span></div>
-        <p className="mt-2 max-w-[300px] text-xs leading-5 text-[var(--muted)]">Visa and Mastercard debit cards for Manshya account holders. Visa and Mastercard are trademarks of their owners.</p>
       </div>
       <div>
         <p className="text-sm font-semibold">Get the app</p>
