@@ -31,9 +31,9 @@ export default function Hero3D({ onFail }: { onFail: () => void }) {
       // The supplied card artwork, with transparent backgrounds, drawn on flat planes so nothing is cropped or recoloured.
       const tex = (img: HTMLImageElement) => { const t = new THREE.Texture(img); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = aniso; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.needsUpdate = true; return t }
       const plane = (img: HTMLImageElement, width: number) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(width, width * img.naturalHeight / img.naturalWidth), new THREE.MeshBasicMaterial({ map: tex(img), transparent: true, toneMapped: false, depthWrite: false })); return m }
-      const card = plane(visaImg, 4.2), card2 = plane(mcImg, 2.1)
-      card.position.set(-0.4, 0.75, 0); card.renderOrder = 1
-      card2.position.set(1.45, -0.95, 0.5); card2.rotation.set(0, -0.1, -0.04); card2.renderOrder = 2
+      const card = plane(visaImg, 3.6), card2 = plane(mcImg, 3.4)
+      card.position.set(-0.7, 0.95, 0); card.renderOrder = 1
+      card2.position.set(0.35, -1.0, 0.5); card2.rotation.set(0, -0.1, -0.04); card2.renderOrder = 2
       const group = new THREE.Group(); group.add(card); group.add(card2); scene.add(group)
       // soft contact shadow
       const sc = document.createElement('canvas'); sc.width = sc.height = 128; const sg = sc.getContext('2d')!; const rg = sg.createRadialGradient(64, 64, 4, 64, 64, 62); rg.addColorStop(0, 'rgba(11,31,58,.38)'); rg.addColorStop(1, 'rgba(11,31,58,0)'); sg.fillStyle = rg; sg.fillRect(0, 0, 128, 128)
