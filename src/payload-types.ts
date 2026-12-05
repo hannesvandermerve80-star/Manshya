@@ -661,7 +661,13 @@ export interface SupportRequest {
   name: string;
   email: string;
   topic:
-    'General enquiry' | 'Application help' | 'Business demo' | 'Insurance enquiry' | 'Complaint' | 'Security concern';
+    | 'General enquiry'
+    | 'Application help'
+    | 'Business demo'
+    | 'Insurance enquiry'
+    | 'Complaint'
+    | 'Security concern'
+    | 'FX quote';
   message: string;
   consent: boolean;
   status?: ('new' | 'in-progress' | 'closed') | null;

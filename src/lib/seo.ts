@@ -14,6 +14,7 @@ export const PAGE_META: Record<string, PageMeta> = {
   security: { title: 'Security', description: 'How Manshya protects your account, your money and your personal data.' },
   help: { title: 'Help and support', description: 'Answers to common questions about opening an account, fees, security and getting help from a person.' },
   about: { title: 'About Manshya Bank', description: 'Manshya Bank is a digital bank being built for Zambia by VINK Group Pty Ltd. Banking licence registration is in progress.' },
+  fx: { title: 'Treasury and FX', description: 'Kwacha reference rates, a currency converter and FX quote requests from Manshya treasury. Dealing follows our banking licence.' },
   leadership: { title: 'Leadership and governance', description: 'The Board, executive management and governance of Manshya Bank.' },
   contact: { title: 'Contact us', description: 'Call +260 955 548 500 or send us a message. Our address is iMpandala Farmhouse, Shiwa Ng’andu Estate, Muchinga Province, Zambia.' },
   apply: { title: 'Open an account', description: 'Apply for a Manshya account online.', index: false },

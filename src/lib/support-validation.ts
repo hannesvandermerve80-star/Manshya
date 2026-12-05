@@ -1,4 +1,4 @@
-export const supportTopics = ['General enquiry', 'Application help', 'Business demo', 'Insurance enquiry', 'Complaint', 'Security concern'] as const
+export const supportTopics = ['General enquiry', 'Application help', 'Business demo', 'Insurance enquiry', 'Complaint', 'Security concern', 'FX quote'] as const
 export type SupportValues = { name: string; email: string; topic: string; message: string; consent: boolean; website?: string }
 export function validateSupport(data: Partial<SupportValues>) {
   const errors: Record<string, string> = {}
