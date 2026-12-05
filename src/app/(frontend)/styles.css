@@ -127,8 +127,8 @@
   .field:focus { border-color: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 12%, transparent); }
   [role='dialog'] { animation: dialog-enter 280ms cubic-bezier(.16,1,.3,1); }
   details[open] > :not(summary) { animation: page-enter 250ms ease; }
-  details summary span { transition: transform 200ms ease; }
-  details[open] summary span { transform: rotate(45deg); }
+  details summary:not([class*='list-none']) span { transition: transform 200ms ease; }
+  details[open] summary:not([class*='list-none']) span { transform: rotate(45deg); }
   main .grid > .rounded-2xl { transition: box-shadow 250ms ease, border-color 250ms ease; }
   @media (hover: hover) and (pointer: fine) {
     .motion-button:hover { box-shadow: 0 6px 18px #0b1f3a16; }
