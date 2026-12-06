@@ -30,3 +30,6 @@ ZMW accounts, transfers by account number, withdrawal requests, bill payments, s
 - Mobile money, ZIPSS and card processor connections (need provider agreements).
 - A server-generated PDF file. The printable statement relies on the browser's Save as PDF.
 - A desktop installer does not apply: Manshya is a website and installable web app.
+
+## Live exchange rates
+The site checks for new rates every 30 seconds while a page is open and shows "Live" only when the provider itself published within the last 5 minutes; otherwise it shows "Last published" with the time. The free default feed is published once a day, so it will show "Last published". For live rates, add these Railway variables (server-side only; do not share the key in chat): `FX_API_KEY`, and `FX_RATES_URL` set to your provider's USD-base latest-rates address with `{KEY}` where the key goes (for example `https://openexchangerates.org/api/latest.json?app_id={KEY}`). Optional: `FX_REFRESH_SECONDS` (default 30 with a key). Open Exchange Rates and ExchangeRate-API style responses are supported. Check that your plan includes ZMW and the update frequency you need.

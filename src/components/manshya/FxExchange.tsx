@@ -8,12 +8,20 @@ const names = Object.fromEntries(fxCurrencies)
 const fmt = (n: number, max = 2) => n.toLocaleString('en-ZM', { minimumFractionDigits: 2, maximumFractionDigits: max })
 const rateText = (n: number) => n >= 100 ? fmt(n, 2) : n >= 1 ? fmt(n, 4) : n.toLocaleString('en-ZM', { maximumSignificantDigits: 5 })
 const when = (iso: string) => new Date(iso).toLocaleString('en-ZM', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Lusaka' })
+/** Tells the truth about freshness: "Live" only when the provider itself published within the last 5 minutes. */
+const ago = (iso: string) => { const s = Math.max(0, Math.round((Date.now() - +new Date(iso)) / 1000)); return s < 90 ? `${s}s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : when(iso) }
+export function Freshness({ at }: { at: string }) {
+  const [, force] = useState(0)
+  useEffect(() => { const id = setInterval(() => force(n => n + 1), 5_000); return () => clearInterval(id) }, [])
+  const live = Date.now() - +new Date(at) < 5 * 60_000
+  return <span className="inline-flex items-center gap-1.5"><span aria-hidden className={`inline-block size-2 rounded-full ${live ? 'animate-pulse bg-[#14C38E]' : 'bg-[#b8860b]'}`} />{live ? 'Live' : 'Last published'} · {ago(at)}</span>
+}
 const majors = [['USD', 'ZMW'], ['EUR', 'ZMW'], ['GBP', 'ZMW'], ['ZAR', 'ZMW'], ['CNY', 'ZMW'], ['AED', 'ZMW']] as const
 
 /** One shared request for every component on the page, kept for a minute so remounting never hammers the endpoint. */
 let shared: { at: number; promise: Promise<FxSnapshot> } | null = null
 function loadRates(force = false) {
-  if (force || !shared || Date.now() - shared.at > 60_000) {
+  if (force || !shared || Date.now() - shared.at > 20_000) {
     const promise = fetch('/fx-api/rates').then(async r => { if (!r.ok) throw new Error('rates'); return await r.json() as FxSnapshot })
     shared = { at: Date.now(), promise }
     promise.catch(() => { if (shared?.promise === promise) shared = null })
@@ -28,6 +36,13 @@ function useRates() {
     loadRates(tick > 0).then(data => { if (alive) setState({ status: 'ok', data }) }).catch(() => { if (alive) setState({ status: 'error' }) })
     return () => { alive = false }
   }, [tick])
+  // Keep the page live: refresh every 30 seconds while the tab is visible, and straight away when it comes back into view.
+  useEffect(() => {
+    const go = () => { if (document.visibilityState === 'visible') loadRates(true).then(data => setState({ status: 'ok', data })).catch(() => undefined) }
+    const id = setInterval(go, 30_000)
+    document.addEventListener('visibilitychange', go)
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', go) }
+  }, [])
   return { state, retry: () => { setState({ status: 'loading' }); setTick(t => t + 1) } }
 }
 
@@ -80,7 +95,7 @@ export function RateStrip() {
   const items = (['USD', 'EUR', 'GBP', 'ZAR'] as const).map(c => [c, crossRate(state.data.usdRates, c, 'ZMW')] as const).filter(([, r]) => r)
   if (!items.length) return null
   return <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5 sm:p-6">
-    <div className="flex items-baseline justify-between gap-3"><h3 className="text-base font-semibold">Kwacha today</h3><p className="text-xs text-[var(--muted)]">Reference rates, {when(state.data.updatedAt)}</p></div>
+    <div className="flex items-baseline justify-between gap-3"><h3 className="text-base font-semibold">Kwacha today</h3><p className="text-xs text-[var(--muted)]"><Freshness at={state.data.updatedAt} /></p></div>
     <ul className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">{items.map(([c, r]) => <li key={c} className="rounded-xl bg-[var(--mint)] px-3 py-3"><span className="block text-xs font-medium text-[var(--muted)]">1 {c}</span><span className="block text-xl font-semibold tabular-nums">{rateText(r!)}</span><span className="block text-xs text-[var(--muted)]">ZMW</span></li>)}</ul>
   </div>
 }
@@ -90,7 +105,7 @@ export function RateBoard() {
   return <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-6 md:p-8">
     <h2 className="text-xl font-semibold">What one unit buys in kwacha</h2>
     {state.status === 'ok' ? <ul className="mt-4 divide-y divide-[var(--line)]">{majors.map(([c, z]) => { const r = crossRate(state.data.usdRates, c, z); return r ? <li key={c} className="flex items-center gap-4 py-3.5"><span aria-hidden="true" className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[var(--mint)] text-xs font-bold text-[var(--green)]">{c}</span><span className="min-w-0 flex-1"><span className="block font-semibold">{names[c]}</span><span className="block text-sm text-[var(--muted)] tabular-nums">1 ZMW = {rateText(1 / r)} {c}</span></span><span className="text-end"><span className="block text-xl font-semibold tabular-nums">{rateText(r)}</span><span className="block text-sm text-[var(--muted)]">ZMW</span></span></li> : null })}</ul> : state.status === 'loading' ? <div className="mt-4 space-y-3" role="status" aria-label="Loading reference rates">{majors.map(([c]) => <div key={c} className="h-14 animate-pulse rounded-xl bg-[var(--soft)]" />)}</div> : <p role="alert" className="mt-4 rounded-xl border border-[var(--danger)] p-4 text-sm text-[var(--danger)]">Reference rates are not available right now. We do not show estimated numbers. <button className="ms-1 min-h-11 underline underline-offset-4" onClick={retry}>Try again</button></p>}
-    {state.status === 'ok' && <p className="mt-3 text-sm text-[var(--muted)]">As of {when(state.data.updatedAt)}, Lusaka time.</p>}
+    {state.status === 'ok' && <p className="mt-3 text-sm text-[var(--muted)]">Rate provider updated <Freshness at={state.data.updatedAt} />. This page checks for new rates every 30 seconds while it is open. Reference rates only; your quote is confirmed by treasury.</p>}
   </div>
 }
 
@@ -149,12 +164,12 @@ function Headline() {
   return <div className="rounded-3xl bg-[#0B1F3A] p-6 text-white ring-1 ring-white/10 md:p-8" aria-live="polite">
     <p className="text-sm text-white/70">US dollar in kwacha</p>
     <p className="mt-2 text-6xl font-semibold tracking-tight tabular-nums md:text-7xl">{r ? rateText(r) : <span className="text-white/30">––.––</span>}</p>
-    <p className="mt-3 text-sm text-white/70">{r && state.status === 'ok' ? `1 USD, as of ${when(state.data.updatedAt)}` : state.status === 'error' ? 'Rates are not available right now' : 'Loading the latest rate'}</p>
+    <p className="mt-3 text-sm text-white/70">{r && state.status === 'ok' ? `1 USD · updated ${ago(state.data.updatedAt)}` : state.status === 'error' ? 'Rates are not available right now' : 'Loading the latest rate'}</p>
   </div>
 }
 
 export default function FxPage({ go }: { go: (page: string) => void }) {
-  const steps = [['Check the reference rate', 'Mid-market, refreshed about every 30 minutes.'], ['Request a quote', 'Say what you sell, what you buy and how much.'], ['Treasury reviews it', 'A person reads your request and replies.'], ['Dealing with our treasury team', 'We confirm the rate and fees in your quote before you accept. Nothing is bought or sold until you accept it.']]
+  const steps = [['Check the reference rate', 'Mid-market, with the time of the latest update shown.'], ['Request a quote', 'Say what you sell, what you buy and how much.'], ['Treasury reviews it', 'A person reads your request and replies.'], ['Dealing with our treasury team', 'We confirm the rate and fees in your quote before you accept. Nothing is bought or sold until you accept it.']]
   return <>
     <section className="bg-[var(--hero)]"><div className="section grid items-center gap-10 !py-14 lg:grid-cols-[1.2fr_.8fr]"><div><h1 className="max-w-[640px] text-[40px] leading-[1.05] font-semibold tracking-[-1.5px] md:text-[56px]">Know the rate before you move money.</h1><p className="mt-5 max-w-[560px] text-lg leading-8 text-[var(--muted)]">See where the kwacha stands against the currencies Zambian businesses use most, then ask our treasury team for a quote.</p><div className="mt-7 flex flex-wrap gap-3"><a href="#fx-convert" className="inline-flex min-h-12 items-center rounded-xl bg-[#14C38E] px-5 text-sm font-semibold text-[#0B1F3A] transition hover:bg-[#42d3a7]">Convert an amount</a><a href="#fx-quote" className="inline-flex min-h-12 items-center rounded-xl border border-[var(--line)] px-5 text-sm font-semibold transition hover:border-[var(--green)]">Request a quote</a></div></div><Headline /></div></section>
     <section id="fx-convert" className="section grid items-start gap-6 lg:grid-cols-[1.1fr_.9fr]"><Converter /><RateBoard /></section>
