@@ -33,14 +33,22 @@ export async function spendingAccount(payload: Payload, user: User, accountNumbe
   return chosen
 }
 
-export const readOperations = ['beneficiaries', 'cards', 'notifications', 'bills', 'profile-info', 'confirmation-letter', 'cashouts']
-export const postOperations = ['reset-request', 'reset-confirm', 'open-savings', 'savings-update', 'beneficiary-save', 'beneficiary-delete', 'bill-pay', 'card-request', 'card-action', 'notifications-read', 'prefs-save', 'address-save', 'contact-change-send', 'contact-change-verify', 'commitment-accept', 'cashout-request', 'cashout-cancel']
+export const readOperations = ['beneficiaries', 'cards', 'notifications', 'bills', 'schedules', 'loans', 'profile-info', 'confirmation-letter', 'cashouts']
+export const postOperations = ['reset-request', 'reset-confirm', 'open-savings', 'savings-update', 'savings-lock', 'beneficiary-save', 'beneficiary-delete', 'bill-pay', 'loan-apply', 'schedule-create', 'schedule-cancel', 'card-request', 'card-action', 'notifications-read', 'prefs-save', 'address-save', 'contact-change-send', 'contact-change-verify', 'commitment-accept', 'cashout-request', 'cashout-cancel']
 
 export async function handleRead(operation: string, payload: Payload, user: User) {
   const own = { owner: { equals: user.id } }
   if (operation === 'beneficiaries') {
     const rows = await payload.find({ collection: 'beneficiaries', overrideAccess: false, user, depth: 0, limit: 100, sort: 'name', where: { and: [own, { removedAt: { exists: false } }] } })
     return json({ beneficiaries: rows.docs.map(b => ({ id: b.id, name: b.name, kind: b.kind, accountNumber: b.accountNumber ?? null, holderName: b.holderName ?? null, details: b.details ?? null })) })
+  }
+  if (operation === 'loans') {
+    const rows = await payload.find({ collection: 'loan-applications', overrideAccess: false, user, depth: 0, limit: 20, sort: '-createdAt', where: own })
+    return json({ loans: rows.docs.map(l => ({ id: l.id, reference: l.reference, amount: l.amount, termMonths: l.termMonths, purpose: l.purpose, status: l.status, staffNote: l.staffNote ?? null, createdAt: l.createdAt })) })
+  }
+  if (operation === 'schedules') {
+    const rows = await payload.find({ collection: 'scheduled-transfers', overrideAccess: false, user, depth: 1, limit: 50, sort: '-createdAt', where: own })
+    return json({ schedules: rows.docs.map(r => ({ id: r.id, toAccountNumber: r.toAccountNumber, amount: r.amount, narrative: r.narrative ?? null, frequency: r.frequency, nextRunAt: r.nextRunAt, endsAt: r.endsAt ?? null, status: r.status, lastRunAt: r.lastRunAt ?? null, lastResult: r.lastResult ?? null, fromAccountNumber: typeof r.account === 'object' ? r.account.accountNumber : null })) })
   }
   if (operation === 'cards') {
     const rows = await payload.find({ collection: 'cards', overrideAccess: false, user, depth: 1, limit: 10, sort: '-createdAt', where: own })
@@ -208,7 +216,11 @@ export async function handlePost(operation: string, request: Request, payload: P
     if (Number.isInteger(id) && id > 0) {
       const existing = (await payload.find({ collection: 'beneficiaries', overrideAccess: false, user, depth: 0, limit: 1, where: { and: [owner, { id: { equals: id } }] } })).docs[0]
       if (!existing) return json({ error: 'Beneficiary not found.' }, 404)
-      await payload.update({ collection: 'beneficiaries', id, overrideAccess: true, depth: 0, data })
+      if (kind === 'manshya' && existing.accountNumber !== data.accountNumber) {
+        // A different account is a new recipient: it starts its own cooling-off period.
+        await payload.update({ collection: 'beneficiaries', id, overrideAccess: true, depth: 0, data: { removedAt: new Date().toISOString() } })
+        await payload.create({ collection: 'beneficiaries', overrideAccess: true, depth: 0, data: data as never })
+      } else await payload.update({ collection: 'beneficiaries', id, overrideAccess: true, depth: 0, data })
     } else {
       const count = await payload.count({ collection: 'beneficiaries', overrideAccess: true, where: { and: [owner, { removedAt: { exists: false } }] } })
       if (count.totalDocs >= 50) return json({ error: 'You can save up to 50 beneficiaries. Remove one first.' }, 409)
@@ -217,6 +229,19 @@ export async function handlePost(operation: string, request: Request, payload: P
     return json({ ok: true })
   }
 
+  if (operation === 'savings-lock') {
+    requireBankingLive()
+    const until = typeof body.until === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.until) ? new Date(`${body.until}T00:00:00+02:00`) : null
+    const days = until ? (until.getTime() - Date.now()) / 86_400_000 : 0
+    if (!until || days < 30 || days > 1826) return json({ error: 'Choose a date between 30 days and 5 years from now.', errors: { until: 'Choose a date 30 days to 5 years away.' } }, 400)
+    await confirm(user, body)
+    const account = (await payload.find({ collection: 'accounts', overrideAccess: false, user, depth: 0, limit: 1, where: { and: [owner, { accountNumber: { equals: text(body.accountNumber, 20) } }, { type: { equals: 'Savings' } }, { status: { equals: 'active' } }] } })).docs[0]
+    if (!account) return json({ error: 'Savings account not found.' }, 404)
+    if (account.lockedUntil && new Date(account.lockedUntil) >= until) return json({ error: 'A lock can only be extended, never shortened.', errors: { until: 'Choose a later date.' } }, 409)
+    await payload.update({ collection: 'accounts', id: account.id, overrideAccess: true, depth: 0, context: { ledger: true }, data: { lockedUntil: until.toISOString() } })
+    await addNotification(payload, undefined, user.id, 'Fixed deposit locked', `Savings account ${account.accountNumber} is locked until ${body.until}. Money cannot leave it before then.`, 'account')
+    return json({ ok: true, message: `Locked until ${body.until}.` })
+  }
   if (operation === 'open-savings' || operation === 'savings-update') {
     requireBankingLive()
     const nickname = text(body.nickname, 60)
@@ -254,11 +279,62 @@ export async function handlePost(operation: string, request: Request, payload: P
     const account = await spendingAccount(payload, user, body.accountNumber)
     if (account.type === 'Savings') return json({ error: 'Pay bills from your everyday account. Move money out of savings first.' }, 409)
     if (amount! > (account.balance ?? 0)) return json({ error: 'Insufficient funds.', errors: { amount: 'More than your balance.' } }, 409)
-    const pending = await payload.count({ collection: 'bill-payments', overrideAccess: true, where: { and: [{ account: { equals: account.id } }, { status: { equals: 'pending' } }] } })
+    const pending = await payload.count({ collection: 'bill-payments', overrideAccess: true, where: { and: [{ account: { equals: account.id } }, { status: { in: ['pending', 'approved'] } }] } })
     if (pending.totalDocs >= 5) return json({ error: 'You have 5 payments waiting. Please wait for them to be processed.' }, 409)
     const reference = `BP-${randomUUID().slice(0, 8).toUpperCase()}`
     await payload.create({ collection: 'bill-payments', overrideAccess: true, depth: 0, data: { reference, account: account.id, owner: user.id, category: category as 'other', biller, customerReference, amount: amount!, status: 'pending' } })
     return json({ ok: true, reference, message: `Payment ${reference} to ${biller} received. We will pay it and update your balance.` })
+  }
+
+  if (operation === 'loan-apply') {
+    requireBankingLive()
+    const amount = parseKwacha(body.amount), income = parseKwacha(body.monthlyIncome), term = Number(body.termMonths)
+    const purpose = String(body.purpose), employment = text(body.employment, 120), details = text(body.details, 1000)
+    const errors: Record<string, string> = {}
+    if (!amount || amount < 50_000 || amount > 50_000_000) errors.amount = 'Enter an amount between K500 and K500,000.'
+    if (!Number.isInteger(term) || term < 3 || term > 60) errors.termMonths = 'Choose 3 to 60 months.'
+    if (!['business', 'education', 'home', 'vehicle', 'emergency', 'other'].includes(purpose)) errors.purpose = 'Choose a purpose.'
+    if (employment.length < 3) errors.employment = 'Tell us your employer or business.'
+    if (!income) errors.monthlyIncome = 'Enter your monthly income in kwacha.'
+    if (Object.keys(errors).length) return json({ error: 'Check the highlighted fields.', errors }, 400)
+    await confirm(user, body)
+    const account = await spendingAccount(payload, user, body.accountNumber)
+    if (account.type === 'Savings') return json({ error: 'Choose your everyday account for a loan.' }, 409)
+    const open = await payload.count({ collection: 'loan-applications', overrideAccess: true, where: { and: [owner, { status: { in: ['submitted', 'in-review'] } }] } })
+    if (open.totalDocs >= 1) return json({ error: 'You already have a loan application being reviewed. We will tell you when it is decided.' }, 409)
+    const reference = `LN-${randomUUID().slice(0, 8).toUpperCase()}`
+    await payload.create({ collection: 'loan-applications', overrideAccess: true, depth: 0, data: { reference, owner: user.id, account: account.id, amount: amount!, termMonths: term, purpose: purpose as 'other', employment, monthlyIncome: income!, details, status: 'submitted' } })
+    await addNotification(payload, undefined, user.id, 'Loan application received', `Application ${reference} for ${formatMoney(amount!)} is with our team. Applying does not guarantee approval.`, 'account')
+    return json({ ok: true, reference, message: `Application ${reference} received. We will review it and tell you here and by email.` })
+  }
+  if (operation === 'schedule-create') {
+    requireBankingLive()
+    const to = text(body.toAccountNumber, 20).replace(/\s/g, ''), amount = parseKwacha(body.amount), frequency = String(body.frequency)
+    const start = new Date(String(body.startDate)), end = body.endDate ? new Date(String(body.endDate)) : null
+    const errors: Record<string, string> = {}
+    if (!isValidAccountNumber(to)) errors.toAccountNumber = 'Check the account number.'
+    if (!amount || amount < 100) errors.amount = 'Enter a valid amount.'
+    if (!['once', 'weekly', 'monthly'].includes(frequency)) errors.frequency = 'Choose how often.'
+    if (Number.isNaN(start.getTime()) || start.getTime() < Date.now() - 60_000 || start.getTime() > Date.now() + 366 * 86_400_000) errors.startDate = 'Choose a date and time within the next year.'
+    if (end && (Number.isNaN(end.getTime()) || end <= start)) errors.endDate = 'The end date must be after the start.'
+    if (Object.keys(errors).length) return json({ error: 'Check the highlighted fields.', errors }, 400)
+    await confirm(user, body)
+    const account = await spendingAccount(payload, user, body.fromAccountNumber)
+    if (to === account.accountNumber) return json({ error: 'You cannot send money to the same account.' }, 400)
+    const target = (await payload.find({ collection: 'accounts', overrideAccess: true, depth: 0, limit: 1, where: { and: [{ accountNumber: { equals: to } }, { status: { equals: 'active' } }] } })).docs[0]
+    if (!target) return json({ error: 'No active Manshya account matches that number.', errors: { toAccountNumber: 'Not found.' } }, 404)
+    if (account.type === 'Savings' && (typeof target.owner === 'object' ? target.owner.id : target.owner) !== user.id) return json({ error: 'Savings can only be moved to your own accounts.' }, 409)
+    const active = await payload.count({ collection: 'scheduled-transfers', overrideAccess: true, where: { and: [owner, { status: { equals: 'active' } }] } })
+    if (active.totalDocs >= 20) return json({ error: 'You can have up to 20 active scheduled transfers. Cancel one first.' }, 409)
+    await payload.create({ collection: 'scheduled-transfers', overrideAccess: true, depth: 0, data: { owner: user.id, account: account.id, toAccountNumber: to, amount: amount!, narrative: text(body.narrative, 80), frequency: frequency as 'once', nextRunAt: start.toISOString(), endsAt: end?.toISOString(), status: 'active' } })
+    return json({ ok: true, message: 'Scheduled. We will send it automatically and tell you here and by email if it cannot be sent.' })
+  }
+  if (operation === 'schedule-cancel') {
+    const id = Number(body.id)
+    const row = Number.isInteger(id) ? (await payload.find({ collection: 'scheduled-transfers', overrideAccess: false, user, depth: 0, limit: 1, where: { and: [owner, { id: { equals: id } }, { status: { equals: 'active' } }] } })).docs[0] : null
+    if (!row) return json({ error: 'Scheduled transfer not found.' }, 404)
+    await payload.update({ collection: 'scheduled-transfers', id: row.id, overrideAccess: true, depth: 0, data: { status: 'cancelled' } })
+    return json({ ok: true })
   }
 
   if (operation === 'cashout-request') {

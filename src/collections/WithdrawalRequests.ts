@@ -3,7 +3,7 @@ import { hasRole, noField, ownerOrStaff, staffField } from './banking-access'
 import { postWithdrawal } from '../lib/ledger'
 
 /**
- * A customer asks to move money out. Staff pay it out and mark it "paid"; that posts the debit.
+ * A customer asks to move money out. One staff member approves it and a different one pays it out; marking it "paid" posts the debit.
  * "rejected" leaves the balance untouched. Paid and rejected requests cannot be changed.
  */
 export const WithdrawalRequests: CollectionConfig = {
@@ -14,7 +14,17 @@ export const WithdrawalRequests: CollectionConfig = {
     beforeChange: [async ({ data, originalDoc, req }) => {
       if (!originalDoc || data.status === undefined || data.status === originalDoc.status) return data
       if (['paid', 'rejected'].includes(originalDoc.status)) throw new APIError('This request is already closed.', 409)
+      // Two people are needed to pay out: one checks and approves, a different one releases the payment.
+      if (data.status === 'approved') {
+        if (originalDoc.status !== 'pending') throw new APIError('Only a pending request can be approved.', 409)
+        data.approvedBy = req.user?.id; data.approvedAt = new Date().toISOString()
+        return data
+      }
       if (data.status === 'paid') {
+        const approver = typeof originalDoc.approvedBy === 'object' ? originalDoc.approvedBy?.id : originalDoc.approvedBy
+        if (originalDoc.status !== 'approved' || !approver) throw new APIError('Approve this request first. A different staff member then releases the payment.', 409)
+        if (!req.user || String(approver) === String(req.user.id)) throw new APIError('A different staff member must release this payment. You approved it, so you cannot also pay it.', 403)
+        data.paidBy = req.user.id
         const accountId = typeof originalDoc.account === 'object' ? originalDoc.account.id : originalDoc.account
         const entry = await postWithdrawal(req.payload, req, { accountId, amount: originalDoc.amount, reference: originalDoc.reference, payout: originalDoc.payoutMethod })
         data.transaction = entry.id
@@ -31,8 +41,11 @@ export const WithdrawalRequests: CollectionConfig = {
     { name: 'amountKwacha', type: 'text', virtual: true, admin: { readOnly: true }, hooks: { afterRead: [({ siblingData }) => (Number(siblingData?.amount ?? 0) / 100).toFixed(2)] } },
     { name: 'payoutMethod', type: 'select', required: true, options: ['bank-account', 'mobile-money'], access: { update: noField } },
     { name: 'payoutDetails', type: 'text', required: true, maxLength: 200, access: { update: noField }, admin: { description: 'Where to send the money.' } },
-    { name: 'status', type: 'select', defaultValue: 'pending', options: ['pending', 'paid', 'rejected'], access: { create: noField, update: staffField }, admin: { position: 'sidebar' } },
+    { name: 'status', type: 'select', defaultValue: 'pending', options: [{ label: 'Pending', value: 'pending' }, { label: 'Approved, waiting for a second person to pay', value: 'approved' }, 'paid', 'rejected'], access: { create: noField, update: staffField }, admin: { position: 'sidebar' } },
     { name: 'staffNote', type: 'textarea', maxLength: 500, access: { update: staffField }, admin: { description: 'Visible to the customer. Required when rejecting.' } },
+    { name: 'approvedBy', type: 'relationship', relationTo: 'admins', access: { create: noField, update: noField }, admin: { readOnly: true } },
+    { name: 'approvedAt', type: 'date', access: { create: noField, update: noField }, admin: { readOnly: true } },
+    { name: 'paidBy', type: 'relationship', relationTo: 'admins', access: { create: noField, update: noField }, admin: { readOnly: true } },
     { name: 'transaction', type: 'relationship', relationTo: 'transactions', access: { create: noField, update: noField }, admin: { readOnly: true } },
   ],
 }

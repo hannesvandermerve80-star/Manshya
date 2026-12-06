@@ -10,6 +10,10 @@ import * as migration_20261202_063511_careers_selfie from './20261202_063511_car
 import * as migration_20261202_220314_whatsapp from './20261202_220314_whatsapp';
 import * as migration_20261204_042648_app_lock_push from './20261204_042648_app_lock_push';
 import * as migration_20261206_050439_adjustment_approval from './20261206_050439_adjustment_approval';
+import * as migration_20261206_050851_payout_approval from './20261206_050851_payout_approval';
+import * as migration_20261206_081109_scheduled_transfers from './20261206_081109_scheduled_transfers';
+import * as migration_20261206_081309_account_lock from './20261206_081309_account_lock';
+import * as migration_20261206_081356_loan_applications from './20261206_081356_loan_applications';
 
 export const migrations = [
   {
@@ -70,6 +74,26 @@ export const migrations = [
   {
     up: migration_20261206_050439_adjustment_approval.up,
     down: migration_20261206_050439_adjustment_approval.down,
-    name: '20261206_050439_adjustment_approval'
+    name: '20261206_050439_adjustment_approval',
+  },
+  {
+    up: migration_20261206_050851_payout_approval.up,
+    down: migration_20261206_050851_payout_approval.down,
+    name: '20261206_050851_payout_approval',
+  },
+  {
+    up: migration_20261206_081109_scheduled_transfers.up,
+    down: migration_20261206_081109_scheduled_transfers.down,
+    name: '20261206_081109_scheduled_transfers',
+  },
+  {
+    up: migration_20261206_081309_account_lock.up,
+    down: migration_20261206_081309_account_lock.down,
+    name: '20261206_081309_account_lock',
+  },
+  {
+    up: migration_20261206_081356_loan_applications.up,
+    down: migration_20261206_081356_loan_applications.down,
+    name: '20261206_081356_loan_applications'
   },
 ];

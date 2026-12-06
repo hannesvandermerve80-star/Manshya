@@ -4,6 +4,7 @@ import config from '../../src/payload.config'
 import assert from 'node:assert/strict'
 import { luhnCheckDigit } from '../../src/lib/money'
 import { postDeposit, postTransfer } from '../../src/lib/ledger'
+import { runDueSchedules } from '../../src/lib/scheduled-transfers'
 
 const payload = await getPayload({ config })
 const results: [string, boolean, string?][] = []
@@ -16,7 +17,7 @@ const mkAccountNumber = (n: number) => { const b = `10${run}${String(n).padStart
 const mkAdmin = (role: string, n: string) => payload.create({ collection: 'admins', overrideAccess: true, data: { email: `${n}-${run}@test.local`, password: 'Test-pass-123456!', role: role as never } })
 const mkUser = (n: string) => payload.create({ collection: 'users', overrideAccess: true, data: { email: `${n}-${run}@test.local`, password: 'Test-pass-123456!', name: `Customer ${n}` } as never })
 const mkAccount = (owner: number, n: number) => payload.create({ collection: 'accounts', overrideAccess: true, data: { accountNumber: mkAccountNumber(n), owner, status: 'approved', type: 'Everyday' } as never })
-const balance = async (id: number) => (await payload.findByID({ collection: 'accounts', id, overrideAccess: true })).balance
+const balance = async (id: number) => (await payload.findByID({ collection: 'accounts', id, overrideAccess: true })).balance ?? 0
 
 await mkAdmin('super-admin', 'root')
 const ops1 = await mkAdmin('operations', 'ops1'), ops2 = await mkAdmin('operations', 'ops2'), teller = await mkAdmin('teller', 'teller'), support = await mkAdmin('support', 'support')
@@ -94,6 +95,83 @@ await check('parallel different transfers cannot overdraw the account', async ()
   assert.ok(ok <= 1, `${ok} transfers succeeded`); assert.ok((await balance(a.id as number)) >= 0)
 })
 await check('a customer cannot transfer from someone else’s account', () => denied(postTransfer(payload, { fromAccountNumber: b.accountNumber, toAccountNumber: a.accountNumber, amount: 1_000, narrative: 'x', idempotencyKey: `steal-${run}`, ownerId: alice.id as number })))
+await check('a withdrawal needs two different staff to approve and pay', async () => {
+  const w = await payload.create({ collection: 'withdrawal-requests', overrideAccess: true, data: { reference: `W-${run}`, account: a.id, owner: alice.id, amount: 1_000, payoutMethod: 'bank-account', payoutDetails: 'Test bank 123', status: 'pending' } as never })
+  const upd = (u: unknown, status: string) => payload.update({ collection: 'withdrawal-requests', id: w.id, ...as({ ...(u as object), collection: 'admins' }), data: { status } as never })
+  const before = await balance(a.id as number)
+  await denied(upd(ops1, 'paid'))
+  await upd(ops1, 'approved')
+  assert.equal(await balance(a.id as number), before)
+  await denied(upd(ops1, 'paid'))
+  await denied(upd(teller, 'paid'))
+  await upd(ops2, 'paid')
+  assert.equal(await balance(a.id as number), before - 1_000)
+  await upd(ops2, 'paid').catch(() => {})
+  assert.equal(await balance(a.id as number), before - 1_000) // repeating cannot pay twice
+})
+await check('a bill payment needs two different staff to approve and pay', async () => {
+  const w = await payload.create({ collection: 'bill-payments', overrideAccess: true, data: { reference: `B-${run}`, account: a.id, owner: alice.id, category: 'other', biller: 'Test biller', customerReference: '1', amount: 500, status: 'pending' } as never })
+  const upd = (u: unknown, status: string) => payload.update({ collection: 'bill-payments', id: w.id, ...as({ ...(u as object), collection: 'admins' }), data: { status } as never })
+  const before = await balance(a.id as number)
+  await denied(upd(ops1, 'paid')); await upd(ops1, 'approved'); await denied(upd(ops1, 'paid'))
+  await upd(ops2, 'paid'); assert.equal(await balance(a.id as number), before - 500)
+})
+await check('nobody (customer or employee) can create a scheduled transfer directly', async () => {
+  const data = { owner: alice.id, account: a.id, toAccountNumber: b.accountNumber, amount: 100, frequency: 'once', nextRunAt: new Date().toISOString() } as never
+  await denied(payload.create({ collection: 'scheduled-transfers', ...as({ ...alice, collection: 'users' }), data }))
+  await denied(payload.create({ collection: 'scheduled-transfers', ...as({ ...ops1, collection: 'admins' }), data }))
+})
+await check('a due scheduled transfer is sent once, even if the runner is called twice', async () => {
+  const before = await balance(a.id as number)
+  const s = await payload.create({ collection: 'scheduled-transfers', overrideAccess: true, data: { owner: alice.id, account: a.id, toAccountNumber: b.accountNumber, amount: 1_500, frequency: 'monthly', nextRunAt: new Date(Date.now() - 1000).toISOString() } as never })
+  await Promise.all([runDueSchedules(payload), runDueSchedules(payload)])
+  await runDueSchedules(payload)
+  assert.equal(await balance(a.id as number), before - 1_500)
+  const after = await payload.findByID({ collection: 'scheduled-transfers', id: s.id, overrideAccess: true })
+  assert.ok(new Date(after.nextRunAt) > new Date(), 'next run should move to next month'); assert.equal(after.status, 'active')
+  await payload.update({ collection: 'scheduled-transfers', id: s.id, overrideAccess: true, data: { status: 'cancelled' } })
+})
+await check('a scheduled transfer that cannot be paid stops after 3 failures and never overdraws', async () => {
+  const before = await balance(a.id as number)
+  const s = await payload.create({ collection: 'scheduled-transfers', overrideAccess: true, data: { owner: alice.id, account: a.id, toAccountNumber: b.accountNumber, amount: before + 1_000, frequency: 'once', nextRunAt: new Date(Date.now() - 1000).toISOString() } as never })
+  for (let i = 0; i < 3; i++) await runDueSchedules(payload)
+  const after = await payload.findByID({ collection: 'scheduled-transfers', id: s.id, overrideAccess: true })
+  assert.equal(after.status, 'stopped'); assert.equal(await balance(a.id as number), before)
+})
+await check('first payment to a new recipient above the limit is refused until the beneficiary has cooled off', async () => {
+  const carol = await mkUser('carol'); const c = await mkAccount(carol.id as number, 3)
+  await postDeposit(payload, undefined, { accountId: c.id, amount: 500_000, method: 'cash', externalReference: `seed-c-${run}` })
+  const t = (key: string) => postTransfer(payload, { fromAccountNumber: c.accountNumber, toAccountNumber: a.accountNumber, amount: 300_000, narrative: 'x', idempotencyKey: key, ownerId: carol.id as number })
+  await denied(t(`cool1-${run}`))
+  await payload.create({ collection: 'beneficiaries', overrideAccess: true, data: { owner: carol.id, name: 'Alice', kind: 'manshya', accountNumber: a.accountNumber } as never })
+  await denied(t(`cool2-${run}`)) // saved just now, still cooling off
+  const old = await payload.find({ collection: 'beneficiaries', overrideAccess: true, where: { owner: { equals: carol.id } } })
+  await payload.db.updateOne({ collection: 'beneficiaries', id: old.docs[0].id, data: { createdAt: new Date(Date.now() - 25 * 3_600_000).toISOString() } as never, returning: false })
+  await t(`cool3-${run}`)
+})
+await check('a locked fixed deposit cannot be debited before its date, and staff cannot unlock it', async () => {
+  const sv = await payload.create({ collection: 'accounts', overrideAccess: true, context: { ledger: true }, data: { accountNumber: mkAccountNumber(4), owner: alice.id, status: 'active', type: 'Savings', lockedUntil: new Date(Date.now() + 40 * 86_400_000).toISOString() } as never })
+  await postDeposit(payload, undefined, { accountId: sv.id, amount: 5_000, method: 'cash', externalReference: `seed-sv-${run}` })
+  const move = () => postTransfer(payload, { fromAccountNumber: sv.accountNumber, toAccountNumber: a.accountNumber, amount: 1_000, narrative: 'x', idempotencyKey: `lock-${run}-${Math.random()}`, ownerId: alice.id as number })
+  await denied(move())
+  await payload.update({ collection: 'accounts', id: sv.id, ...as({ ...ops1, collection: 'admins' }), data: { lockedUntil: new Date(0).toISOString() } as never }).catch(() => {})
+  await denied(move()); assert.equal(await balance(sv.id as number), 5_000)
+  await payload.update({ collection: 'accounts', id: sv.id, overrideAccess: true, context: { ledger: true }, data: { lockedUntil: new Date(Date.now() - 1000).toISOString() } as never })
+  await move(); assert.equal(await balance(sv.id as number), 4_000)
+})
+await check('loan applications can only be created by the server; staff decisions need a note; decided loans are final', async () => {
+  const data = { reference: `LNX-${run}`, owner: alice.id, account: a.id, amount: 100_000, termMonths: 12, purpose: 'business', employment: 'Shop', monthlyIncome: 500_000 } as never
+  await denied(payload.create({ collection: 'loan-applications', ...as({ ...alice, collection: 'users' }), data }))
+  await denied(payload.create({ collection: 'loan-applications', ...as({ ...ops1, collection: 'admins' }), data }))
+  const l = await payload.create({ collection: 'loan-applications', overrideAccess: true, data })
+  await denied(payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...alice, collection: 'users' }), data: { status: 'approved', staffNote: 'self' } as never }))
+  await denied(payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...support, collection: 'admins' }), data: { status: 'approved', staffNote: 'x' } as never }))
+  await denied(payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops1, collection: 'admins' }), data: { status: 'approved' } as never }))
+  const before = await balance(a.id as number)
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops1, collection: 'admins' }), data: { status: 'declined', staffNote: 'Not eligible' } as never })
+  await denied(payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'approved', staffNote: 'changed mind' } as never }))
+  assert.equal(await balance(a.id as number), before) // a decision never moves money
+})
 await check('ledger is balanced: balances equal the sum of postings', async () => {
   for (const acc of [a, b]) {
     const tx = await payload.find({ collection: 'transactions', overrideAccess: true, where: { account: { equals: acc.id } }, limit: 1000, pagination: false })

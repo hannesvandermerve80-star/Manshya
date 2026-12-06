@@ -6,7 +6,7 @@ import { api, Banner, card, Field, PasswordField, primary, Row, secondary, when 
 import CashCode from './CashCode'
 import ConfirmationLetter from './ConfirmationLetter'
 import CommitmentPanel, { type Commitment } from './CommitmentPanel'
-import { Beneficiaries, Bills, Cards, Notifications, Savings, Settings, type AccountLite, type Beneficiary } from './BankingExtras'
+import { Beneficiaries, Bills, Cards, Notifications, Loans, Savings, Scheduled, Settings, type AccountLite, type Beneficiary } from './BankingExtras'
 
 export type Account = AccountLite & { currency: string; activatedAt: string | null }
 type Tx = { id: number; createdAt: string; reference: string; type: string; direction: 'credit' | 'debit'; amount: number; balanceAfter: number; narrative: string; counterpartyAccount: string | null; counterpartyName: string | null }
@@ -18,7 +18,7 @@ export const noFilters: Filters = { type: '', q: '', min: '', max: '', from: '',
 export const labels: Record<string, string> = { deposit: 'Deposit', withdrawal: 'Withdrawal', 'transfer-in': 'Received', 'transfer-out': 'Sent', 'own-transfer-in': 'Moved in', 'own-transfer-out': 'Moved out', payment: 'Bill payment', fee: 'Fee', refund: 'Refund', reversal: 'Reversal' }
 const statusText: Record<string, string> = { 'pending-approval': 'Pending approval', approved: 'Approved. Awaiting first deposit', active: 'Active', frozen: 'Frozen', closed: 'Closed', declined: 'Declined' }
 export const accountName = (a: { type: string; nickname?: string | null }) => a.nickname || `${a.type} account`
-const tabs = ['Transactions', 'Send money', 'Send cash', 'Cash code', 'Receive money', 'Withdraw', 'Pay bills', 'Savings', 'Card', 'Beneficiaries', 'Statements', 'Account letter', 'Notifications', 'Settings']
+const tabs = ['Transactions', 'Send money', 'Send cash', 'Cash code', 'Receive money', 'Withdraw', 'Scheduled', 'Pay bills', 'Loans', 'Savings', 'Card', 'Beneficiaries', 'Statements', 'Account letter', 'Notifications', 'Settings']
 
 /** Before we are licensed every money service is shown in full but cannot be used. The server refuses these requests as well. */
 export function Locked({ locked, children }: { locked: boolean; children: ReactNode }) {
@@ -87,6 +87,8 @@ export default function AccountDashboard() {
         <dl className="mt-5 divide-y divide-[var(--line)] rounded-xl border border-[var(--line)] px-5"><Row label="Bank">Manshya Bank Ltd</Row><Row label="Account number"><span className="font-mono">{account.accountNumber}</span></Row><Row label="Account type">{account.type}</Row><Row label="Currency">Zambian kwacha (ZMW)</Row></dl>
         <p className="mt-4 text-sm leading-6 text-[var(--muted)]">To add money from another bank or mobile money, pay using your account number as the reference. {data.depositInstructions ?? 'Call +260 955 548 500 for our deposit details.'} Deposits show here once we confirm them.</p></div></Locked>}
       {view === 'Withdraw' && (isSavings ? <Banner>Withdrawals are paid from your everyday account. Move money out of savings first, from Send money.</Banner> : <Locked locked={!data.live}><Withdraw data={data} account={account} onDone={refresh} /></Locked>)}
+      {view === 'Loans' && (isSavings ? <Banner>Apply from your everyday account. Switch accounts first.</Banner> : <Locked locked={!data.live}><Loans account={account} /></Locked>)}
+      {view === 'Scheduled' && <Locked locked={!data.live}><Scheduled account={account} /></Locked>}
       {view === 'Pay bills' && (isSavings ? <Banner>Bills are paid from your everyday account. Move money out of savings first, from Send money.</Banner> : <Locked locked={!data.live}><Bills account={account} onDone={refresh} /></Locked>)}
       {view === 'Savings' && <Locked locked={!data.live}><Savings accounts={data.accounts} onDone={refresh} /></Locked>}
       {view === 'Card' && <Locked locked={!data.live}><Cards account={account} /></Locked>}
@@ -175,12 +177,12 @@ export function Withdraw({ data, account, onDone }: { data: Data; account: Accou
     <PasswordField value={password} onChange={setPassword} error={errors.password} />
     <button type="submit" className={primary} disabled={busy || !amount || !details || !password}>{busy ? 'Sending request…' : 'Request withdrawal'}</button>
   </form>
-  {data.withdrawals.length > 0 && <div className={card}><h3 className="text-lg font-semibold">Your withdrawal requests</h3><ul className="mt-3 divide-y divide-[var(--line)]">{data.withdrawals.map(w => <li key={w.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span>{w.reference} · {formatMoney(w.amount)} · {when(w.createdAt)}</span><span className="font-medium">{w.status === 'pending' ? 'Waiting' : w.status === 'paid' ? 'Paid' : 'Rejected'}{w.staffNote ? ` — ${w.staffNote}` : ''}</span></li>)}</ul></div>}</div>
+  {data.withdrawals.length > 0 && <div className={card}><h3 className="text-lg font-semibold">Your withdrawal requests</h3><ul className="mt-3 divide-y divide-[var(--line)]">{data.withdrawals.map(w => <li key={w.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span>{w.reference} · {formatMoney(w.amount)} · {when(w.createdAt)}</span><span className="font-medium">{w.status === 'pending' || w.status === 'approved' ? 'Waiting' : w.status === 'paid' ? 'Paid' : 'Rejected'}{w.staffNote ? ` — ${w.staffNote}` : ''}</span></li>)}</ul></div>}</div>
 }
 
 export function Statements({ account }: { account: Account }) {
   const [from, setFrom] = useState(''), [to, setTo] = useState('')
   const href = `/banking/statement?${new URLSearchParams({ account: account.accountNumber, ...(from ? { from } : {}), ...(to ? { to } : {}) })}`
-  return <div className={`${card} space-y-4`}><h2 className="text-2xl font-semibold">Statements</h2><p className="text-sm leading-6 text-[var(--muted)]">Download your transactions for account {account.accountNumber} as a spreadsheet (CSV). Leave the dates empty for everything.</p>
-    <div className="flex flex-wrap items-end gap-4"><Field id="s-from" type="date" label="From" value={from} onChange={setFrom} /><Field id="s-to" type="date" label="To" value={to} onChange={setTo} /><a href={href} download className={primary}>Download CSV</a></div></div>
+  return <div className={`${card} space-y-4`}><h2 className="text-2xl font-semibold">Statements</h2><p className="text-sm leading-6 text-[var(--muted)]">Download your transactions for account {account.accountNumber} as a spreadsheet (CSV), or open a printable statement with opening and closing balances and save it as a PDF. Leave the dates empty for everything.</p>
+    <div className="flex flex-wrap items-end gap-4"><Field id="s-from" type="date" label="From" value={from} onChange={setFrom} /><Field id="s-to" type="date" label="To" value={to} onChange={setTo} /><a href={href} download className={primary}>Download CSV</a><a href={`${href}&format=print`} target="_blank" rel="noopener" className={secondary}>Printable statement (PDF)</a></div></div>
 }

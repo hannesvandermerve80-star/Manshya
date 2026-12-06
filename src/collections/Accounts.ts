@@ -29,6 +29,7 @@ export const Accounts: CollectionConfig = {
     { name: 'application', type: 'relationship', relationTo: 'applications', index: true, access: { create: noField, update: noField } },
     { name: 'type', type: 'select', options: ['Everyday', 'Savings', 'Business'], defaultValue: 'Everyday', access: { update: noField } },
     { name: 'nickname', type: 'text', maxLength: 60, access: { create: noField } },
+    { name: 'lockedUntil', type: 'date', access: { create: noField, update: noField }, admin: { readOnly: true, description: 'Set by the customer (fixed deposit). Money cannot leave this account before this date. It can be extended but never shortened.' } },
     { name: 'savingsTarget', type: 'number', min: 0, access: { create: noField }, admin: { description: 'Ngwee. Optional savings goal.' } },
     { name: 'targetDate', type: 'date', access: { create: noField } },
     { name: 'currency', type: 'text', defaultValue: 'ZMW', access: { create: noField, update: noField }, admin: { readOnly: true } },

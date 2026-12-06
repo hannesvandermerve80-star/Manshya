@@ -25,6 +25,8 @@ import { WithdrawalRequests } from './collections/WithdrawalRequests'
 import { Notifications } from './collections/Notifications'
 import { Beneficiaries } from './collections/Beneficiaries'
 import { BillPayments } from './collections/BillPayments'
+import { ScheduledTransfers } from './collections/ScheduledTransfers'
+import { LoanApplications } from './collections/LoanApplications'
 import { Cards } from './collections/Cards'
 import { Leaders } from './collections/Leaders'
 import { WhatsappSessions } from './collections/WhatsappSessions'
@@ -81,7 +83,7 @@ const baseConfig: Omit<Config, 'db' | 'editor' | 'secret'> = {
     fallbackLanguage: 'en',
     supportedLanguages: { 'en': adminLanguage },
   },
-  collections: [Admins, Media, Folders, Tags, Users, Applications, ApplicationDocuments, SupportRequests, OtpChallenges, Accounts, Transactions, Deposits, CommitmentFees, WithdrawalRequests, Notifications, Beneficiaries, BillPayments, Cards, CashOutCodes, Leaders, WhatsappSessions, PushSubscriptions, ...careersCollections, Adjustments, RiskFlags],
+  collections: [Admins, Media, Folders, Tags, Users, Applications, ApplicationDocuments, SupportRequests, OtpChallenges, Accounts, Transactions, Deposits, CommitmentFees, WithdrawalRequests, Notifications, Beneficiaries, BillPayments, Cards, CashOutCodes, Leaders, WhatsappSessions, PushSubscriptions, ...careersCollections, Adjustments, RiskFlags, ScheduledTransfers, LoanApplications],
   onInit: async payload => {
     await seedDraftVacancies(payload)
     await openAllIfRequested(payload)

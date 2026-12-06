@@ -11,6 +11,7 @@ import { isBankingLive, limits, postTransfer, maskName, requireBankingLive } fro
 import { formatMoney, isValidAccountNumber, parseKwacha } from '@/lib/money'
 import { handlePost, handlePublic, handleRead, postOperations, readOperations, spendingAccount } from '@/lib/banking-ops'
 import { emailAlert } from '@/lib/alerts'
+import { statementHtml } from '@/lib/statement-html'
 import { COMMITMENT_PHRASE, COMMITMENT_TERMS_VERSION, commitmentFeeNgwee, commitmentPoints } from '@/lib/commitment'
 import { raiseFlag, riskLimits } from '@/lib/ledger'
 
@@ -36,6 +37,11 @@ export async function GET(_request: Request, context: Context) {
         const from = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('from') ?? '') ? url.searchParams.get('from')! : '1970-01-01'
         const to = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('to') ?? '') ? url.searchParams.get('to')! : '2999-12-31'
         const rows = await payload.find({ collection: 'transactions', overrideAccess: false, user, depth: 0, limit: 5000, pagination: false, sort: 'createdAt', where: { and: [{ account: { equals: account.id } }, { createdAt: { greater_than_equal: `${from}T00:00:00+02:00` } }, { createdAt: { less_than_equal: `${to}T23:59:59+02:00` } }] } })
+        if (url.searchParams.get('format') === 'print') {
+          const before = from === '1970-01-01' ? null : (await payload.find({ collection: 'transactions', overrideAccess: false, user, depth: 0, limit: 1, sort: '-createdAt', where: { and: [{ account: { equals: account.id } }, { createdAt: { less_than: `${from}T00:00:00+02:00` } }] } })).docs[0]
+          const html = statementHtml({ holder: user.name, accountNumber: account.accountNumber, accountType: account.type ?? 'Everyday', from: from === '1970-01-01' ? null : `${from}T12:00:00+02:00`, to: to === '2999-12-31' ? null : `${to}T12:00:00+02:00`, opening: before?.balanceAfter ?? (rows.docs[0] ? rows.docs[0].balanceAfter + (rows.docs[0].direction === 'credit' ? -rows.docs[0].amount : rows.docs[0].amount) : account.balance ?? 0), rows: rows.docs, generatedAt: new Date() })
+          return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'" } })
+        }
         const cell = (value: unknown) => { const text = String(value ?? ''); return /^[=+\-@]/.test(text) ? `"'${text.replace(/"/g, '""')}"` : /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text }
         const lines = [`Manshya statement,Account ${account.accountNumber},Currency ZMW`, 'Date,Reference,Description,Money in (K),Money out (K),Balance (K)',
           ...rows.docs.map(r => [new Date(r.createdAt).toISOString(), r.reference, r.narrative, r.direction === 'credit' ? (r.amount / 100).toFixed(2) : '', r.direction === 'debit' ? (r.amount / 100).toFixed(2) : '', (r.balanceAfter / 100).toFixed(2)].map(cell).join(','))]
@@ -53,7 +59,7 @@ export async function GET(_request: Request, context: Context) {
         live: isBankingLive(), limits: { perTransfer: max.perTransfer, perDay: max.perDay },
         depositInstructions: process.env.DEPOSIT_INSTRUCTIONS || null,
         commitment: account && account.type !== 'Savings' ? { feeNgwee: commitmentFeeNgwee(), termsVersion: COMMITMENT_TERMS_VERSION, points: commitmentPoints(formatMoney(commitmentFeeNgwee())), phrase: COMMITMENT_PHRASE, acceptedAt: account.commitmentAcceptedAt ?? null, paidAt: account.commitmentPaidAt ?? null, instructions: process.env.COMMITMENT_INSTRUCTIONS || process.env.DEPOSIT_INSTRUCTIONS || null } : null,
-        accounts: accounts.docs.map(a => ({ accountNumber: a.accountNumber, type: a.type, nickname: a.nickname ?? null, status: a.status, balance: a.balance ?? 0, savingsTarget: a.savingsTarget ?? null, targetDate: a.targetDate ?? null })),
+        accounts: accounts.docs.map(a => ({ accountNumber: a.accountNumber, type: a.type, nickname: a.nickname ?? null, status: a.status, balance: a.balance ?? 0, savingsTarget: a.savingsTarget ?? null, lockedUntil: a.lockedUntil ?? null, targetDate: a.targetDate ?? null })),
         account: account ? { accountNumber: account.accountNumber, type: account.type, nickname: account.nickname ?? null, status: account.status, balance: account.balance ?? 0, currency: 'ZMW', activatedAt: account.activatedAt ?? null, savingsTarget: account.savingsTarget ?? null, targetDate: account.targetDate ?? null } : null,
         transactions: transactions?.docs.map(r => ({ id: r.id, createdAt: r.createdAt, reference: r.reference, type: r.type, direction: r.direction, amount: r.amount, balanceAfter: r.balanceAfter, narrative: r.narrative, counterpartyAccount: r.counterpartyAccount ?? null, counterpartyName: r.counterpartyName ?? null })) ?? [],
         totalPages: transactions?.totalPages ?? 0, page,
@@ -177,7 +183,7 @@ export async function POST(request: Request, context: Context) {
       const method = body.payoutMethod, details = typeof body.payoutDetails === 'string' ? body.payoutDetails.trim() : ''
       if (!['bank-account', 'mobile-money'].includes(String(method)) || details.length < 6 || details.length > 200) return json({ error: 'Tell us where to send the money.', errors: { payoutDetails: 'Enter the bank account or mobile money number (6-200 characters).' } }, 400)
       if (amount > (mine.balance ?? 0)) return json({ error: 'Insufficient funds.', errors: { amount: 'More than your balance.' } }, 409)
-      const open = await payload.count({ collection: 'withdrawal-requests', overrideAccess: true, where: { and: [{ account: { equals: mine.id } }, { status: { equals: 'pending' } }] } })
+      const open = await payload.count({ collection: 'withdrawal-requests', overrideAccess: true, where: { and: [{ account: { equals: mine.id } }, { status: { in: ['pending', 'approved'] } }] } })
       if (open.totalDocs >= 3) return json({ error: 'You already have 3 withdrawal requests waiting. Please wait for them to be processed.' }, 409)
       const reference = `WD-${randomUUID().slice(0, 8).toUpperCase()}`
       await payload.create({ collection: 'withdrawal-requests', overrideAccess: true, depth: 0, data: { reference, account: mine.id, owner: user.id, amount, payoutMethod: method as 'bank-account' | 'mobile-money', payoutDetails: details, status: 'pending' } })

@@ -1,0 +1,18 @@
+import { timingSafeEqual } from 'node:crypto'
+import { getPayload } from 'payload'
+import config from '@payload-config'
+import { isBankingLive } from '@/lib/ledger'
+import { runDueSchedules } from '@/lib/scheduled-transfers'
+
+export const dynamic = 'force-dynamic'
+
+/** Called by a scheduler (for example a Railway cron job) every 15 minutes with `Authorization: Bearer $CRON_SECRET`. */
+export async function POST(request: Request, { params }: { params: Promise<{ job: string }> }) {
+  const secret = process.env.CRON_SECRET ?? ''
+  const given = (request.headers.get('authorization') ?? '').replace(/^Bearer /, '')
+  const a = Buffer.from(given), b = Buffer.from(secret)
+  if (secret.length < 24 || a.length !== b.length || !timingSafeEqual(a, b)) return Response.json({ error: 'Not found.' }, { status: 404 })
+  if ((await params).job !== 'run-scheduled') return Response.json({ error: 'Not found.' }, { status: 404 })
+  if (!isBankingLive()) return Response.json({ ok: true, skipped: 'Banking is not live.' })
+  return Response.json({ ok: true, ...(await runDueSchedules(await getPayload({ config }))) }, { headers: { 'Cache-Control': 'no-store' } })
+}

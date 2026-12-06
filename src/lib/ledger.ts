@@ -60,6 +60,7 @@ async function post(payload: Payload, req: Partial<PayloadRequest>, entry: Entry
   const okStatus = account.status === 'active' || (entry.allowApproved === true && account.status === 'approved')
   if (!okStatus) throw new APIError(entry.direction === 'credit' ? 'This account cannot receive money right now.' : 'This account is not active.', 409)
   if (!Number.isSafeInteger(entry.amount) || entry.amount <= 0) throw new APIError('Enter a valid amount.', 400)
+  if (entry.direction === 'debit' && account.lockedUntil && new Date(account.lockedUntil) > new Date()) throw new APIError(`This account is locked as a fixed deposit until ${new Date(account.lockedUntil).toLocaleDateString('en-ZM', { timeZone: 'Africa/Lusaka', day: 'numeric', month: 'long', year: 'numeric' })}.`, 409)
   const balance = account.balance ?? 0
   const next = entry.direction === 'credit' ? balance + entry.amount : balance - entry.amount
   if (next < 0) throw new APIError('Insufficient funds.', 409)
@@ -140,6 +141,8 @@ export async function raiseFlag(payload: Payload, req: Partial<PayloadRequest>, 
   try { await payload.create({ collection: 'risk-flags', req, depth: 0, overrideAccess: true, data: { rule, account: accountId as number, detail, transactionReference, status: 'open' } }) }
   catch (error) { console.error('[risk] flag not saved:', error instanceof Error ? error.message : error) }
 }
+/** First payments to a recipient you have not paid before are capped until the recipient has been a saved beneficiary for the cooling-off period. */
+export const coolingOff = () => ({ newRecipientLimit: Math.round(Number(process.env.NEW_RECIPIENT_LIMIT_ZMW || 2000) * 100), hours: Number(process.env.COOLING_OFF_HOURS || 24) })
 export const riskLimits = () => ({ largeAmount: Math.round(Number(process.env.RISK_LARGE_AMOUNT_ZMW || 10000) * 100), burstCount: Number(process.env.RISK_BURST_COUNT || 5) })
 
 /**
@@ -181,6 +184,14 @@ export async function postTransfer(payload: Payload, input: { fromAccountNumber:
     const today = await payload.find({ collection: 'transactions', req, depth: 0, limit: 500, pagination: false, overrideAccess: true, where: { and: [{ account: { equals: from.id } }, { type: { equals: 'transfer-out' } }, { createdAt: { greater_than_equal: startOfDay.toISOString() } }] } })
     const sent = today.docs.reduce((sum, row) => sum + row.amount, 0)
     if (sent + amount > max.perDay) throw new APIError(`This would exceed your daily transfer limit of ${formatMoney(max.perDay)}.`, 409)
+    const cool = coolingOff()
+    if (amount > cool.newRecipientLimit) {
+      const paidBefore = await payload.count({ collection: 'transactions', req, overrideAccess: true, where: { and: [{ account: { equals: from.id } }, { type: { equals: 'transfer-out' } }, { counterpartyAccount: { equals: to.accountNumber } }] } })
+      if (paidBefore.totalDocs === 0) {
+        const saved = await payload.find({ collection: 'beneficiaries', req, depth: 0, limit: 1, overrideAccess: true, where: { and: [{ owner: { equals: Number(ownerId) } }, { accountNumber: { equals: to.accountNumber } }, { removedAt: { exists: false } }, { createdAt: { less_than_equal: new Date(Date.now() - cool.hours * 3_600_000).toISOString() } }] } })
+        if (!saved.docs[0]) throw new APIError(`For your protection, the first payment to a new recipient is limited to ${formatMoney(cool.newRecipientLimit)}. To send more, save them as a beneficiary and wait ${cool.hours} hours, or send a smaller amount first.`, 409)
+      }
+    }
     const out = await post(payload, req, { accountId: from.id, direction: 'debit', amount, type: 'transfer-out', groupId, reference: `TRF-${idempotencyKey}-OUT`, narrative: clean ? `Transfer to ${to.accountNumber}: ${clean}` : `Transfer to ${to.accountNumber}`, counterpartyAccount: to.accountNumber, counterpartyName: maskName(toOwner?.name) })
     await post(payload, req, { accountId: to.id, direction: 'credit', amount, type: 'transfer-in', groupId, reference: `TRF-${idempotencyKey}-IN`, narrative: clean ? `Transfer from ${from.accountNumber}: ${clean}` : `Transfer from ${from.accountNumber}`, counterpartyAccount: from.accountNumber, counterpartyName: maskName(fromOwner?.name) })
     const risk = riskLimits()

@@ -185,6 +185,8 @@ export interface Config {
     'careers-audit': CareersAudit;
     adjustments: Adjustment;
     'risk-flags': RiskFlag;
+    'scheduled-transfers': ScheduledTransfer;
+    'loan-applications': LoanApplication;
     'payload-kv': PayloadKv;
     'payload-locked-documents': PayloadLockedDocument;
     'payload-preferences': PayloadPreference;
@@ -221,6 +223,8 @@ export interface Config {
     'careers-audit': CareersAuditSelect<false> | CareersAuditSelect<true>;
     adjustments: AdjustmentsSelect<false> | AdjustmentsSelect<true>;
     'risk-flags': RiskFlagsSelect<false> | RiskFlagsSelect<true>;
+    'scheduled-transfers': ScheduledTransfersSelect<false> | ScheduledTransfersSelect<true>;
+    'loan-applications': LoanApplicationsSelect<false> | LoanApplicationsSelect<true>;
     'payload-kv': PayloadKvSelect<false> | PayloadKvSelect<true>;
     'payload-locked-documents': PayloadLockedDocumentsSelect<false> | PayloadLockedDocumentsSelect<true>;
     'payload-preferences': PayloadPreferencesSelect<false> | PayloadPreferencesSelect<true>;
@@ -742,6 +746,10 @@ export interface Account {
   type?: ('Everyday' | 'Savings' | 'Business') | null;
   nickname?: string | null;
   /**
+   * Set by the customer (fixed deposit). Money cannot leave this account before this date. It can be extended but never shortened.
+   */
+  lockedUntil?: string | null;
+  /**
    * Ngwee. Optional savings goal.
    */
   savingsTarget?: number | null;
@@ -929,11 +937,14 @@ export interface WithdrawalRequest {
    * Where to send the money.
    */
   payoutDetails: string;
-  status?: ('pending' | 'paid' | 'rejected') | null;
+  status?: ('pending' | 'approved' | 'paid' | 'rejected') | null;
   /**
    * Visible to the customer. Required when rejecting.
    */
   staffNote?: string | null;
+  approvedBy?: (number | null) | Admin;
+  approvedAt?: string | null;
+  paidBy?: (number | null) | Admin;
   transaction?: (number | null) | Transaction;
   createdBy?:
     | ({
@@ -1051,11 +1062,13 @@ export interface BillPayment {
    */
   amount: number;
   amountKwacha?: string | null;
-  status?: ('pending' | 'paid' | 'failed') | null;
+  status?: ('pending' | 'approved' | 'paid' | 'failed') | null;
   /**
    * Visible to the customer. Required when marking failed.
    */
   staffNote?: string | null;
+  approvedBy?: (number | null) | Admin;
+  paidBy?: (number | null) | Admin;
   transaction?: (number | null) | Transaction;
   createdBy?:
     | ({
@@ -1796,6 +1809,101 @@ export interface RiskFlag {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "scheduled-transfers".
+ */
+export interface ScheduledTransfer {
+  id: number;
+  owner: number | User;
+  account: number | Account;
+  toAccountNumber: string;
+  /**
+   * Ngwee (100 ngwee = K1).
+   */
+  amount: number;
+  narrative?: string | null;
+  frequency: 'once' | 'weekly' | 'monthly';
+  nextRunAt: string;
+  endsAt?: string | null;
+  status?: ('active' | 'completed' | 'cancelled' | 'stopped') | null;
+  lastRunAt?: string | null;
+  lastResult?: string | null;
+  failures?: number | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "loan-applications".
+ */
+export interface LoanApplication {
+  id: number;
+  reference?: string | null;
+  owner: number | User;
+  account: number | Account;
+  /**
+   * Ngwee (100 ngwee = K1).
+   */
+  amount: number;
+  amountKwacha?: string | null;
+  termMonths: number;
+  purpose: 'business' | 'education' | 'home' | 'vehicle' | 'emergency' | 'other';
+  /**
+   * Employer or business, and role.
+   */
+  employment: string;
+  /**
+   * Ngwee per month, as stated by the customer. Verify with documents.
+   */
+  monthlyIncome: number;
+  details?: string | null;
+  status?: ('submitted' | 'in-review' | 'approved' | 'declined') | null;
+  /**
+   * Visible to the customer. Required when approving or declining.
+   */
+  staffNote?: string | null;
+  decidedBy?: (number | null) | Admin;
+  decidedAt?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-kv".
  */
 export interface PayloadKv {
@@ -1929,6 +2037,14 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'risk-flags';
         value: number | RiskFlag;
+      } | null)
+    | ({
+        relationTo: 'scheduled-transfers';
+        value: number | ScheduledTransfer;
+      } | null)
+    | ({
+        relationTo: 'loan-applications';
+        value: number | LoanApplication;
       } | null);
   globalSlug?: string | null;
   user:
@@ -2269,6 +2385,7 @@ export interface AccountsSelect<T extends boolean = true> {
   application?: T;
   type?: T;
   nickname?: T;
+  lockedUntil?: T;
   savingsTarget?: T;
   targetDate?: T;
   currency?: T;
@@ -2355,6 +2472,9 @@ export interface WithdrawalRequestsSelect<T extends boolean = true> {
   payoutDetails?: T;
   status?: T;
   staffNote?: T;
+  approvedBy?: T;
+  approvedAt?: T;
+  paidBy?: T;
   transaction?: T;
   createdBy?: T;
   updatedBy?: T;
@@ -2408,6 +2528,8 @@ export interface BillPaymentsSelect<T extends boolean = true> {
   amountKwacha?: T;
   status?: T;
   staffNote?: T;
+  approvedBy?: T;
+  paidBy?: T;
   transaction?: T;
   createdBy?: T;
   updatedBy?: T;
@@ -2752,6 +2874,52 @@ export interface RiskFlagsSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "scheduled-transfers_select".
+ */
+export interface ScheduledTransfersSelect<T extends boolean = true> {
+  owner?: T;
+  account?: T;
+  toAccountNumber?: T;
+  amount?: T;
+  narrative?: T;
+  frequency?: T;
+  nextRunAt?: T;
+  endsAt?: T;
+  status?: T;
+  lastRunAt?: T;
+  lastResult?: T;
+  failures?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "loan-applications_select".
+ */
+export interface LoanApplicationsSelect<T extends boolean = true> {
+  reference?: T;
+  owner?: T;
+  account?: T;
+  amount?: T;
+  amountKwacha?: T;
+  termMonths?: T;
+  purpose?: T;
+  employment?: T;
+  monthlyIncome?: T;
+  details?: T;
+  status?: T;
+  staffNote?: T;
+  decidedBy?: T;
+  decidedAt?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-kv_select".
  */
 export interface PayloadKvSelect<T extends boolean = true> {
@@ -2858,7 +3026,9 @@ export interface CollectionQueryWidget {
       | 'job-application-documents'
       | 'careers-audit'
       | 'adjustments'
-      | 'risk-flags';
+      | 'risk-flags'
+      | 'scheduled-transfers'
+      | 'loan-applications';
     where?:
       | {
           [k: string]: unknown;
@@ -2907,6 +3077,8 @@ export interface ActivityWidget {
           | 'careers-audit'
           | 'adjustments'
           | 'risk-flags'
+          | 'scheduled-transfers'
+          | 'loan-applications'
         )[]
       | null;
   };

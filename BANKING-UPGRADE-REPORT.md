@@ -16,6 +16,17 @@ ZMW accounts, transfers by account number, withdrawal requests, bill payments, s
 - SMS one-time codes: need an SMS provider. WhatsApp needs WHATSAPP_* credentials. Email needs a verified Resend domain.
 - Bank of Zambia licence number and date; legal review of the Terms.
 
+## Added in the second pass (all covered by `pnpm test:security`, 28 checks)
+- **Two-person payouts.** Customer withdrawals and bill payments now need one staff member to approve and a different one to release the payment. The same person cannot do both.
+- **New-recipient protection.** The first payment to someone you have not paid before is capped at K2,000 (`NEW_RECIPIENT_LIMIT_ZMW`) until they have been a saved beneficiary for 24 hours (`COOLING_OFF_HOURS`). Changing a saved beneficiary's account number starts a new waiting period.
+- **Scheduled and recurring transfers** (once, weekly, monthly). Customer-only, password confirmed, same limits and checks as a normal transfer, stops after 3 failed tries, each run is sent exactly once. The server runs due transfers every 15 minutes. A scheduler may also call `POST /banking-jobs/run-scheduled` with `Authorization: Bearer $CRON_SECRET` (set `CRON_SECRET` in Railway, 24+ characters).
+- **Printable statement.** Open it from Statements and use Print > Save as PDF. Shows opening and closing balance, total money in and out, masked account number and the date generated.
+- **Fixed deposits.** A customer can lock a savings account for 30 days to 5 years. Money cannot leave before the date, the lock can be extended but never shortened, and staff cannot change it. No interest is added automatically.
+- **Loan applications.** Customers apply online; staff record a decision with a note and the customer is notified. A decision never moves money.
+
 ## Not built yet
-- Scheduled and recurring transfers, beneficiary cooling-off period, fixed deposits, online loan applications, printable PDF statements (CSV only), two-person approval for withdrawal payouts.
+- Interest calculation and payment for savings and fixed deposits.
+- Loan disbursement, repayment schedules, interest and arrears. Staff handle these under a signed loan agreement outside the ledger.
+- Mobile money, ZIPSS and card processor connections (need provider agreements).
+- A server-generated PDF file. The printable statement relies on the browser's Save as PDF.
 - A desktop installer does not apply: Manshya is a website and installable web app.

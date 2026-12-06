@@ -20,7 +20,7 @@ export default async function Reports() {
   const [accounts, today, pending] = await Promise.all([
     payload.find({ collection: 'accounts', overrideAccess: true, depth: 0, limit: 5000, pagination: false }),
     payload.find({ collection: 'transactions', overrideAccess: true, depth: 0, limit: 5000, pagination: false, where: { createdAt: { greater_than_equal: startOfDay.toISOString() } } }),
-    Promise.all([count('applications', { status: { in: ['submitted', 'in-review'] } }), count('withdrawal-requests', { status: { equals: 'pending' } }), count('bill-payments', { status: { equals: 'pending' } }), count('cards', { status: { equals: 'requested' } }), count('risk-flags', { status: { equals: 'open' } }), count('support-requests', { status: { equals: 'new' } })]),
+    Promise.all([count('applications', { status: { in: ['submitted', 'in-review'] } }), count('withdrawal-requests', { status: { in: ['pending', 'approved'] } }), count('bill-payments', { status: { in: ['pending', 'approved'] } }), count('cards', { status: { equals: 'requested' } }), count('risk-flags', { status: { equals: 'open' } }), count('support-requests', { status: { equals: 'new' } })]),
   ])
   const fees = await payload.find({ collection: 'commitment-fees', overrideAccess: true, depth: 0, limit: 5000, pagination: false })
   const feeTotal = fees.docs.reduce((n, f) => n + (f.amount ?? 0), 0)

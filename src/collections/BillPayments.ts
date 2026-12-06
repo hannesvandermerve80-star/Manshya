@@ -18,7 +18,16 @@ export const BillPayments: CollectionConfig = {
     beforeChange: [async ({ data, originalDoc, req }) => {
       if (!originalDoc || data.status === undefined || data.status === originalDoc.status) return data
       if (['paid', 'failed'].includes(originalDoc.status)) throw new APIError('This payment is already closed.', 409)
+      if (data.status === 'approved') {
+        if (originalDoc.status !== 'pending') throw new APIError('Only a pending payment can be approved.', 409)
+        data.approvedBy = req.user?.id
+        return data
+      }
       if (data.status === 'paid') {
+        const approver = typeof originalDoc.approvedBy === 'object' ? originalDoc.approvedBy?.id : originalDoc.approvedBy
+        if (originalDoc.status !== 'approved' || !approver) throw new APIError('Approve this payment first. A different staff member then releases it.', 409)
+        if (!req.user || String(approver) === String(req.user.id)) throw new APIError('A different staff member must release this payment. You approved it, so you cannot also pay it.', 403)
+        data.paidBy = req.user.id
         const accountId = typeof originalDoc.account === 'object' ? originalDoc.account.id : originalDoc.account
         const entry = await postPayment(req.payload, req, { accountId, amount: originalDoc.amount, reference: originalDoc.reference, narrative: `Payment ${originalDoc.reference}: ${originalDoc.biller} (${originalDoc.customerReference})` })
         data.transaction = entry.id
@@ -44,8 +53,10 @@ export const BillPayments: CollectionConfig = {
     { name: 'customerReference', type: 'text', required: true, maxLength: 80, access: { update: noField }, admin: { description: 'Meter number, account number, student number, phone number...' } },
     { name: 'amount', type: 'number', required: true, access: { update: noField }, admin: { description: 'Ngwee (100 ngwee = K1).' } },
     { name: 'amountKwacha', type: 'text', virtual: true, admin: { readOnly: true }, hooks: { afterRead: [({ siblingData }) => (Number(siblingData?.amount ?? 0) / 100).toFixed(2)] } },
-    { name: 'status', type: 'select', defaultValue: 'pending', options: ['pending', 'paid', 'failed'], access: { create: noField, update: staffField }, admin: { position: 'sidebar' } },
+    { name: 'status', type: 'select', defaultValue: 'pending', options: [{ label: 'Pending', value: 'pending' }, { label: 'Approved, waiting for a second person to pay', value: 'approved' }, 'paid', 'failed'], access: { create: noField, update: staffField }, admin: { position: 'sidebar' } },
     { name: 'staffNote', type: 'textarea', maxLength: 500, access: { update: staffField }, admin: { description: 'Visible to the customer. Required when marking failed.' } },
+    { name: 'approvedBy', type: 'relationship', relationTo: 'admins', access: { create: noField, update: noField }, admin: { readOnly: true } },
+    { name: 'paidBy', type: 'relationship', relationTo: 'admins', access: { create: noField, update: noField }, admin: { readOnly: true } },
     { name: 'transaction', type: 'relationship', relationTo: 'transactions', access: { create: noField, update: noField }, admin: { readOnly: true } },
   ],
 }
