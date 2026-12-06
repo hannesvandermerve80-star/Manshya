@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 
 /** Simple drawn marks for the card networks. Shown to say which networks we are working towards, never to say a card exists. */
 export function VisaMark() {
-  return <svg viewBox="0 0 64 22" width="76" height="26" role="img" aria-label="Visa"><text x="32" y="18" textAnchor="middle" fontFamily="Arial, Helvetica, sans-serif" fontWeight="800" fontStyle="italic" fontSize="21" letterSpacing="-0.5" fill="currentColor">VISA</text></svg>
+  return <img src="/visa-logo.png" alt="Visa" width={562} height={184} className="h-8 w-auto" />
 }
 export function MastercardMark() {
   return <svg viewBox="0 0 40 26" width="46" height="30" role="img" aria-label="Mastercard"><circle cx="14" cy="13" r="12" fill="#EB001B" /><circle cx="26" cy="13" r="12" fill="#F79E1B" /><path d="M20 3.6a12 12 0 0 1 0 18.8 12 12 0 0 1 0-18.8z" fill="#FF5F00" /></svg>
