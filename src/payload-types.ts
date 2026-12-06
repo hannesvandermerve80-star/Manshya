@@ -874,7 +874,7 @@ export interface Deposit {
   createdAt: string;
 }
 /**
- * Non-refundable founding fees paid before we are licensed. These are not deposits and never change a balance.
+ * Non-refundable founding fees paid before launch. These are not deposits and never change a balance.
  *
  * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "commitment-fees".
@@ -1722,7 +1722,7 @@ export interface Adjustment {
   account: number | Account;
   kind: 'fee' | 'refund' | 'reversal' | 'adjustment';
   /**
-   * Fees always debit and refunds always credit. Choose for reversals and adjustments.
+   * Fees always debit and refunds always credit. Choose for reversals and adjustments. Every debit must be approved by a second staff member before it posts.
    */
   direction?: ('credit' | 'debit') | null;
   amountKwacha: number;
@@ -1735,6 +1735,16 @@ export interface Adjustment {
    */
   relatedReference?: string | null;
   transaction?: (number | null) | Transaction;
+  /**
+   * A debit waits here until a different staff member approves it. Set Posted to approve or Rejected to refuse.
+   */
+  status?: ('posted' | 'pending-approval' | 'rejected') | null;
+  /**
+   * Required when rejecting.
+   */
+  decisionNote?: string | null;
+  approvedBy?: (number | null) | Admin;
+  decidedAt?: string | null;
   createdBy?: (number | null) | Admin;
   updatedBy?:
     | ({
@@ -2715,6 +2725,10 @@ export interface AdjustmentsSelect<T extends boolean = true> {
   reason?: T;
   relatedReference?: T;
   transaction?: T;
+  status?: T;
+  decisionNote?: T;
+  approvedBy?: T;
+  decidedAt?: T;
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;

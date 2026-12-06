@@ -1,0 +1,108 @@
+// Run: BANKING_LIVE=true DATABASE_URL=file:/tmp/sec.db PAYLOAD_SECRET=... npx payload run tests/integration/security.run.ts
+import { getPayload } from 'payload'
+import config from '../../src/payload.config'
+import assert from 'node:assert/strict'
+import { luhnCheckDigit } from '../../src/lib/money'
+import { postDeposit, postTransfer } from '../../src/lib/ledger'
+
+const payload = await getPayload({ config })
+const results: [string, boolean, string?][] = []
+async function check(name: string, fn: () => Promise<void>) {
+  try { await fn(); results.push([name, true]) } catch (e) { results.push([name, false, e instanceof Error ? e.message : String(e)]) }
+}
+const denied = async (p: Promise<unknown>) => { try { await p } catch { return } throw new Error('was allowed but should be denied') }
+const run = Date.now().toString().slice(-6)
+const mkAccountNumber = (n: number) => { const b = `10${run}${String(n).padStart(3, '0')}`; return `${b}${luhnCheckDigit(b)}` }
+const mkAdmin = (role: string, n: string) => payload.create({ collection: 'admins', overrideAccess: true, data: { email: `${n}-${run}@test.local`, password: 'Test-pass-123456!', role: role as never } })
+const mkUser = (n: string) => payload.create({ collection: 'users', overrideAccess: true, data: { email: `${n}-${run}@test.local`, password: 'Test-pass-123456!', name: `Customer ${n}` } as never })
+const mkAccount = (owner: number, n: number) => payload.create({ collection: 'accounts', overrideAccess: true, data: { accountNumber: mkAccountNumber(n), owner, status: 'approved', type: 'Everyday' } as never })
+const balance = async (id: number) => (await payload.findByID({ collection: 'accounts', id, overrideAccess: true })).balance
+
+await mkAdmin('super-admin', 'root')
+const ops1 = await mkAdmin('operations', 'ops1'), ops2 = await mkAdmin('operations', 'ops2'), teller = await mkAdmin('teller', 'teller'), support = await mkAdmin('support', 'support')
+const alice = await mkUser('alice'), bob = await mkUser('bob')
+const a = await mkAccount(alice.id as number, 1), b = await mkAccount(bob.id as number, 2)
+await postDeposit(payload, undefined, { accountId: a.id, amount: 100_000, method: 'cash', externalReference: `seed-a-${run}` })
+await postDeposit(payload, undefined, { accountId: b.id, amount: 50_000, method: 'cash', externalReference: `seed-b-${run}` })
+const as = (user: unknown) => ({ user: user as never, overrideAccess: false as const })
+const adj = (user: unknown, data: Record<string, unknown>) => payload.create({ collection: 'adjustments', ...as(user), data: { account: a.id, kind: 'fee', amountKwacha: 10, reason: 'Test fee', ...data } as never })
+let pending: { id: number | string } | undefined
+
+await check('employees cannot create a transaction (move money) directly', () => denied(payload.create({ collection: 'transactions', ...as({ ...teller, collection: 'admins' }), data: { account: a.id, owner: alice.id, amount: 100, direction: 'debit', type: 'withdrawal' } as never })))
+await check('employees cannot edit an account balance', async () => { await payload.update({ collection: 'accounts', id: a.id, ...as({ ...ops1, collection: 'admins' }), data: { balance: 999_999_999 } as never }); assert.equal(await balance(a.id as number), 100_000) })
+await check('employees cannot create or alter withdrawal requests for customers', () => denied(payload.create({ collection: 'withdrawal-requests', ...as({ ...ops1, collection: 'admins' }), data: { account: a.id, owner: alice.id, amount: 100, payoutMethod: 'bank-account', payoutDetails: 'x' } as never })))
+await check('employees cannot create or edit beneficiaries', () => denied(payload.create({ collection: 'beneficiaries', ...as({ ...ops1, collection: 'admins' }), data: { owner: alice.id, name: 'X', accountNumber: mkAccountNumber(9) } as never })))
+await check('teller and support cannot post adjustments', async () => { await denied(adj({ ...teller, collection: 'admins' }, {})); await denied(adj({ ...support, collection: 'admins' }, {})) })
+await check('customers cannot post adjustments or read others’ accounts', async () => {
+  await denied(adj({ ...alice, collection: 'users' }, { direction: 'credit', kind: 'adjustment' }))
+  const seen = await payload.find({ collection: 'accounts', ...as({ ...alice, collection: 'users' }), limit: 50 })
+  assert.ok(seen.docs.every(d => d.id === a.id), 'alice saw another customer account')
+  await denied(payload.findByID({ collection: 'accounts', id: b.id, ...as({ ...alice, collection: 'users' }) }))
+  const tx = await payload.find({ collection: 'transactions', ...as({ ...alice, collection: 'users' }), limit: 200 })
+  assert.ok(tx.docs.every(d => (typeof d.owner === 'object' ? d.owner.id : d.owner) === alice.id))
+})
+await check('customers cannot edit balances', async () => { await payload.update({ collection: 'accounts', id: a.id, ...as({ ...alice, collection: 'users' }), data: { balance: 9e9 } as never }).catch(() => {}); assert.equal(await balance(a.id as number), 100_000) })
+await check('a staff debit waits for approval and does not move money', async () => {
+  pending = await adj({ ...ops1, collection: 'admins' }, { amountKwacha: 10 })
+  assert.equal((pending as never as { status: string }).status, 'pending-approval')
+  assert.equal(await balance(a.id as number), 100_000)
+})
+await check('the same employee cannot approve their own debit', async () => {
+  await denied(payload.update({ collection: 'adjustments', id: pending!.id, ...as({ ...ops1, collection: 'admins' }), data: { status: 'posted' } as never }))
+  assert.equal(await balance(a.id as number), 100_000)
+})
+await check('a teller cannot approve a debit', () => denied(payload.update({ collection: 'adjustments', id: pending!.id, ...as({ ...teller, collection: 'admins' }), data: { status: 'posted' } as never })))
+await check('a second operations user approves and the ledger posts once', async () => {
+  const done = await payload.update({ collection: 'adjustments', id: pending!.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'posted' } as never })
+  assert.equal((done as never as { status: string }).status, 'posted'); assert.ok((done as never as { transaction: unknown }).transaction)
+  assert.equal(await balance(a.id as number), 99_000)
+  await denied(payload.update({ collection: 'adjustments', id: pending!.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'posted' } as never }))
+  assert.equal(await balance(a.id as number), 99_000)
+})
+await check('an approver cannot change the amount while approving', async () => {
+  const p = await adj({ ...ops1, collection: 'admins' }, { amountKwacha: 5 })
+  await payload.update({ collection: 'adjustments', id: p.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'posted', amountKwacha: 1 } as never })
+  assert.equal(await balance(a.id as number), 99_000 - 500)
+})
+await check('a rejected debit never posts and needs a reason', async () => {
+  const p = await adj({ ...ops1, collection: 'admins' }, { amountKwacha: 20 })
+  await denied(payload.update({ collection: 'adjustments', id: p.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'rejected' } as never }))
+  await payload.update({ collection: 'adjustments', id: p.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'rejected', decisionNote: 'Not supported' } as never })
+  assert.equal(await balance(a.id as number), 98_500)
+})
+await check('adjustment history cannot be deleted', () => denied(payload.delete({ collection: 'adjustments', id: pending!.id, ...as({ ...ops2, collection: 'admins' }) })))
+await check('a credit refund posts straight away and adds to the balance', async () => {
+  const r = await adj({ ...ops1, collection: 'admins' }, { kind: 'refund', amountKwacha: 5 })
+  assert.equal((r as never as { status: string }).status, 'posted'); assert.equal(await balance(a.id as number), 99_000)
+})
+await check('repeating a transfer with the same idempotency key moves money once', async () => {
+  const before = await balance(a.id as number)
+  const t = { fromAccountNumber: a.accountNumber, toAccountNumber: b.accountNumber, amount: 1_000, narrative: 'x', idempotencyKey: `idem-${run}`, ownerId: alice.id as number }
+  await postTransfer(payload, t); const again = await postTransfer(payload, t)
+  assert.equal(again.repeated, true); assert.equal(await balance(a.id as number), before - 1_000)
+})
+await check('parallel identical transfers do not double-spend', async () => {
+  const before = await balance(a.id as number)
+  const t = { fromAccountNumber: a.accountNumber, toAccountNumber: b.accountNumber, amount: 1_000, narrative: 'x', idempotencyKey: `par-${run}`, ownerId: alice.id as number }
+  await Promise.allSettled([postTransfer(payload, t), postTransfer(payload, t), postTransfer(payload, t)])
+  assert.equal(await balance(a.id as number), before - 1_000)
+})
+await check('parallel different transfers cannot overdraw the account', async () => {
+  const start = await balance(a.id as number)
+  const tries = await Promise.allSettled([1, 2, 3, 4].map(i => postTransfer(payload, { fromAccountNumber: a.accountNumber, toAccountNumber: b.accountNumber, amount: Math.floor(start * 0.6), narrative: 'x', idempotencyKey: `over-${run}-${i}`, ownerId: alice.id as number })))
+  const ok = tries.filter(t => t.status === 'fulfilled').length
+  assert.ok(ok <= 1, `${ok} transfers succeeded`); assert.ok((await balance(a.id as number)) >= 0)
+})
+await check('a customer cannot transfer from someone else’s account', () => denied(postTransfer(payload, { fromAccountNumber: b.accountNumber, toAccountNumber: a.accountNumber, amount: 1_000, narrative: 'x', idempotencyKey: `steal-${run}`, ownerId: alice.id as number })))
+await check('ledger is balanced: balances equal the sum of postings', async () => {
+  for (const acc of [a, b]) {
+    const tx = await payload.find({ collection: 'transactions', overrideAccess: true, where: { account: { equals: acc.id } }, limit: 1000, pagination: false })
+    const sum = tx.docs.reduce((s, t) => s + (t.direction === 'credit' ? t.amount : -t.amount), 0)
+    assert.equal(sum, await balance(acc.id as number))
+  }
+})
+
+let failed = 0
+for (const [name, ok, msg] of results) { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : `\n      ${msg}`}`); if (!ok) failed++ }
+console.log(`\n${results.length - failed}/${results.length} passed`)
+process.exit(failed ? 1 : 0)

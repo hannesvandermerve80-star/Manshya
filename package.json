@@ -11,6 +11,8 @@
     "format": "oxfmt",
     "generate:importmap": "NODE_OPTIONS=\"${NODE_OPTIONS:-} --no-deprecation\" payload generate:importmap",
     "generate:types": "NODE_OPTIONS=\"${NODE_OPTIONS:-} --no-deprecation\" payload generate:types",
+    "test": "node --test tests/*.test.mjs",
+    "test:security": "BANKING_LIVE=true NODE_OPTIONS=\"${NODE_OPTIONS:-} --no-deprecation\" payload run tests/integration/security.run.ts",
     "payload": "NODE_OPTIONS=\"${NODE_OPTIONS:-} --no-deprecation\" payload"
   },
   "dependencies": {
