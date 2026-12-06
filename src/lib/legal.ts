@@ -277,4 +277,61 @@ export const whistleblowingDoc: LegalDoc = {
   ],
 }
 
-export const legalDocs: Record<string, LegalDoc> = { Privacy: privacyDoc, Cookies: cookiesDoc, 'Responsible AI': responsibleAiDoc, 'Modern slavery statement': modernSlaveryDoc, Whistleblowing: whistleblowingDoc }
+export const accessibilityDoc: LegalDoc = {
+  slug: 'accessibility-statement', title: 'Accessibility statement', eyebrow: 'MANSHYA ACCESSIBILITY', version, updated,
+  intro: 'We want everyone to be able to use Manshya. This page says what we do, what we have not done yet, and how to tell us when something does not work for you.',
+  summaryTitle: 'The short version',
+  summary: [
+    'We build for keyboards, screen readers, large text and small phone screens, and we test as we go.',
+    'We have not had an independent accessibility audit, so we do not claim to meet any formal standard.',
+    'If you cannot use something, call +260 955 548 500 and we will help you do it another way.',
+  ],
+  sections: [
+    { title: 'What we do', clauses: [
+      'Pages can be used with a keyboard, with visible focus, and work with text enlarged and on phone-sized screens.',
+      'Forms have labels and error messages that say what to fix. Colours are chosen for readable contrast, and animation respects the reduced-motion setting on your device.',
+      'You can do everything that matters by phone or by message, not only on the website.',
+    ] },
+    { title: 'What we have not done yet', clauses: [
+      'We have not commissioned an independent accessibility audit or tested with a wide range of assistive technology users. Some parts may not work as well as we want.',
+      'Our app does not yet offer voice banking or a dedicated simple mode.',
+    ] },
+    { title: 'Tell us about a problem', clauses: [
+      'Call +260 955 548 500 or use the contact form and tell us the page, what you were trying to do and what got in the way. We will help you complete what you needed and use your report to fix the problem.',
+    ] },
+  ],
+}
+
+export const feesDoc: LegalDoc = {
+  slug: 'fees-and-rates', title: 'Fees and rates', eyebrow: 'MANSHYA PRICING', version, updated,
+  intro: 'What we charge, what we do not charge automatically, and where you will see the exact amount before you agree to anything.',
+  summaryTitle: 'The short version',
+  summary: [
+    'We do not take any fee from your account automatically. A charge appears only as a labelled "Bank charge" on your statement with the reason.',
+    'We do not add interest to savings or fixed deposits automatically. Ask us for the terms before you lock money.',
+    'Loan rates, fees and total cost, and foreign exchange prices, are given to you in writing before you accept.',
+  ],
+  sections: [
+    { title: 'Everyday banking', clauses: [
+      'Opening an account, receiving money, transfers between Manshya accounts, scheduled transfers and moving money between your own accounts are not charged by the system.',
+      'If our team ever applies a charge, it shows on your statement as "Bank charge" with the reason, you are notified, and a second member of staff must approve it before it is taken.',
+    ] },
+    { title: 'Limits that protect you', clauses: [
+      'Your dashboard shows the limit for one transfer and for a day. The first payment to someone you have not paid before is capped until they have been a saved beneficiary for 24 hours.',
+    ] },
+    { title: 'Savings and fixed deposits', clauses: [
+      'Savings accounts and fixed-deposit locks do not carry a fee from us. Interest is not added automatically; any interest terms are confirmed by Manshya in writing before you lock money.',
+    ] },
+    { title: 'Foreign exchange', clauses: [
+      'Reference rates on the website are mid-market rates for information only. Your quote from our treasury team states the exact rate and any margin or fee before you agree.',
+    ] },
+    { title: 'Loans', clauses: [
+      'Applying is free. If we offer a loan, the interest rate, fees and total you repay are given to you in writing before you accept.',
+    ] },
+    { title: 'Third-party costs', clauses: [
+      'Your mobile network, internet provider or the party you pay (for example a utility) may charge you separately. We do not control those charges.',
+    ] },
+  ],
+}
+
+export const legalDocs: Record<string, LegalDoc> = { Privacy: privacyDoc, Cookies: cookiesDoc, 'Responsible AI': responsibleAiDoc, 'Modern slavery statement': modernSlaveryDoc, Whistleblowing: whistleblowingDoc, 'Accessibility statement': accessibilityDoc, 'Fees and rates': feesDoc }

@@ -38,3 +38,9 @@ Exact addresses for `FX_RATES_URL`:
 - Open Exchange Rates: `https://openexchangerates.org/api/latest.json?app_id={KEY}`
 - ExchangeRate-API: `https://v6.exchangerate-api.com/v6/{KEY}/latest/USD`
 Both have free tiers that update about once a day. Paid plans update more often; choose one whose update interval and ZMW coverage meet your needs.
+
+## Website content pass (6 December 2026)
+- New pages: **Status** (`/status`, live checks only, no invented uptime history), **Fees and rates** (`/fees-and-rates`) and **Accessibility statement** (`/accessibility-statement`). The old "will be published when we launch" notices are gone.
+- Removed claims about things Manshya does not do today: investing and digital assets, AI assistant and money coach, open banking, credit cards and buy now pay later, multi-currency accounts, early salary access and overdrafts, payroll and invoicing, merchant payments, developer APIs, quantum-safe security, voice banking, and "once we are licensed" wording.
+- Personal, Borrow, Business, Corporate, Wealth (now savings), Insure, Technology and the home page now describe only what the system does.
+- Still for the owner: the sample figures in the decorative dashboard pictures on the home page, the Leadership names and photographs (added in /admin), and the Fees page if you decide to charge fees.

@@ -5,12 +5,12 @@ export const siteUrl = () => (process.env.NEXT_PUBLIC_SITE_URL || process.env.FI
 export type PageMeta = { title: string; description: string; index?: boolean }
 export const PAGE_META: Record<string, PageMeta> = {
   personal: { title: 'Personal banking', description: 'Open a Manshya account online with your ID and a selfie. Everyday banking, savings, cards and payments in one dashboard. Licensed by the Bank of Zambia.' },
-  business: { title: 'Business banking', description: 'Accounts, payments and tools for Zambian businesses, opened online. Licensed by the Bank of Zambia.' },
+  business: { title: 'Business banking', description: 'Business accounts, transfers, bill payments, FX quotes and loan applications for Zambian businesses. Licensed by the Bank of Zambia.' },
   corporate: { title: 'Corporate banking', description: 'Treasury, payments and financing for larger organisations in Zambia. Licensed by the Bank of Zambia.' },
-  borrow: { title: 'Borrow', description: 'How borrowing with Manshya will work: clear terms, fees shown before you confirm, and credit subject to approval.' },
-  wealth: { title: 'Wealth and savings', description: 'Savings and investment services planned for Manshya customers. Investments carry risk.' },
-  insure: { title: 'Insurance', description: 'Insurance cover for Manshya customers, arranged through licensed partners.' },
-  technology: { title: 'Technology', description: 'How Manshya is built: a digital-first bank on secure, modern technology.' },
+  borrow: { title: 'Borrow', description: 'Apply for a Manshya loan online. Every application is reviewed by our team and the full cost is shown in writing before you accept. Credit is subject to approval.' },
+  wealth: { title: 'Savings', description: 'Named savings accounts with goals and fixed-deposit locks at Manshya. Manshya does not offer investment products today.' },
+  insure: { title: 'Insurance', description: 'Ask Manshya for a quote on life, health, home, vehicle, travel or business insurance. Cover is provided by the insurer; Manshya acts as an intermediary.' },
+  technology: { title: 'Technology', description: 'The technology behind Manshya: app lock and passkeys, alerts, the installable app and safety checks, described plainly.' },
   security: { title: 'Security', description: 'How Manshya protects your account, your money and your personal data.' },
   help: { title: 'Help and support', description: 'Answers to common questions about opening an account, fees, security and getting help from a person.' },
   about: { title: 'About Manshya Bank', description: 'Manshya Bank is a digital bank for Zambia, run by VINK Group Pty Ltd. Licensed by the Bank of Zambia.' },
@@ -25,6 +25,9 @@ export const PAGE_META: Record<string, PageMeta> = {
   cookies: { title: 'Cookie notice', description: 'How Manshya uses cookies and similar technologies.' },
   'responsible-ai': { title: 'Responsible AI', description: 'How Manshya approaches the responsible use of artificial intelligence.' },
   'modern-slavery-statement': { title: 'Modern slavery statement', description: 'Manshya’s commitment to preventing modern slavery and human trafficking.' },
+  status: { title: 'Service status', description: 'Live checks of the Manshya website, accounts, money services and exchange rates.' },
+  'accessibility-statement': { title: 'Accessibility statement', description: 'What Manshya does for accessibility, what we have not done yet, and how to tell us about a problem.' },
+  'fees-and-rates': { title: 'Fees and rates', description: 'What Manshya charges, what it does not charge automatically, and where you see the exact amount before you agree.' },
   whistleblowing: { title: 'Whistleblowing', description: 'How to raise a concern about wrongdoing at Manshya, and how we protect people who do.' },
 }
 export const PUBLIC_PATHS = ['', ...Object.entries(PAGE_META).filter(([, m]) => m.index !== false).map(([k]) => k), 'careers']

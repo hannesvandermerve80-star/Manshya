@@ -135,7 +135,7 @@ export const termsSections: TermsSection[] = [
   {
     title: 'Fees, interest and charges',
     clauses: [
-      'Fees, interest rates and charges will be published in our fee schedule before a product launches, and shown to you before you commit.',
+      'Our charges and how we show them to you are set out on our Fees and rates page. Fees, interest rates and charges are shown to you before you commit.',
       'We will not introduce or increase a consumer charge without any approval or notice that the law or the Bank of Zambia requires. Where the law sets no period, we will give you at least 30 days’ notice. [DRAFTING CHOICE]',
       'You are responsible for taxes and duties that apply to your account or transactions. We will deduct or collect them where the law requires.',
       'The way interest is calculated and paid will be set out in the product terms.',
