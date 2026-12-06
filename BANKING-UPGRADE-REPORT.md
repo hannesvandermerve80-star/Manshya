@@ -33,3 +33,8 @@ ZMW accounts, transfers by account number, withdrawal requests, bill payments, s
 
 ## Live exchange rates
 The site checks for new rates every 30 seconds while a page is open and shows "Live" only when the provider itself published within the last 5 minutes; otherwise it shows "Last published" with the time. The free default feed is published once a day, so it will show "Last published". For live rates, add these Railway variables (server-side only; do not share the key in chat): `FX_API_KEY`, and `FX_RATES_URL` set to your provider's USD-base latest-rates address with `{KEY}` where the key goes (for example `https://openexchangerates.org/api/latest.json?app_id={KEY}`). Optional: `FX_REFRESH_SECONDS` (default 30 with a key). Open Exchange Rates and ExchangeRate-API style responses are supported. Check that your plan includes ZMW and the update frequency you need.
+
+Exact addresses for `FX_RATES_URL`:
+- Open Exchange Rates: `https://openexchangerates.org/api/latest.json?app_id={KEY}`
+- ExchangeRate-API: `https://v6.exchangerate-api.com/v6/{KEY}/latest/USD`
+Both have free tiers that update about once a day. Paid plans update more often; choose one whose update interval and ZMW coverage meet your needs.

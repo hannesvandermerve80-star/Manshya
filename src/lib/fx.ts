@@ -23,10 +23,11 @@ let inflight: Promise<void> | null = null
 async function refresh() {
   const response = await fetch(SOURCE, { signal: AbortSignal.timeout(8000), cache: 'no-store' })
   if (!response.ok) throw new Error(`Rate source returned ${response.status}`)
-  const body = await response.json() as { result?: string; time_last_update_utc?: string; timestamp?: number; base?: string; rates?: Record<string, unknown> }
-  if (!body.rates || (body.result !== undefined && body.result !== 'success') || (body.base && body.base !== 'USD')) throw new Error('Rate source returned no usable USD rates')
+  const body = await response.json() as { result?: string; time_last_update_utc?: string; timestamp?: number; base?: string; base_code?: string; rates?: Record<string, unknown>; conversion_rates?: Record<string, unknown> }
+  const table = body.rates ?? body.conversion_rates
+  if (!table || (body.result !== undefined && body.result !== 'success') || ((body.base ?? body.base_code) && (body.base ?? body.base_code) !== 'USD')) throw new Error('Rate source returned no usable USD rates')
   const usdRates: Record<string, number> = {}
-  for (const [code] of fxCurrencies) { const v = body.rates[code]; if (typeof v === 'number' && Number.isFinite(v) && v > 0) usdRates[code] = v }
+  for (const [code] of fxCurrencies) { const v = table[code]; if (typeof v === 'number' && Number.isFinite(v) && v > 0) usdRates[code] = v }
   if (!usdRates.USD || !usdRates.ZMW) throw new Error('Rate source is missing USD or ZMW')
   const parsed = typeof body.timestamp === 'number' ? new Date(body.timestamp * 1000) : body.time_last_update_utc ? new Date(body.time_last_update_utc) : null
   cache = { at: Date.now(), updatedAt: (parsed && !Number.isNaN(+parsed) ? parsed : new Date()).toISOString(), usdRates }
