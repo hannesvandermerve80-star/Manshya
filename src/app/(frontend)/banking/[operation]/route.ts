@@ -54,8 +54,14 @@ export async function GET(_request: Request, context: Context) {
         payload.find({ collection: 'transactions', overrideAccess: false, user, depth: 0, limit: 20, page, sort: '-createdAt', where: { and: [{ account: { equals: account.id } }, ...(type && ['deposit', 'withdrawal', 'transfer-in', 'transfer-out', 'own-transfer-in', 'own-transfer-out', 'payment', 'fee', 'refund', 'reversal'].includes(type) ? [{ type: { equals: type } }] : []), ...(q ? [{ narrative: { contains: q } }] : []), ...(min ? [{ amount: { greater_than_equal: min } }] : []), ...(max2 ? [{ amount: { less_than_equal: max2 } }] : []), ...(dFrom ? [{ createdAt: { greater_than_equal: `${dFrom}T00:00:00+02:00` } }] : []), ...(dTo ? [{ createdAt: { less_than_equal: `${dTo}T23:59:59+02:00` } }] : [])] } }),
         payload.find({ collection: 'withdrawal-requests', overrideAccess: false, user, depth: 0, limit: 10, sort: '-createdAt', where: { account: { equals: account.id } } }),
       ]) : [null, null]
+      const since = new Date(); since.setUTCDate(1); since.setUTCMonth(since.getUTCMonth() - 5); since.setUTCHours(0, 0, 0, 0)
+      const flowRows = account ? (await payload.find({ collection: 'transactions', overrideAccess: false, user, depth: 0, limit: 2000, pagination: false, select: { direction: true, amount: true, type: true, createdAt: true }, where: { and: [{ account: { equals: account.id } }, { createdAt: { greater_than_equal: since.toISOString() } }] } })).docs : []
+      const monthKey = (d: Date) => new Date(d.getTime() + 2 * 3_600_000).toISOString().slice(0, 7)
+      const cashflow = Array.from({ length: 6 }, (_, i) => { const d = new Date(since); d.setUTCMonth(d.getUTCMonth() + i); return { month: monthKey(new Date(d.getTime() + 3 * 86_400_000)), income: 0, spending: 0 } })
+      for (const r of flowRows) { if (String(r.type).startsWith('own-transfer')) continue; const slot = cashflow.find(c => c.month === monthKey(new Date(r.createdAt))); if (slot) { if (r.direction === 'credit') slot.income += r.amount; else slot.spending += r.amount } }
       const max = limits()
       return json({
+        cashflow,
         live: isBankingLive(), limits: { perTransfer: max.perTransfer, perDay: max.perDay },
         depositInstructions: process.env.DEPOSIT_INSTRUCTIONS || null,
         commitment: account && account.type !== 'Savings' ? { feeNgwee: commitmentFeeNgwee(), termsVersion: COMMITMENT_TERMS_VERSION, points: commitmentPoints(formatMoney(commitmentFeeNgwee())), phrase: COMMITMENT_PHRASE, acceptedAt: account.commitmentAcceptedAt ?? null, paidAt: account.commitmentPaidAt ?? null, instructions: process.env.COMMITMENT_INSTRUCTIONS || process.env.DEPOSIT_INSTRUCTIONS || null } : null,

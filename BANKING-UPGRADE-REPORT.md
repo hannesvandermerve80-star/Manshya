@@ -44,3 +44,7 @@ Both have free tiers that update about once a day. Paid plans update more often;
 - Removed claims about things Manshya does not do today: investing and digital assets, AI assistant and money coach, open banking, credit cards and buy now pay later, multi-currency accounts, early salary access and overdrafts, payroll and invoicing, merchant payments, developer APIs, quantum-safe security, voice banking, and "once we are licensed" wording.
 - Personal, Borrow, Business, Corporate, Wealth (now savings), Insure, Technology and the home page now describe only what the system does.
 - Still for the owner: the sample figures in the decorative dashboard pictures on the home page, the Leadership names and photographs (added in /admin), and the Fees page if you decide to charge fees.
+
+## One app (mobile design adopted)
+
+`/app` and `/dashboard` now render the same app: the attached Manshya mobile design (purple theme, bottom nav on phones, sidebar on desktop, light and dark mode) with real data and the existing security (PIN or fingerprint lock, idle sign-out). Demo figures, prototype labels and unverifiable claims from the design were removed or replaced with real account data. Checked in a production build at 390px and 1280px: sign-in, Home, Transact, Accounts, Cards and Profile screens, with no console errors. Not tested on a real phone or in dark mode screens one by one.

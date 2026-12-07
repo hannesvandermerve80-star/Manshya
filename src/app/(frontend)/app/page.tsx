@@ -8,5 +8,5 @@ export const metadata: Metadata = {
   manifest: '/manifest.webmanifest',
   appleWebApp: { capable: true, title: 'Manshya', statusBarStyle: 'black-translucent' },
 }
-export const viewport: Viewport = { themeColor: [{ media: '(prefers-color-scheme: light)', color: '#0B1F3A' }, { media: '(prefers-color-scheme: dark)', color: '#0a1727' }], width: 'device-width', initialScale: 1, viewportFit: 'cover' }
+export const viewport: Viewport = { themeColor: [{ media: '(prefers-color-scheme: light)', color: '#3821a8' }, { media: '(prefers-color-scheme: dark)', color: '#0d1122' }], width: 'device-width', initialScale: 1, viewportFit: 'cover' }
 export default function Page() { return <MobileApp /> }

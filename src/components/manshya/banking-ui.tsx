@@ -2,7 +2,7 @@
 import type { ReactNode } from 'react'
 
 export const btn = 'inline-flex min-h-12 items-center justify-center rounded-xl px-5 py-3 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-60'
-export const primary = `${btn} bg-[#14C38E] text-[#0B1F3A] enabled:hover:bg-[#42d3a7]`
+export const primary = `${btn} bg-[#14C38E] text-[var(--accent-ink,#0B1F3A)] [background-image:var(--accent)] enabled:hover:brightness-110`
 export const secondary = `${btn} border border-[var(--line)] bg-[var(--surface)] enabled:hover:bg-[var(--soft)]`
 export const card = 'rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-6 sm:p-8'
 export const when = (iso: string) => new Date(iso).toLocaleString('en-ZM', { timeZone: 'Africa/Lusaka', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
