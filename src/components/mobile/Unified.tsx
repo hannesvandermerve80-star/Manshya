@@ -217,6 +217,12 @@ function Footer({ installEvent, onSignOut }: { installEvent: { prompt: () => Pro
 
 function HomeScreen({ name, lockable, data, account, opened, active, savings, go, refresh, switcher }: { name: string; lockable: boolean; data: Data; account: Account; opened: boolean; active: boolean; savings: boolean; go: (s: ScreenId, sub?: string | null) => void; refresh: (open?: string) => Promise<void>; switcher: ReactNode }) {
   const [hide, setHide] = useState(false)
+  const [slide, setSlide] = useState(0), [paused, setPaused] = useState(false)
+  useEffect(() => {
+    if (paused || (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) return
+    const t = window.setInterval(() => setSlide(v => (v + 1) % 3), 5000)
+    return () => window.clearInterval(t)
+  }, [paused])
   const total = data.accounts.reduce((s, a) => s + a.balance, 0)
   const flow = data.cashflow ?? []
   const thisMonth = flow[flow.length - 1], lastMonth = flow[flow.length - 2]
@@ -233,15 +239,40 @@ function HomeScreen({ name, lockable, data, account, opened, active, savings, go
     <div className="mobile-welcome"><div className="avatar">{name.split(' ').slice(0, 2).map(p => p[0]).join('').toUpperCase()}</div><div><span>{greeting()}</span><h1>{name}</h1></div></div>
     <div className="desktop-greeting"><span>{greeting()}</span><h1>{name}</h1></div>
     {switcher}
-    <section className="hero-carousel" aria-label="Balance"><article className="hero-slide slide-1">
-      <Image src="/assets/manshya-bank-hero.png" alt="" fill priority sizes="(max-width: 760px) 100vw, 1200px" unoptimized />
-      <div className="hero-shade" />
-      <div className="hero-copy">
-        <span className="badge">{accountName(account).toUpperCase()} · ZMW</span>
-        <h2 aria-live="polite">{hide ? 'K ••••' : money(account.balance)}</h2>
-        <p>Account <b>{account.accountNumber}</b> · {account.status === 'active' ? 'Active' : account.status === 'approved' ? 'Approved. Awaiting first deposit' : account.status === 'pending-approval' ? 'Pending approval' : account.status}</p>
-        <button className="app-button primary" onClick={() => setHide(!hide)} aria-pressed={hide}><Icon name={hide ? 'eye' : 'eyeOff'} size={16} /> {hide ? 'Show balance' : 'Hide balance'}</button>
-      </div></article></section>
+    <section className="hero-carousel" aria-label="Highlights" onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)} onFocus={() => setPaused(true)} onBlur={() => setPaused(false)}>
+      <div className="hero-track" style={{ transform: `translateX(-${slide * 100}%)` }}>
+        <article className="hero-slide slide-1" aria-hidden={slide !== 0}>
+          <Image src="/assets/manshya-bank-hero.png" alt="" fill priority sizes="(max-width: 760px) 100vw, 1200px" unoptimized />
+          <div className="hero-shade" />
+          <div className="hero-copy">
+            <span className="badge">{accountName(account).toUpperCase()} · ZMW</span>
+            <h2 aria-live="polite">{hide ? 'K ••••' : money(account.balance)}</h2>
+            <p>Account <b>{account.accountNumber}</b> · {account.status === 'active' ? 'Active' : account.status === 'approved' ? 'Approved. Awaiting first deposit' : account.status === 'pending-approval' ? 'Pending approval' : account.status}</p>
+            <button tabIndex={slide === 0 ? 0 : -1} className="app-button primary" onClick={() => setHide(!hide)} aria-pressed={hide}><Icon name={hide ? 'eye' : 'eyeOff'} size={16} /> {hide ? 'Show balance' : 'Hide balance'}</button>
+          </div></article>
+        <article className="hero-slide slide-2" aria-hidden={slide !== 1}>
+          <Image src="/assets/manshya-bank-hero.png" alt="" fill sizes="(max-width: 760px) 100vw, 1200px" unoptimized />
+          <div className="hero-shade" />
+          <div className="hero-copy">
+            <span className="badge">SAVING</span>
+            <h2>{goal ? `${accountName(goal)}: ${pct}% saved` : 'Save toward a goal.'}</h2>
+            <p>{goal ? `${money(goal.balance)} of ${money(goal.savingsTarget as number)}` : 'Open a savings account and set a target amount.'}</p>
+            <button tabIndex={slide === 1 ? 0 : -1} className="app-button primary" onClick={() => go('save')}>{goal ? 'View savings' : 'Open savings'} <Icon name="arrow" size={16} /></button>
+          </div></article>
+        <article className="hero-slide slide-3" aria-hidden={slide !== 2}>
+          <Image src="/assets/manshya-bank-hero.png" alt="" fill sizes="(max-width: 760px) 100vw, 1200px" unoptimized />
+          <div className="hero-shade" />
+          <div className="hero-copy">
+            <span className="badge">SECURITY</span>
+            <h2>{lockable ? 'Your app locks itself.' : 'Lock your app.'}</h2>
+            <p>{lockable ? 'It locks when you step away. Manage your PIN, fingerprint unlock and cards.' : 'Set a PIN or fingerprint unlock so it locks when you step away.'}</p>
+            <button tabIndex={slide === 2 ? 0 : -1} className="app-button primary" onClick={() => go('profile')}>Security settings <Icon name="arrow" size={16} /></button>
+          </div></article>
+      </div>
+      <div className="carousel-dots">
+        {['Balance', 'Saving', 'Security'].map((l, i) => <button key={l} className={slide === i ? 'active' : ''} aria-label={`Show ${l}`} aria-current={slide === i} onClick={() => setSlide(i)} />)}
+      </div>
+    </section>
     {!lockable && <button className="one-nudge" onClick={() => go('profile')}><b>Protect your app.</b> Set a PIN or fingerprint unlock so it locks when you step away. <span>Set it up</span></button>}
     {!data.live && <Banner>Money services are not available on your account yet. You cannot make deposits, transfers, withdrawals or payments until they are switched on.</Banner>}
     {account.status === 'pending-approval' && <Banner>Your application is waiting for approval. We will email you when it is approved.</Banner>}
