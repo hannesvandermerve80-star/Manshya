@@ -3,6 +3,7 @@ import { getPayload } from 'payload'
 import config from '@payload-config'
 import { isBankingLive } from '@/lib/ledger'
 import { runDueSchedules } from '@/lib/scheduled-transfers'
+import { runInterest } from '@/lib/interest'
 
 export const dynamic = 'force-dynamic'
 
@@ -12,7 +13,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ job
   const given = (request.headers.get('authorization') ?? '').replace(/^Bearer /, '')
   const a = Buffer.from(given), b = Buffer.from(secret)
   if (secret.length < 24 || a.length !== b.length || !timingSafeEqual(a, b)) return Response.json({ error: 'Not found.' }, { status: 404 })
-  if ((await params).job !== 'run-scheduled') return Response.json({ error: 'Not found.' }, { status: 404 })
+  const job = (await params).job
+  if (job !== 'run-scheduled' && job !== 'run-interest') return Response.json({ error: 'Not found.' }, { status: 404 })
   if (!isBankingLive()) return Response.json({ ok: true, skipped: 'Banking is not live.' })
-  return Response.json({ ok: true, ...(await runDueSchedules(await getPayload({ config }))) }, { headers: { 'Cache-Control': 'no-store' } })
+  const payload = await getPayload({ config })
+  return Response.json({ ok: true, ...(job === 'run-interest' ? await runInterest(payload) : await runDueSchedules(payload)) }, { headers: { 'Cache-Control': 'no-store' } })
 }

@@ -15,7 +15,7 @@ export type Data = { cashflow?: { month: string; income: number; spending: numbe
 export type Filters = { type: string; q: string; min: string; max: string; from: string; to: string }
 export const noFilters: Filters = { type: '', q: '', min: '', max: '', from: '', to: '' }
 
-export const labels: Record<string, string> = { deposit: 'Deposit', withdrawal: 'Withdrawal', 'transfer-in': 'Received', 'transfer-out': 'Sent', 'own-transfer-in': 'Moved in', 'own-transfer-out': 'Moved out', payment: 'Bill payment', fee: 'Fee', refund: 'Refund', reversal: 'Reversal' }
+export const labels: Record<string, string> = { deposit: 'Deposit', withdrawal: 'Withdrawal', 'transfer-in': 'Received', 'transfer-out': 'Sent', 'own-transfer-in': 'Moved in', 'own-transfer-out': 'Moved out', payment: 'Bill payment', fee: 'Fee', refund: 'Refund', reversal: 'Reversal', interest: 'Interest', 'loan-disbursement': 'Loan paid out', 'loan-repayment': 'Loan repayment' }
 const statusText: Record<string, string> = { 'pending-approval': 'Pending approval', approved: 'Approved. Awaiting first deposit', active: 'Active', frozen: 'Frozen', closed: 'Closed', declined: 'Declined' }
 export const accountName = (a: { type: string; nickname?: string | null }) => a.nickname || `${a.type} account`
 const tabs = ['Transactions', 'Send money', 'Send cash', 'Cash code', 'Receive money', 'Withdraw', 'Scheduled', 'Pay bills', 'Loans', 'Savings', 'Card', 'Beneficiaries', 'Statements', 'Account letter', 'Notifications', 'Settings']

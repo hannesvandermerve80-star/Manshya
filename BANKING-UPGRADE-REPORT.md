@@ -48,3 +48,11 @@ Both have free tiers that update about once a day. Paid plans update more often;
 ## One app (mobile design adopted)
 
 `/app` and `/dashboard` now render the same app: the attached Manshya mobile design (purple theme, bottom nav on phones, sidebar on desktop, light and dark mode) with real data and the existing security (PIN or fingerprint lock, idle sign-out). Demo figures, prototype labels and unverifiable claims from the design were removed or replaced with real account data. Checked in a production build at 390px and 1280px: sign-in, Home, Transact, Accounts, Cards and Profile screens, with no console errors. Not tested on a real phone or in dark mode screens one by one.
+
+## Savings interest and loan payouts
+
+- **Savings interest:** paid monthly into active savings accounts on the daily closing balance, at the yearly rate in `SAVINGS_INTEREST_RATE_PCT`. Unset or zero means no interest is paid. Each account gets one `INT-<account>-<YYYY-MM>` posting per month, so re-running cannot pay twice. It runs every 15 minutes with the scheduler and at `/banking-jobs/run-interest`.
+- **Loan payout:** an approved loan is paid out by a different operations staff member than the one who approved it. They enter the yearly rate and confirm the signed agreement. The credit is posted through the ledger in the same database transaction as the status change, and the monthly instalment and total are worked out (reducing balance, rounded up).
+- **Repayments:** the customer repays from the Loans screen, confirming their password. The balance owed is worked out from the ledger (total agreed minus repayments posted), a retried tap is ignored, and a payment above the balance owed is refused. The loan becomes "Fully repaid" at zero.
+- **Tests:** 30 security and ledger checks pass, including both of these flows.
+- **Still not built (needs outside accounts):** mobile-money deposits and payouts, card processing, card artwork.

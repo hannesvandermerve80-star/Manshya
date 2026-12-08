@@ -197,8 +197,22 @@ function LockForm({ account, onDone }: { account: AccountLite; onDone: (open?: s
       <Field id={`l-${account.accountNumber}`} type="date" label="Locked until" value={until} onChange={setUntil} error={fe.until} /><PasswordField id={`lp-${account.accountNumber}`} value={password} onChange={setPassword} error={fe.password} /><button className={primary} disabled={busy || !until || !password}>{busy ? 'Locking…' : 'Lock now'}</button></form>}</div>
 }
 
-type Loan = { id: number; reference: string; amount: number; termMonths: number; purpose: string; status: string; staffNote: string | null; createdAt: string }
-const loanStatus: Record<string, string> = { submitted: 'Received', 'in-review': 'In review', approved: 'Approved', declined: 'Not approved' }
+type Loan = { id: number; reference: string; amount: number; termMonths: number; purpose: string; status: string; staffNote: string | null; createdAt: string; interestRatePct?: number | null; monthlyInstalment?: number | null; totalRepayable?: number | null; outstanding?: number | null; disbursedAt?: string | null }
+const loanStatus: Record<string, string> = { disbursed: 'Paid out', repaid: 'Fully repaid', submitted: 'Received', 'in-review': 'In review', approved: 'Approved', declined: 'Not approved' }
+function RepayLoan({ loan, onDone }: { loan: Loan; onDone: () => Promise<void> }) {
+  const [amount, setAmount] = useState(loan.monthlyInstalment ? String(Math.min(loan.monthlyInstalment, loan.outstanding ?? loan.monthlyInstalment) / 100) : ''), [password, setPassword] = useState('')
+  const [key, setKey] = useState(() => crypto.randomUUID()), [busy, setBusy] = useState(false), [err, setErr] = useState(''), [fe, setFe] = useState<Record<string, string>>({}), [done, setDone] = useState('')
+  async function pay(e: FormEvent) {
+    e.preventDefault(); setBusy(true); setErr(''); setFe({}); setDone('')
+    try { const r = await api<{ message: string }>('loan-repay', { reference: loan.reference, amount, password, idempotencyKey: key }); setDone(r.message); setPassword(''); setKey(crypto.randomUUID()); await onDone() }
+    catch (e) { const x = e as Error & { errors?: Record<string, string> }; setErr(x.message); setFe(x.errors ?? {}) } finally { setBusy(false) }
+  }
+  return <div className={`${card} space-y-4`}><div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="text-lg font-semibold">Loan {loan.reference}</h3><p className="text-sm text-[var(--muted)]">{formatMoney(loan.amount)} over {loan.termMonths} months at {loan.interestRatePct}% a year</p></div><div className="text-right"><div className="text-sm text-[var(--muted)]">You owe</div><div className="text-2xl font-semibold">{formatMoney(loan.outstanding ?? 0)}</div></div></div>
+    <dl className="grid gap-3 text-sm sm:grid-cols-3"><div><dt className="text-[var(--muted)]">Monthly instalment</dt><dd className="font-medium">{formatMoney(loan.monthlyInstalment ?? 0)}</dd></div><div><dt className="text-[var(--muted)]">Total to repay</dt><dd className="font-medium">{formatMoney(loan.totalRepayable ?? 0)}</dd></div><div><dt className="text-[var(--muted)]">Paid out</dt><dd className="font-medium">{loan.disbursedAt ? when(loan.disbursedAt) : '—'}</dd></div></dl>
+    {done && <Banner tone="ok">{done}</Banner>}{err && <Banner tone="error">{err}</Banner>}
+    {!!loan.outstanding && <form onSubmit={pay} noValidate className="space-y-4 border-t border-[var(--line)] pt-4"><p className="text-sm text-[var(--muted)]">Repayments come out of your everyday account. You can pay more than the instalment.</p><Field id={`rp-${loan.id}`} label="Amount (K)" value={amount} onChange={setAmount} error={fe.amount} inputMode="decimal" /><PasswordField id={`rp-pw-${loan.id}`} value={password} onChange={setPassword} error={fe.password} /><button className={primary} disabled={busy || !amount || !password}>{busy ? 'Paying…' : 'Repay now'}</button></form>}
+  </div>
+}
 export function Loans({ account }: { account: AccountLite }) {
   const { data, error, reload } = useLoad<{ loans: Loan[] }>('loans')
   const [f, setF] = useState({ amount: '', termMonths: '12', purpose: 'business', employment: '', monthlyIncome: '', details: '', password: '' }), set = (k: keyof typeof f) => (v: string) => setF(p => ({ ...p, [k]: v }))
@@ -208,7 +222,8 @@ export function Loans({ account }: { account: AccountLite }) {
     try { const r = await api<{ message: string }>('loan-apply', { ...f, accountNumber: account.accountNumber }); setDone(r.message); setF(p => ({ ...p, amount: '', employment: '', monthlyIncome: '', details: '', password: '' })); await reload() } catch (er) { setErr(msg(er)); setFe(errs(er)) } finally { setBusy(false) }
   }
   const purposes = ['business', 'education', 'home', 'vehicle', 'emergency', 'other']
-  return <div className="space-y-6"><form onSubmit={apply} noValidate className={`${card} space-y-5`}><h2 className="text-2xl font-semibold">Apply for a loan</h2>
+  return <div className="space-y-6">
+    {data?.loans.filter(l => l.status === 'disbursed').map(l => <RepayLoan key={l.id} loan={l} onDone={reload} />)}<form onSubmit={apply} noValidate className={`${card} space-y-5`}><h2 className="text-2xl font-semibold">Apply for a loan</h2>
     <p className="text-sm leading-6 text-[var(--muted)]">Tell us what you need. Our team reviews every application and may ask for documents. Applying does not guarantee approval. If we offer a loan, the interest, fees and repayments are shown in writing before you accept anything.</p>
     {done && <Banner tone="ok">{done}</Banner>}{(err || error) && <Banner tone="error">{err || error}</Banner>}
     <div className="grid gap-5 sm:grid-cols-2"><Field id="ln-amount" label="Amount (K)" value={f.amount} onChange={set('amount')} error={fe.amount} inputMode="decimal" hint="K500 to K500,000" /><Field id="ln-term" label="Repay over (months)" value={f.termMonths} onChange={set('termMonths')} error={fe.termMonths} inputMode="numeric" hint="3 to 60" /></div>

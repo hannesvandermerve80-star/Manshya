@@ -44,7 +44,7 @@ type Entry = {
   accountId: number | string
   direction: 'credit' | 'debit'
   amount: number
-  type: 'deposit' | 'withdrawal' | 'transfer-in' | 'transfer-out' | 'own-transfer-in' | 'own-transfer-out' | 'payment' | 'fee' | 'refund' | 'reversal' | 'adjustment'
+  type: 'deposit' | 'withdrawal' | 'transfer-in' | 'transfer-out' | 'own-transfer-in' | 'own-transfer-out' | 'payment' | 'fee' | 'refund' | 'reversal' | 'adjustment' | 'interest' | 'loan-disbursement' | 'loan-repayment'
   relatedReference?: string
   narrative: string
   groupId: string
@@ -89,7 +89,7 @@ async function post(payload: Payload, req: Partial<PayloadRequest>, entry: Entry
     return row
   })
 }
-const titles: Record<Entry['type'], string> = { deposit: 'Deposit received', withdrawal: 'Withdrawal paid', 'transfer-in': 'Money received', 'transfer-out': 'Money sent', 'own-transfer-in': 'Transfer between your accounts', 'own-transfer-out': 'Transfer between your accounts', payment: 'Payment made', fee: 'Bank charge', refund: 'Refund received', reversal: 'Reversal', adjustment: 'Account adjustment' }
+const titles: Record<Entry['type'], string> = { deposit: 'Deposit received', withdrawal: 'Withdrawal paid', 'transfer-in': 'Money received', 'transfer-out': 'Money sent', 'own-transfer-in': 'Transfer between your accounts', 'own-transfer-out': 'Transfer between your accounts', payment: 'Payment made', fee: 'Bank charge', refund: 'Refund received', reversal: 'Reversal', adjustment: 'Account adjustment', interest: 'Interest paid', 'loan-disbursement': 'Loan paid out', 'loan-repayment': 'Loan repayment' }
 
 /** Run `fn` under the ledger lock inside one database transaction (or the caller's, when given). */
 export async function inLedgerTransaction<T>(payload: Payload, existing: Partial<PayloadRequest> | undefined, fn: (req: Partial<PayloadRequest>) => Promise<T>): Promise<T> {
@@ -198,5 +198,48 @@ export async function postTransfer(payload: Payload, input: { fromAccountNumber:
     if (amount >= risk.largeAmount) await raiseFlag(payload, req, from.id, 'large-transfer', `${formatMoney(amount)} sent to ${to.accountNumber}`, out.reference)
     if (today.docs.length + 1 >= risk.burstCount) await raiseFlag(payload, req, from.id, 'rapid-transfers', `${today.docs.length + 1} transfers sent today from ${from.accountNumber}`, out.reference)
     return { transaction: out, repeated: false, own: false, counterparty: { ownerId: idOf(to.owner), accountNumber: to.accountNumber } }
+  })
+}
+
+
+/** Interest credited to a savings account. The reference is unique per account and month, so a repeat run cannot pay twice. */
+export async function postInterest(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; accountNumber: string; period: string; amount: number; ratePct: number }) {
+  requireBankingLive()
+  return inLedgerTransaction(payload, req, async request => {
+    const reference = `INT-${input.accountNumber}-${input.period}`
+    const exists = await payload.count({ collection: 'transactions', req: request as PayloadRequest, overrideAccess: true, where: { reference: { equals: reference } } })
+    if (exists.totalDocs) return null
+    return post(payload, request, { accountId: input.accountId, direction: 'credit', amount: input.amount, type: 'interest', narrative: `Interest for ${input.period} at ${input.ratePct}% a year`, groupId: randomUUID(), reference })
+  })
+}
+
+/** Loan money paid into the customer's account. Called from the loan record's own hook, inside its database transaction. */
+export async function postLoanDisbursement(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; loanReference: string }) {
+  requireBankingLive()
+  return inLedgerTransaction(payload, req, request => post(payload, request, { accountId: input.accountId, direction: 'credit', amount: input.amount, type: 'loan-disbursement', narrative: `Loan ${input.loanReference} paid out`, groupId: randomUUID(), reference: `LOAN-${input.loanReference}` }))
+}
+
+/** What is still owed on a loan: the total agreed minus every repayment posted against it. */
+export async function loanOutstanding(payload: Payload, req: Partial<PayloadRequest> | undefined, loanReference: string, totalRepayable: number) {
+  let paid = 0, page = 1
+  for (;;) {
+    const rows = await payload.find({ collection: 'transactions', req: req as PayloadRequest, overrideAccess: true, depth: 0, limit: 200, page, where: { and: [{ type: { equals: 'loan-repayment' } }, { relatedReference: { equals: loanReference } }] } })
+    for (const t of rows.docs) paid += t.amount
+    if (!rows.hasNextPage) break
+    page++
+  }
+  return Math.max(0, totalRepayable - paid)
+}
+
+/** A repayment from the customer's account. The caller's idempotency key makes a retried tap safe, and the amount is checked against what is owed under the ledger lock. */
+export async function postLoanRepayment(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; loanReference: string; totalRepayable: number; idempotencyKey: string }) {
+  requireBankingLive()
+  return inLedgerTransaction(payload, req, async request => {
+    const reference = `LRP-${input.idempotencyKey}`
+    const dup = await payload.count({ collection: 'transactions', req: request as PayloadRequest, overrideAccess: true, where: { reference: { equals: reference } } })
+    if (dup.totalDocs) return null
+    const owed = await loanOutstanding(payload, request, input.loanReference, input.totalRepayable)
+    if (input.amount > owed) throw new APIError(`You owe ${formatMoney(owed)} on this loan.`, 409)
+    return post(payload, request, { accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'loan-repayment', relatedReference: input.loanReference, narrative: `Repayment of loan ${input.loanReference}`, groupId: randomUUID(), reference })
   })
 }

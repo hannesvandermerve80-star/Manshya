@@ -308,7 +308,7 @@ export const feesDoc: LegalDoc = {
   summaryTitle: 'The short version',
   summary: [
     'We do not take any fee from your account automatically. A charge appears only as a labelled "Bank charge" on your statement with the reason.',
-    'We do not add interest to savings or fixed deposits automatically. Ask us for the terms before you lock money.',
+    'Interest on savings is paid into the account each month only while Manshya has announced a savings rate, and the rate can change. Ask us for the current rate and terms before you lock money.',
     'Loan rates, fees and total cost, and foreign exchange prices, are given to you in writing before you accept.',
   ],
   sections: [
@@ -320,7 +320,7 @@ export const feesDoc: LegalDoc = {
       'Your dashboard shows the limit for one transfer and for a day. The first payment to someone you have not paid before is capped until they have been a saved beneficiary for 24 hours.',
     ] },
     { title: 'Savings and fixed deposits', clauses: [
-      'Savings accounts and fixed-deposit locks do not carry a fee from us. Interest is not added automatically; any interest terms are confirmed by Manshya in writing before you lock money.',
+      'Savings accounts and fixed-deposit locks do not carry a fee from us. Interest is paid monthly on the daily balance of a savings account only while Manshya has announced a savings rate. The rate can change, and you can ask us for the current rate and terms before you lock money.',
     ] },
     { title: 'Foreign exchange', clauses: [
       'Reference rates on the website are mid-market rates for information only. Your quote from our treasury team states the exact rate and any margin or fee before you agree.',

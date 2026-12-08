@@ -8,7 +8,7 @@ import { appAuth } from './app-auth'
 import { readJsonObject } from './request-security'
 import { addNotification, emailAlert } from './alerts'
 import { checkOtp, otpRequired, sendOtp, verifyOtp } from './otp'
-import { generateAccountNumber, isBankingLive, raiseFlag, requireBankingLive, riskLimits } from './ledger'
+import { generateAccountNumber, isBankingLive, loanOutstanding, postLoanRepayment, raiseFlag, requireBankingLive, riskLimits } from './ledger'
 import { formatMoney, isValidAccountNumber, maskName, parseKwacha } from './money'
 import { COMMITMENT_PHRASE, COMMITMENT_TERMS_VERSION, commitmentFeeNgwee } from './commitment'
 import { billCategories } from '../collections/BillPayments'
@@ -34,7 +34,7 @@ export async function spendingAccount(payload: Payload, user: User, accountNumbe
 }
 
 export const readOperations = ['beneficiaries', 'cards', 'notifications', 'bills', 'schedules', 'loans', 'profile-info', 'confirmation-letter', 'cashouts']
-export const postOperations = ['reset-request', 'reset-confirm', 'open-savings', 'savings-update', 'savings-lock', 'beneficiary-save', 'beneficiary-delete', 'bill-pay', 'loan-apply', 'schedule-create', 'schedule-cancel', 'card-request', 'card-action', 'notifications-read', 'prefs-save', 'address-save', 'contact-change-send', 'contact-change-verify', 'commitment-accept', 'cashout-request', 'cashout-cancel']
+export const postOperations = ['reset-request', 'reset-confirm', 'open-savings', 'savings-update', 'savings-lock', 'beneficiary-save', 'beneficiary-delete', 'bill-pay', 'loan-apply', 'schedule-create', 'schedule-cancel', 'card-request', 'card-action', 'notifications-read', 'prefs-save', 'address-save', 'contact-change-send', 'contact-change-verify', 'commitment-accept', 'cashout-request', 'cashout-cancel', 'loan-repay']
 
 export async function handleRead(operation: string, payload: Payload, user: User) {
   const own = { owner: { equals: user.id } }
@@ -44,7 +44,12 @@ export async function handleRead(operation: string, payload: Payload, user: User
   }
   if (operation === 'loans') {
     const rows = await payload.find({ collection: 'loan-applications', overrideAccess: false, user, depth: 0, limit: 20, sort: '-createdAt', where: own })
-    return json({ loans: rows.docs.map(l => ({ id: l.id, reference: l.reference, amount: l.amount, termMonths: l.termMonths, purpose: l.purpose, status: l.status, staffNote: l.staffNote ?? null, createdAt: l.createdAt })) })
+    const loans = await Promise.all(rows.docs.map(async l => {
+      const live = l.status === 'disbursed' || l.status === 'repaid'
+      const outstanding = live && l.totalRepayable ? await loanOutstanding(payload, undefined, l.reference ?? '', l.totalRepayable) : null
+      return { id: l.id, reference: l.reference, amount: l.amount, termMonths: l.termMonths, purpose: l.purpose, status: l.status, staffNote: l.staffNote ?? null, createdAt: l.createdAt, interestRatePct: live ? l.interestRatePct ?? null : null, monthlyInstalment: live ? l.monthlyInstalment ?? null : null, totalRepayable: live ? l.totalRepayable ?? null : null, outstanding, disbursedAt: live ? l.disbursedAt ?? null : null }
+    }))
+    return json({ loans })
   }
   if (operation === 'schedules') {
     const rows = await payload.find({ collection: 'scheduled-transfers', overrideAccess: false, user, depth: 1, limit: 50, sort: '-createdAt', where: own })
@@ -306,6 +311,22 @@ export async function handlePost(operation: string, request: Request, payload: P
     await payload.create({ collection: 'loan-applications', overrideAccess: true, depth: 0, data: { reference, owner: user.id, account: account.id, amount: amount!, termMonths: term, purpose: purpose as 'other', employment, monthlyIncome: income!, details, status: 'submitted' } })
     await addNotification(payload, undefined, user.id, 'Loan application received', `Application ${reference} for ${formatMoney(amount!)} is with our team. Applying does not guarantee approval.`, 'account')
     return json({ ok: true, reference, message: `Application ${reference} received. We will review it and tell you here and by email.` })
+  }
+  if (operation === 'loan-repay') {
+    requireBankingLive()
+    const amount = parseKwacha(body.amount), key = String(body.idempotencyKey ?? ''), reference = text(body.reference, 20)
+    if (!amount) return json({ error: 'Enter a valid amount.', errors: { amount: 'Enter a valid amount.' } }, 400)
+    if (!/^[A-Za-z0-9-]{8,60}$/.test(key)) return json({ error: 'Something went wrong. Please try again.' }, 400)
+    await confirm(user, body)
+    const found = await payload.find({ collection: 'loan-applications', overrideAccess: false, user, depth: 0, limit: 1, where: { and: [{ owner: { equals: user.id } }, { reference: { equals: reference } }, { status: { equals: 'disbursed' } }] } })
+    const loan = found.docs[0]
+    if (!loan || !loan.totalRepayable) return json({ error: 'Loan not found.' }, 404)
+    const accountId = typeof loan.account === 'object' ? loan.account.id : loan.account
+    const posted = await postLoanRepayment(payload, undefined, { accountId, amount: amount!, loanReference: loan.reference ?? '', totalRepayable: loan.totalRepayable, idempotencyKey: key })
+    const owed = await loanOutstanding(payload, undefined, loan.reference ?? '', loan.totalRepayable)
+    await payload.update({ collection: 'loan-applications', id: loan.id, overrideAccess: true, depth: 0, context: { loanRepayment: true }, data: { outstanding: owed, ...(owed === 0 ? { status: 'repaid' as const } : {}) } })
+    if (posted && owed === 0) await addNotification(payload, undefined, user.id, 'Loan fully repaid', `Loan ${loan.reference} is fully repaid. Thank you.`, 'account')
+    return json({ ok: true, message: owed === 0 ? 'Loan fully repaid. Thank you.' : `Repayment received. You still owe ${formatMoney(owed)}.` })
   }
   if (operation === 'schedule-create') {
     requireBankingLive()

@@ -3,7 +3,8 @@ import { getPayload } from 'payload'
 import config from '../../src/payload.config'
 import assert from 'node:assert/strict'
 import { luhnCheckDigit } from '../../src/lib/money'
-import { postDeposit, postTransfer } from '../../src/lib/ledger'
+import { loanOutstanding, postDeposit, postLoanRepayment, postTransfer } from '../../src/lib/ledger'
+import { monthlyInterest, runInterest } from '../../src/lib/interest'
 import { runDueSchedules } from '../../src/lib/scheduled-transfers'
 
 const payload = await getPayload({ config })
@@ -171,6 +172,50 @@ await check('loan applications can only be created by the server; staff decision
   await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops1, collection: 'admins' }), data: { status: 'declined', staffNote: 'Not eligible' } as never })
   await denied(payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'approved', staffNote: 'changed mind' } as never }))
   assert.equal(await balance(a.id as number), before) // a decision never moves money
+})
+await check('loan payout needs a different staff member, a rate and a signed agreement; repayments are capped and retry-safe', async () => {
+  const l = await payload.create({ collection: 'loan-applications', overrideAccess: true, data: { reference: `LNP-${run}`, owner: alice.id, account: a.id, amount: 120_000, termMonths: 12, purpose: 'business', employment: 'Shop', monthlyIncome: 500_000 } as never })
+  const upd = (who: unknown, data: object) => payload.update({ collection: 'loan-applications', id: l.id, ...as(who), data: data as never })
+  await denied(upd({ ...ops1, collection: 'admins' }, { status: 'disbursed', interestRatePct: 24, agreementSigned: true })) // not approved yet
+  await upd({ ...ops1, collection: 'admins' }, { status: 'approved', staffNote: 'Approved subject to agreement' })
+  const before = await balance(a.id as number)
+  await denied(upd({ ...ops1, collection: 'admins' }, { status: 'disbursed', interestRatePct: 24, agreementSigned: true })) // same person
+  await denied(upd({ ...ops2, collection: 'admins' }, { status: 'disbursed', agreementSigned: true })) // no rate
+  await denied(upd({ ...ops2, collection: 'admins' }, { status: 'disbursed', interestRatePct: 24 })) // no agreement
+  await denied(upd({ ...support, collection: 'admins' }, { status: 'disbursed', interestRatePct: 24, agreementSigned: true })) // wrong role
+  await denied(upd({ ...alice, collection: 'users' }, { status: 'disbursed', outstanding: 0 }))
+  assert.equal(await balance(a.id as number), before) // every refusal left the balance alone
+  await upd({ ...ops2, collection: 'admins' }, { status: 'disbursed', interestRatePct: 24, agreementSigned: true })
+  assert.equal(await balance(a.id as number), before + 120_000)
+  const d = await payload.findByID({ collection: 'loan-applications', id: l.id, overrideAccess: true })
+  assert.equal(d.status, 'disbursed'); assert.equal(d.monthlyInstalment, 11_348) // 1,200.00 at 2% a month over 12 months
+  assert.equal(d.totalRepayable, 11_348 * 12); assert.equal(await loanOutstanding(payload, undefined, d.reference!, d.totalRepayable!), 11_348 * 12)
+  await denied(upd({ ...ops1, collection: 'admins' }, { status: 'declined', staffNote: 'x' })) // disbursed loans are final
+  const repay = (amount: number, key: string) => postLoanRepayment(payload, undefined, { accountId: a.id, amount, loanReference: d.reference!, totalRepayable: d.totalRepayable!, idempotencyKey: key })
+  const mid = await balance(a.id as number)
+  await repay(11_348, `rp-${run}-1`); await repay(11_348, `rp-${run}-1`) // same key twice
+  assert.equal(await balance(a.id as number), mid - 11_348)
+  assert.equal(await loanOutstanding(payload, undefined, d.reference!, d.totalRepayable!), 11_348 * 11)
+  await denied(repay(11_348 * 11 + 1, `rp-${run}-2`)) // more than owed
+  await repay(11_348 * 11, `rp-${run}-3`)
+  assert.equal(await loanOutstanding(payload, undefined, d.reference!, d.totalRepayable!), 0)
+  await denied(repay(1, `rp-${run}-4`))
+})
+await check('savings interest is correct, off by default, and cannot be paid twice for a month', async () => {
+  assert.equal(monthlyInterest(100_000, [], 0, 30, 12), Math.floor((100_000 * 30 * 12) / 100 / 365))
+  assert.equal(monthlyInterest(0, [{ at: 5 * 86_400_000, balanceAfter: 100_000 }], 0, 30, 12), Math.floor((100_000 * 25 * 12) / 100 / 365)) // only counts from the day money arrived
+  const acc = await payload.create({ collection: 'accounts', overrideAccess: true, context: { ledger: true }, data: { accountNumber: mkAccountNumber(9), owner: alice.id, status: 'active', type: 'Savings' } as never })
+  await postDeposit(payload, undefined, { accountId: acc.id, amount: 1_000_000, method: 'cash', externalReference: `int-${run}` })
+  const nextMonth = new Date(Date.now() + 33 * 86_400_000)
+  delete process.env.SAVINGS_INTEREST_RATE_PCT
+  assert.equal((await runInterest(payload, nextMonth)).paid, 0); assert.equal(await balance(acc.id as number), 1_000_000)
+  process.env.SAVINGS_INTEREST_RATE_PCT = '12'
+  const first = await runInterest(payload, nextMonth); assert.ok(first.paid >= 1)
+  const after = await balance(acc.id as number); assert.ok(after > 1_000_000)
+  const second = await runInterest(payload, nextMonth); assert.equal(second.paid, 0); assert.equal(await balance(acc.id as number), after)
+  const rows = await payload.find({ collection: 'transactions', overrideAccess: true, where: { and: [{ account: { equals: acc.id } }, { type: { equals: 'interest' } }] } })
+  assert.equal(rows.totalDocs, 1)
+  delete process.env.SAVINGS_INTEREST_RATE_PCT
 })
 await check('ledger is balanced: balances equal the sum of postings', async () => {
   for (const acc of [a, b]) {

@@ -815,7 +815,10 @@ export interface Transaction {
     | 'fee'
     | 'refund'
     | 'reversal'
-    | 'adjustment';
+    | 'adjustment'
+    | 'interest'
+    | 'loan-disbursement'
+    | 'loan-repayment';
   direction: 'credit' | 'debit';
   /**
    * Ngwee (100 ngwee = K1).
@@ -1874,12 +1877,35 @@ export interface LoanApplication {
    */
   monthlyIncome: number;
   details?: string | null;
-  status?: ('submitted' | 'in-review' | 'approved' | 'declined') | null;
+  status?: ('submitted' | 'in-review' | 'approved' | 'declined' | 'disbursed' | 'repaid') | null;
   /**
    * Visible to the customer. Required when approving or declining.
    */
   staffNote?: string | null;
   decidedBy?: (number | null) | Admin;
+  /**
+   * Yearly rate in the signed agreement. Set when paying out.
+   */
+  interestRatePct?: number | null;
+  /**
+   * Tick when the signed loan agreement is on file. Required to pay out.
+   */
+  agreementSigned?: boolean | null;
+  /**
+   * Ngwee. Worked out when paid out.
+   */
+  monthlyInstalment?: number | null;
+  /**
+   * Ngwee. Principal plus interest.
+   */
+  totalRepayable?: number | null;
+  /**
+   * Ngwee still to repay.
+   */
+  outstanding?: number | null;
+  disbursedBy?: (number | null) | Admin;
+  disbursedAt?: string | null;
+  disbursementTransaction?: (number | null) | Transaction;
   decidedAt?: string | null;
   createdBy?:
     | ({
@@ -2912,6 +2938,14 @@ export interface LoanApplicationsSelect<T extends boolean = true> {
   status?: T;
   staffNote?: T;
   decidedBy?: T;
+  interestRatePct?: T;
+  agreementSigned?: T;
+  monthlyInstalment?: T;
+  totalRepayable?: T;
+  outstanding?: T;
+  disbursedBy?: T;
+  disbursedAt?: T;
+  disbursementTransaction?: T;
   decidedAt?: T;
   createdBy?: T;
   updatedBy?: T;

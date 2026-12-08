@@ -10,7 +10,7 @@ export const Transactions: CollectionConfig = {
     { name: 'reference', type: 'text', unique: true, index: true, required: true },
     { name: 'account', type: 'relationship', relationTo: 'accounts', required: true, index: true },
     { name: 'owner', type: 'relationship', relationTo: 'users', required: true, index: true, access: { create: noField, update: noField } },
-    { name: 'type', type: 'select', required: true, options: ['deposit', 'withdrawal', 'transfer-in', 'transfer-out', 'own-transfer-in', 'own-transfer-out', 'payment', 'fee', 'refund', 'reversal', 'adjustment'] },
+    { name: 'type', type: 'select', required: true, options: ['deposit', 'withdrawal', 'transfer-in', 'transfer-out', 'own-transfer-in', 'own-transfer-out', 'payment', 'fee', 'refund', 'reversal', 'adjustment', 'interest', 'loan-disbursement', 'loan-repayment'] },
     { name: 'direction', type: 'select', required: true, options: ['credit', 'debit'] },
     { name: 'amount', type: 'number', required: true, admin: { description: 'Ngwee (100 ngwee = K1).' } },
     { name: 'balanceAfter', type: 'number', required: true },
