@@ -34,7 +34,7 @@ export async function spendingAccount(payload: Payload, user: User, accountNumbe
 }
 
 export const readOperations = ['beneficiaries', 'cards', 'notifications', 'bills', 'schedules', 'loans', 'profile-info', 'confirmation-letter', 'cashouts']
-export const postOperations = ['reset-request', 'reset-confirm', 'open-savings', 'savings-update', 'savings-lock', 'beneficiary-save', 'beneficiary-delete', 'bill-pay', 'loan-apply', 'schedule-create', 'schedule-cancel', 'card-request', 'card-action', 'notifications-read', 'prefs-save', 'address-save', 'contact-change-send', 'contact-change-verify', 'commitment-accept', 'cashout-request', 'cashout-cancel', 'loan-repay', 'proof-of-payment']
+export const postOperations = ['reset-request', 'reset-confirm', 'open-savings', 'savings-update', 'savings-lock', 'beneficiary-save', 'beneficiary-delete', 'bill-pay', 'loan-apply', 'schedule-create', 'schedule-cancel', 'card-request', 'card-action', 'notifications-read', 'prefs-save', 'address-save', 'contact-change-send', 'contact-change-verify', 'commitment-accept', 'cashout-request', 'cashout-cancel', 'loan-repay', 'proof-of-payment', 'account-open']
 
 export async function handleRead(operation: string, payload: Payload, user: User) {
   const own = { owner: { equals: user.id } }
@@ -263,7 +263,7 @@ export async function handlePost(operation: string, request: Request, payload: P
     }
     const mine = await activeAccounts(payload, user)
     if (!mine.some(a => a.type !== 'Savings')) return json({ error: 'Your everyday account must be active before you can open a savings account.' }, 409)
-    if (mine.filter(a => a.type === 'Savings').length >= 5) return json({ error: 'You can have up to 5 savings accounts.' }, 409)
+    if ((await payload.count({ collection: 'accounts', overrideAccess: true, where: { and: [owner, { type: { equals: 'Savings' } }, { status: { not_in: ['closed', 'declined'] } }] } })).totalDocs >= 1) return json({ error: 'You already have a Savings plan. Each customer can have one of each account type.' }, 409)
     const primary = mine[0]
     const created = await payload.create({ collection: 'accounts', overrideAccess: true, depth: 0, context: { ledger: true }, data: { accountNumber: await generateAccountNumber(payload), owner: user.id, application: typeof primary.application === 'number' ? primary.application : undefined, type: 'Savings', status: 'active', activatedAt: new Date().toISOString(), balance: 0, nickname, savingsTarget: target, targetDate } })
     await addNotification(payload, undefined, user.id, 'Savings account opened', `Your savings account “${nickname}” (${created.accountNumber}) is open.`, 'account')
@@ -311,6 +311,26 @@ export async function handlePost(operation: string, request: Request, payload: P
     await payload.create({ collection: 'loan-applications', overrideAccess: true, depth: 0, data: { reference, owner: user.id, account: account.id, amount: amount!, termMonths: term, purpose: purpose as 'other', employment, monthlyIncome: income!, details, status: 'submitted' } })
     await addNotification(payload, undefined, user.id, 'Loan application received', `Application ${reference} for ${formatMoney(amount!)} is with our team. Applying does not guarantee approval.`, 'account')
     return json({ ok: true, reference, message: `Application ${reference} received. We will review it and tell you here and by email.` })
+  }
+  if (operation === 'account-open') {
+    const type = String(body.type)
+    if (type !== 'Everyday' && type !== 'Business') return json({ error: 'Choose Everyday or Business. Open a Savings plan from the Save screen.' }, 400)
+    const errors: Record<string, string> = {}
+    const businessName = text(body.businessName, 120), registrationNumber = text(body.registrationNumber, 30)
+    if (type === 'Business') {
+      if (businessName.length < 2) errors.businessName = 'Enter your business name.'
+      if (!/^[A-Za-z0-9][A-Za-z0-9 /-]{3,29}$/.test(registrationNumber)) errors.registrationNumber = 'Enter the registration number from your registration certificate (4 to 30 letters, numbers, spaces, / or -).'
+      if (Object.keys(errors).length) return json({ error: 'Check the highlighted fields.', errors }, 400)
+    }
+    await confirm(user, body)
+    const all = await payload.find({ collection: 'accounts', overrideAccess: false, user, depth: 0, limit: 10, sort: 'createdAt', where: { and: [{ owner: { equals: user.id } }, { status: { not_in: ['closed', 'declined'] } }] } })
+    const primary = all.docs.find(a => ['approved', 'active'].includes(a.status ?? ''))
+    if (!primary) return json({ error: 'Your first account must be approved before you can open another.' }, 409)
+    if (all.docs.some(a => a.type === type)) return json({ error: `You already have ${type === 'Business' ? 'a Business' : 'an Everyday'} account.` }, 409)
+    if (all.docs.length >= 3) return json({ error: 'You already have three accounts. That is the most we offer.' }, 409)
+    const created = await payload.create({ collection: 'accounts', overrideAccess: true, depth: 0, context: { ledger: true }, data: { accountNumber: await generateAccountNumber(payload), owner: user.id, application: typeof primary.application === 'number' ? primary.application : undefined, type, status: 'pending-approval', openedInApp: true, ...(type === 'Business' ? { businessName, registrationNumber, nickname: businessName.slice(0, 60) } : {}) } })
+    await addNotification(payload, undefined, user.id, `${type} account requested`, `Your ${type.toLowerCase()} account ${created.accountNumber} is with our team. We will tell you here and by email when it is approved.`, 'account')
+    return json({ ok: true, accountNumber: created.accountNumber, message: `${type} account requested. Our team will review it and tell you here and by email.` })
   }
   if (operation === 'proof-of-payment') {
     const reference = text(body.reference, 80)

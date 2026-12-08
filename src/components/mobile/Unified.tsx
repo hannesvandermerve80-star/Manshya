@@ -3,7 +3,7 @@
 import Image from 'next/image'
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import { formatMoney } from '@/lib/money'
-import { api, Banner, secondary } from '../manshya/banking-ui'
+import { api, Banner, Field, PasswordField, primary, secondary } from '../manshya/banking-ui'
 import { accountName, labels, Locked, noFilters, SendCash, SendMoney, Statements, Transactions, Withdraw, type Account, type Data, type Filters } from '../manshya/AccountDashboard'
 import { Beneficiaries, Bills, Cards, ForgotPassword, Loans, Notifications, Savings, Scheduled, Settings } from '../manshya/BankingExtras'
 import CashCode from '../manshya/CashCode'
@@ -157,11 +157,19 @@ export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: str
     const picked = sub ? data.accounts.find(x => x.accountNumber === sub) : null
     const statusText = (st: string) => st === 'active' ? 'Active' : st === 'approved' ? 'Approved' : st === 'pending-approval' ? 'Pending approval' : st.charAt(0).toUpperCase() + st.slice(1)
     const flow = data.cashflow ?? [], maxFlow = Math.max(1, ...flow.flatMap(f => [f.income, f.spending]))
-    if (!picked) body = <div className="page"><PageHead eyebrow="ACCOUNTS" title="Your accounts" text="Choose an account to see its balance, activity and statements." />
+    const held = data.accounts.filter(x => !['closed', 'declined'].includes(x.status)), has = (t: string) => held.some(x => x.type === t)
+    const canOpen = held.some(x => ['approved', 'active'].includes(x.status))
+    const openers: { type: 'Everyday' | 'Savings' | 'Business'; title: string; text: string }[] = [{ type: 'Everyday', title: 'Everyday account', text: 'For daily spending and payments.' }, { type: 'Savings', title: 'Savings plan', text: 'Set a goal and save toward it.' }, { type: 'Business', title: 'Business account', text: 'For your business money.' }]
+    const missing = openers.filter(o => !has(o.type))
+    if (sub?.startsWith('open-')) body = <div className="page"><Back label="Accounts" onClick={() => setSub(null)} /><OpenAccountForm type={sub === 'open-Business' ? 'Business' : 'Everyday'} onDone={refresh} /></div>
+    else if (!picked) body = <div className="page"><PageHead eyebrow="ACCOUNTS" title="Your accounts" text="Choose an account to see its balance, activity and statements." />
       <div className="account-list">{data.accounts.map(x => <button key={x.accountNumber} onClick={() => { choose(x.accountNumber); setSub(x.accountNumber); window.scrollTo({ top: 0 }) }}>
         <span className="account-icon"><Icon name={x.type === 'Savings' ? 'save' : 'accounts'} /></span>
         <span className="account-meta"><strong>{accountName(x)}</strong><small>{x.type} · {x.accountNumber}</small></span>
         <em className={`account-status ${x.status}`}>{statusText(x.status)}</em><Icon name="arrow" /></button>)}</div>
+      <section className="content-card open-card"><div className="section-head"><div><span>{held.length} OF 3 ACCOUNTS</span><h2>Open another account</h2></div></div>
+        {!missing.length ? <p className="one-muted">You have all three: Everyday, Savings plan and Business.</p> : !canOpen ? <p className="one-muted">You can open more accounts once your first account is approved. You can have up to three: Everyday, Savings plan and Business.</p>
+          : <div className="account-list">{missing.map(o => <button key={o.type} onClick={() => o.type === 'Savings' ? go('save') : setSub(`open-${o.type}`)}><span className="account-icon"><Icon name={o.type === 'Savings' ? 'save' : o.type === 'Business' ? 'loans' : 'accounts'} /></span><span className="account-meta"><strong>{o.title}</strong><small>{o.text}</small></span><Icon name="arrow" /></button>)}</div>}</section>
       {flow.some(f => f.income || f.spending) && <section className="content-card activity-card"><div className="section-head"><div><span>ALL YOUR ACCOUNTS</span><h2>Money in and out</h2></div></div>
         <div className="chart-legend"><span><i className="income" />In</span><span><i className="spend" />Out</span></div>
         <div className="bar-chart" role="img" aria-label={`Money in and out for the last ${flow.length} months`}>{flow.map(f => <div key={f.month}><span><i className="income" style={{ height: `${Math.max(2, (f.income / maxFlow) * 100)}%` }} /><i className="spend" style={{ height: `${Math.max(2, (f.spending / maxFlow) * 100)}%` }} /></span><small>{f.month}</small></div>)}</div></section>}
@@ -233,6 +241,25 @@ function Footer({ installEvent, onSignOut }: { installEvent: { prompt: () => Pro
     <button className="app-button secondary" onClick={onSignOut}>Sign out</button>
     <p>Manshya is a digital bank run by VINK Group Pty Ltd and licensed by the Bank of Zambia. Nothing from your account is kept on this phone.</p>
   </div>
+}
+
+function OpenAccountForm({ type, onDone }: { type: 'Everyday' | 'Business'; onDone: () => Promise<void> }) {
+  const [businessName, setBusinessName] = useState(''), [registrationNumber, setRegistrationNumber] = useState(''), [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [fe, setFe] = useState<Record<string, string>>({}), [done, setDone] = useState('')
+  async function submit(e: FormEvent) {
+    e.preventDefault(); setBusy(true); setErr(''); setFe({})
+    try { const r = await api<{ message: string }>('account-open', { type, businessName, registrationNumber, password }); setDone(r.message); setPassword(''); await onDone() }
+    catch (x) { const y = x as Error & { errors?: Record<string, string> }; setErr(y.message); setFe(y.errors ?? {}) } finally { setBusy(false) }
+  }
+  if (done) return <Banner tone="ok">{done}</Banner>
+  return <form onSubmit={submit} noValidate className="content-card one-form-stack">
+    <h2>{type === 'Business' ? 'Open a Business account' : 'Open an Everyday account'}</h2>
+    <p className="one-muted">{type === 'Business' ? 'For your business money. We check your business details before the account is approved, then you make a first deposit to activate it.' : 'For daily spending and payments. Our team approves it, then you make a first deposit to activate it.'}</p>
+    {err && <Banner tone="error">{err}</Banner>}
+    {type === 'Business' && <><Field id="oa-name" label="Business name" value={businessName} onChange={setBusinessName} error={fe.businessName} /><Field id="oa-reg" label="Registration number" hint="From your business registration certificate." value={registrationNumber} onChange={setRegistrationNumber} error={fe.registrationNumber} /></>}
+    <PasswordField id="oa-pw" value={password} onChange={setPassword} error={fe.password} />
+    <button className={primary} disabled={busy || !password || (type === 'Business' && (!businessName || !registrationNumber))}>{busy ? 'Sending…' : 'Request account'}</button>
+  </form>
 }
 
 function HomeScreen({ name, lockable, data, account, unread, go, refresh }: { name: string; lockable: boolean; data: Data; account: Account; unread: number; go: (s: ScreenId, sub?: string | null) => void; refresh: (open?: string) => Promise<void> }) {

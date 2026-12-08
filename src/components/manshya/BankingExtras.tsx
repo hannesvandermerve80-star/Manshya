@@ -8,7 +8,7 @@ export type Beneficiary = { id: number; name: string; kind: 'manshya' | 'bank-ac
 const kindLabel = { manshya: 'Manshya account', 'bank-account': 'Bank account', 'mobile-money': 'Mobile money' }
 const msg = (e: unknown) => e instanceof Error ? e.message : 'Something went wrong. Please try again.'
 const errs = (e: unknown) => e instanceof ApiError ? e.errors : {}
-const accountName = (a: AccountLite) => a.nickname || `${a.type} account`
+const accountName = (a: AccountLite) => a.nickname || (a.type === 'Savings' ? 'Savings plan' : `${a.type} account`)
 
 export function useLoad<T>(operation: string) {
   const [data, setData] = useState<T | null>(null), [error, setError] = useState('')

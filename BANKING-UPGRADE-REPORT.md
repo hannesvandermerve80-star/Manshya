@@ -56,3 +56,8 @@ Both have free tiers that update about once a day. Paid plans update more often;
 - **Repayments:** the customer repays from the Loans screen, confirming their password. The balance owed is worked out from the ledger (total agreed minus repayments posted), a retried tap is ignored, and a payment above the balance owed is refused. The loan becomes "Fully repaid" at zero.
 - **Tests:** 30 security and ledger checks pass, including both of these flows.
 - **Still not built (needs outside accounts):** mobile-money deposits and payouts, card processing, card artwork.
+
+## Up to three accounts
+
+A customer can hold at most three accounts: one Everyday, one Savings plan and one Business account. The limit is enforced on the account record, so no screen or script can go around it, and a closed or declined account frees its slot. Customers with more than one Savings account from before keep them.
+The first account comes from the application. The others are requested inside the app once the first is approved: an Everyday or Business request goes to staff as "pending approval" (Business asks for the business name and registration number, to be checked before approval), then a first deposit activates it. A Savings plan opens straight away from the Save screen once an Everyday or Business account is active.

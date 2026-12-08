@@ -204,7 +204,8 @@ await check('loan payout needs a different staff member, a rate and a signed agr
 await check('savings interest is correct, off by default, and cannot be paid twice for a month', async () => {
   assert.equal(monthlyInterest(100_000, [], 0, 30, 12), Math.floor((100_000 * 30 * 12) / 100 / 365))
   assert.equal(monthlyInterest(0, [{ at: 5 * 86_400_000, balanceAfter: 100_000 }], 0, 30, 12), Math.floor((100_000 * 25 * 12) / 100 / 365)) // only counts from the day money arrived
-  const acc = await payload.create({ collection: 'accounts', overrideAccess: true, context: { ledger: true }, data: { accountNumber: mkAccountNumber(9), owner: alice.id, status: 'active', type: 'Savings' } as never })
+  const eve = await mkUser('eve')
+  const acc = await payload.create({ collection: 'accounts', overrideAccess: true, context: { ledger: true }, data: { accountNumber: mkAccountNumber(9), owner: eve.id, status: 'active', type: 'Savings' } as never })
   await postDeposit(payload, undefined, { accountId: acc.id, amount: 1_000_000, method: 'cash', externalReference: `int-${run}` })
   const nextMonth = new Date(Date.now() + 33 * 86_400_000)
   delete process.env.SAVINGS_INTEREST_RATE_PCT
@@ -216,6 +217,17 @@ await check('savings interest is correct, off by default, and cannot be paid twi
   const rows = await payload.find({ collection: 'transactions', overrideAccess: true, where: { and: [{ account: { equals: acc.id } }, { type: { equals: 'interest' } }] } })
   assert.equal(rows.totalDocs, 1)
   delete process.env.SAVINGS_INTEREST_RATE_PCT
+})
+await check('a customer can hold one Everyday, one Savings plan and one Business account, and no more', async () => {
+  const dana = await mkUser('dana')
+  const open = (type: string, n: number, status = 'approved') => payload.create({ collection: 'accounts', overrideAccess: true, context: { ledger: true }, data: { accountNumber: mkAccountNumber(n), owner: dana.id, status, type } as never })
+  const e = await open('Everyday', 20); await open('Savings', 21); await open('Business', 22)
+  await denied(open('Everyday', 23)); await denied(open('Savings', 24)); await denied(open('Business', 25))
+  await denied(payload.create({ collection: 'accounts', ...as({ ...dana, collection: 'users' }), data: { accountNumber: mkAccountNumber(26), owner: dana.id, type: 'Business' } as never })) // customers cannot create accounts themselves
+  await payload.update({ collection: 'accounts', id: e.id, overrideAccess: true, context: { ledger: true }, data: { status: 'closed' } as never })
+  await open('Everyday', 27, 'pending-approval') // closing frees the slot
+  const held = await payload.count({ collection: 'accounts', overrideAccess: true, where: { and: [{ owner: { equals: dana.id } }, { status: { not_in: ['closed', 'declined'] } }] } })
+  assert.equal(held.totalDocs, 3)
 })
 await check('ledger is balanced: balances equal the sum of postings', async () => {
   for (const acc of [a, b]) {

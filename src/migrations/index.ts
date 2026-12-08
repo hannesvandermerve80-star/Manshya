@@ -15,6 +15,7 @@ import * as migration_20261206_081109_scheduled_transfers from './20261206_08110
 import * as migration_20261206_081309_account_lock from './20261206_081309_account_lock';
 import * as migration_20261206_081356_loan_applications from './20261206_081356_loan_applications';
 import * as migration_20261207_215654_loans_interest from './20261207_215654_loans_interest';
+import * as migration_20261208_060725_accounts_three_types from './20261208_060725_accounts_three_types';
 
 export const migrations = [
   {
@@ -100,6 +101,11 @@ export const migrations = [
   {
     up: migration_20261207_215654_loans_interest.up,
     down: migration_20261207_215654_loans_interest.down,
-    name: '20261207_215654_loans_interest'
+    name: '20261207_215654_loans_interest',
+  },
+  {
+    up: migration_20261208_060725_accounts_three_types.up,
+    down: migration_20261208_060725_accounts_three_types.down,
+    name: '20261208_060725_accounts_three_types'
   },
 ];

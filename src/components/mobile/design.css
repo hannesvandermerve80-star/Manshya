@@ -3143,3 +3143,10 @@
 
 .one-doc-buttons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
 .one-doc-buttons .app-button { flex: 1 1 140px; justify-content: center; }
+.one-form-stack { display: grid; gap: 14px; }
+.one-form-stack h2 { font-size: 18px; margin: 0; }
+
+.open-card { padding: 18px; }
+.open-card .account-list { margin: 14px 0 0; }
+.open-card .account-list > button { box-shadow: none; background: var(--surface-soft); }
+.open-card .one-muted { margin: 10px 0 0; }

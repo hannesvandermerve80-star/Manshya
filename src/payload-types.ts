@@ -744,6 +744,15 @@ export interface Account {
   owner: number | User;
   application?: (number | null) | Application;
   type?: ('Everyday' | 'Savings' | 'Business') | null;
+  /**
+   * Requested from inside the app after the first account. Check the customer’s details before approving.
+   */
+  openedInApp?: boolean | null;
+  businessName?: string | null;
+  /**
+   * Company registration number given by the customer. Check it against the registry before approving.
+   */
+  registrationNumber?: string | null;
   nickname?: string | null;
   /**
    * Set by the customer (fixed deposit). Money cannot leave this account before this date. It can be extended but never shortened.
@@ -2410,6 +2419,9 @@ export interface AccountsSelect<T extends boolean = true> {
   owner?: T;
   application?: T;
   type?: T;
+  openedInApp?: T;
+  businessName?: T;
+  registrationNumber?: T;
   nickname?: T;
   lockedUntil?: T;
   savingsTarget?: T;
