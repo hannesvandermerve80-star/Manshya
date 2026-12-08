@@ -101,7 +101,7 @@ export default function AccountDashboard() {
   </div>
 }
 
-export function Transactions({ data, filters, setFilters, page, setPage }: { data: Data; filters: Filters; setFilters: (f: Filters) => void; page: number; setPage: (n: number) => void }) {
+export function Transactions({ data, filters, setFilters, page, setPage, onProof }: { data: Data; filters: Filters; setFilters: (f: Filters) => void; page: number; setPage: (n: number) => void; onProof?: (reference: string) => void }) {
   const [draft, setDraft] = useState(filters), set = (k: keyof Filters) => (v: string) => setDraft({ ...draft, [k]: v })
   const apply = (e: FormEvent) => { e.preventDefault(); setFilters(draft) }
   const filtered = Object.values(filters).some(Boolean)
@@ -116,13 +116,13 @@ export function Transactions({ data, filters, setFilters, page, setPage }: { dat
       <Field id="f-max" label={<span className="text-xs">Max (K)</span>} value={draft.max} onChange={set('max')} inputMode="decimal" />
       <div className="flex gap-2 sm:col-span-3 lg:col-span-6"><button className={secondary}>Apply filters</button>{filtered && <button type="button" className={secondary} onClick={() => { setDraft(noFilters); setFilters(noFilters) }}>Clear</button>}</div>
     </form>
-    {!data.transactions.length ? <p className="mt-6 text-sm text-[var(--muted)]">{filtered ? 'No transactions match these filters.' : 'No transactions yet.'}</p> : <ul className="mt-4 divide-y divide-[var(--line)]">{data.transactions.map(t => <li key={t.id} className="flex flex-wrap items-center justify-between gap-3 py-4"><div className="min-w-0"><p className="font-medium break-words">{t.narrative}</p><p className="text-xs text-[var(--muted)]">{labels[t.type] ?? t.type} · {t.reference} · {when(t.createdAt)}{t.counterpartyName ? ` · ${t.counterpartyName}` : ''}</p></div><div className="text-end"><p className={`font-semibold ${t.direction === 'credit' ? 'text-[var(--green)]' : ''}`}>{t.direction === 'credit' ? '+' : '−'}{formatMoney(t.amount)}</p><p className="text-xs text-[var(--muted)]">Balance {formatMoney(t.balanceAfter)}</p></div></li>)}</ul>}
+    {!data.transactions.length ? <p className="mt-6 text-sm text-[var(--muted)]">{filtered ? 'No transactions match these filters.' : 'No transactions yet.'}</p> : <ul className="mt-4 divide-y divide-[var(--line)]">{data.transactions.map(t => <li key={t.id} className="flex flex-wrap items-center justify-between gap-3 py-4"><div className="min-w-0"><p className="font-medium break-words">{t.narrative}</p><p className="text-xs text-[var(--muted)]">{labels[t.type] ?? t.type} · {t.reference} · {when(t.createdAt)}{t.counterpartyName ? ` · ${t.counterpartyName}` : ''}</p></div><div className="text-end"><p className={`font-semibold ${t.direction === 'credit' ? 'text-[var(--green)]' : ''}`}>{t.direction === 'credit' ? '+' : '−'}{formatMoney(t.amount)}</p><p className="text-xs text-[var(--muted)]">Balance {formatMoney(t.balanceAfter)}</p>{onProof && t.direction === 'debit' && ['transfer-out', 'own-transfer-out', 'payment', 'withdrawal', 'loan-repayment'].includes(t.type) && <button type="button" className="mt-1 text-xs font-semibold text-[var(--accent-ink,#0B1F3A)] underline" onClick={() => onProof(t.reference)}>Proof of payment</button>}</div></li>)}</ul>}
     {data.totalPages > 1 && <div className="mt-5 flex items-center justify-between"><button className={secondary} disabled={page <= 1} onClick={() => setPage(page - 1)}>← Newer</button><span className="text-sm text-[var(--muted)]">Page {page} of {data.totalPages}</span><button className={secondary} disabled={page >= data.totalPages} onClick={() => setPage(page + 1)}>Older →</button></div>}
   </div>
 }
 
 type Target = { key: string; label: string; number?: string; name?: string; external?: Beneficiary }
-export function SendMoney({ data, account, onDone }: { data: Data; account: Account; onDone: () => Promise<void> }) {
+export function SendMoney({ data, account, onDone, onPaid }: { data: Data; account: Account; onDone: () => Promise<void>; onPaid?: (reference: string) => void }) {
   const [bens, setBens] = useState<Beneficiary[]>([]), [choice, setChoice] = useState('number'), [to, setTo] = useState(''), [name, setName] = useState(''), [amount, setAmount] = useState(''), [narrative, setNarrative] = useState(''), [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [errors, setErrors] = useState<Record<string, string>>({}), [done, setDone] = useState(''), [key, setKey] = useState(() => crypto.randomUUID())
   useEffect(() => { api<{ beneficiaries: Beneficiary[] }>('beneficiaries').then(r => setBens(r.beneficiaries)).catch(() => setBens([])) }, [])
@@ -141,7 +141,7 @@ export function SendMoney({ data, account, onDone }: { data: Data; account: Acco
     e.preventDefault(); setBusy(true); setError(''); setErrors({})
     try {
       if (external) { const r = await api<{ message: string }>('withdraw', { fromAccountNumber: account.accountNumber, amount, payoutMethod: external.kind, payoutDetails: external.details, password }); setDone(r.message) }
-      else { const r = await api<{ message: string }>('transfer', { fromAccountNumber: account.accountNumber, toAccountNumber: dest, amount, narrative, password, idempotencyKey: key }); setDone(r.message) }
+      else { const r = await api<{ message: string; reference?: string }>('transfer', { fromAccountNumber: account.accountNumber, toAccountNumber: dest, amount, narrative, password, idempotencyKey: key }); setDone(r.message); if (r.reference) onPaid?.(r.reference) }
       setTo(''); setName(''); setAmount(''); setNarrative(''); setPassword(''); setKey(crypto.randomUUID()); await onDone()
     } catch (er) { setError(er instanceof Error ? er.message : 'Transfer failed.'); setErrors((er as { errors?: Record<string, string> }).errors ?? {}) } finally { setBusy(false) }
   }

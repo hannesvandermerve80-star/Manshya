@@ -34,7 +34,7 @@ export async function spendingAccount(payload: Payload, user: User, accountNumbe
 }
 
 export const readOperations = ['beneficiaries', 'cards', 'notifications', 'bills', 'schedules', 'loans', 'profile-info', 'confirmation-letter', 'cashouts']
-export const postOperations = ['reset-request', 'reset-confirm', 'open-savings', 'savings-update', 'savings-lock', 'beneficiary-save', 'beneficiary-delete', 'bill-pay', 'loan-apply', 'schedule-create', 'schedule-cancel', 'card-request', 'card-action', 'notifications-read', 'prefs-save', 'address-save', 'contact-change-send', 'contact-change-verify', 'commitment-accept', 'cashout-request', 'cashout-cancel', 'loan-repay']
+export const postOperations = ['reset-request', 'reset-confirm', 'open-savings', 'savings-update', 'savings-lock', 'beneficiary-save', 'beneficiary-delete', 'bill-pay', 'loan-apply', 'schedule-create', 'schedule-cancel', 'card-request', 'card-action', 'notifications-read', 'prefs-save', 'address-save', 'contact-change-send', 'contact-change-verify', 'commitment-accept', 'cashout-request', 'cashout-cancel', 'loan-repay', 'proof-of-payment']
 
 export async function handleRead(operation: string, payload: Payload, user: User) {
   const own = { owner: { equals: user.id } }
@@ -311,6 +311,15 @@ export async function handlePost(operation: string, request: Request, payload: P
     await payload.create({ collection: 'loan-applications', overrideAccess: true, depth: 0, data: { reference, owner: user.id, account: account.id, amount: amount!, termMonths: term, purpose: purpose as 'other', employment, monthlyIncome: income!, details, status: 'submitted' } })
     await addNotification(payload, undefined, user.id, 'Loan application received', `Application ${reference} for ${formatMoney(amount!)} is with our team. Applying does not guarantee approval.`, 'account')
     return json({ ok: true, reference, message: `Application ${reference} received. We will review it and tell you here and by email.` })
+  }
+  if (operation === 'proof-of-payment') {
+    const reference = text(body.reference, 80)
+    const found = await payload.find({ collection: 'transactions', overrideAccess: false, user, depth: 0, limit: 1, where: { and: [{ owner: { equals: user.id } }, { reference: { equals: reference } }, { direction: { equals: 'debit' } }, { type: { in: ['transfer-out', 'own-transfer-out', 'payment', 'withdrawal', 'loan-repayment'] } }] } })
+    const t = found.docs[0]
+    const account = t ? await payload.findByID({ collection: 'accounts', id: typeof t.account === 'object' ? t.account.id : t.account, overrideAccess: false, user, depth: 0 }).catch(() => null) : null
+    if (!t || !account) return json({ error: 'No payment found with that reference.' }, 404)
+    const kinds: Record<string, string> = { 'transfer-out': 'Transfer to another Manshya account', 'own-transfer-out': 'Transfer between your own accounts', payment: 'Payment', withdrawal: 'Withdrawal', 'loan-repayment': 'Loan repayment' }
+    return json({ proof: { reference: t.reference, issuedAt: new Date().toISOString(), paidAt: t.createdAt, amount: t.amount, kind: kinds[t.type] ?? t.type, fromHolder: user.name, fromAccount: account.accountNumber, toName: t.counterpartyName ?? null, toAccount: t.counterpartyAccount ?? null, narrative: t.narrative, currency: account.currency ?? 'ZMW' } })
   }
   if (operation === 'loan-repay') {
     requireBankingLive()

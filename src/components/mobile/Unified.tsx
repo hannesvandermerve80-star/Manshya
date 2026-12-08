@@ -9,6 +9,7 @@ import { Beneficiaries, Bills, Cards, ForgotPassword, Loans, Notifications, Savi
 import CashCode from '../manshya/CashCode'
 import CommitmentPanel from '../manshya/CommitmentPanel'
 import ConfirmationLetter from '../manshya/ConfirmationLetter'
+import ProofOfPayment from '../manshya/ProofOfPayment'
 import SupportForm from '../manshya/SupportForm'
 import { Converter, QuoteForm, RateBoard } from '../manshya/FxExchange'
 import { AppSecurity } from '../manshya/app-security'
@@ -100,7 +101,7 @@ function Tiles({ items, onPick }: { items: [string, string, string, IconName][];
 export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: string; lockable: boolean; onLockChanged: () => void; onSignOut: () => void }) {
   const [screen, setScreen] = useState<ScreenId>('home'), [sub, setSub] = useState<string | null>(null)
   const [data, setData] = useState<Data | null>(null), [error, setError] = useState('')
-  const [filters, setFilters] = useState<Filters>(noFilters), [page, setPage] = useState(1), [current, setCurrent] = useState(''), [unread, setUnread] = useState(0)
+  const [filters, setFilters] = useState<Filters>(noFilters), [page, setPage] = useState(1), [proof, setProof] = useState<string | null>(null), [doc, setDoc] = useState<'statement' | 'letter' | null>(null), [current, setCurrent] = useState(''), [unread, setUnread] = useState(0)
   const [installEvent, setInstallEvent] = useState<{ prompt: () => Promise<void> } | null>(null), [collapsed, setCollapsed] = useState(false)
   const { theme, setTheme } = useContext(ThemeContext)
 
@@ -117,6 +118,7 @@ export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: str
     const h = (e: Event) => { e.preventDefault(); setInstallEvent(e as unknown as { prompt: () => Promise<void> }) }
     window.addEventListener('beforeinstallprompt', h); return () => window.removeEventListener('beforeinstallprompt', h)
   }, [])
+  useEffect(() => { setProof(null); setDoc(null) }, [screen, sub, current])
   const go = (s: ScreenId, sb: string | null = null) => { setScreen(s); setSub(sb); window.scrollTo({ top: 0 }) }
   const refresh = async (open?: string) => { if (open) { setCurrent(open); setPage(1); setFilters(noFilters) } else await load(); void loadUnread() }
   const choose = (n: string) => { setCurrent(n); setPage(1); setFilters(noFilters) }
@@ -144,7 +146,7 @@ export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: str
   else if (screen === 'transact') {
     const items: [string, string, string, IconName][] = [['send', 'Send money', 'To a Manshya account, a saved person or your own accounts', 'send'], ['cash', 'Send cash', 'Anyone with a mobile number can collect it', 'cash'], ['code', 'Cash code', 'Withdraw cash without a card', 'scan'], ['withdraw', 'Withdraw', 'To a bank account or mobile money', 'receive'], ['scheduled', 'Scheduled', 'Once, weekly or monthly transfers', 'calendar'], ['receive', 'Receive money', 'Your account details to share', 'receipt']]
     body = <div className="page">{sub ? <><Back label="Transact" onClick={() => setSub(null)} /><div className="one-form">{
-      sub === 'send' ? gate(<SendMoney data={data} account={account as Account} onDone={refresh} />)
+      sub === 'send' ? gate(<><SendMoney data={data} account={account as Account} onDone={refresh} onPaid={setProof} />{proof && <ProofOfPayment reference={proof} onClose={() => setProof(null)} />}</>)
       : sub === 'cash' ? everyday(<SendCash account={account as Account} onDone={refresh} />)
       : sub === 'code' ? everyday(<CashCode accountNumber={account.accountNumber} onDone={refresh} />)
       : sub === 'withdraw' ? everyday(<Withdraw data={data} account={account as Account} onDone={refresh} />)
@@ -168,7 +170,11 @@ export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: str
     else body = <div className="page"><Back label="Accounts" onClick={() => setSub(null)} />
       <div className="content-card one-balance"><small>{accountName(account).toUpperCase()} · ZMW</small><strong>{money(account.balance)}</strong><span>Account <b>{account.accountNumber}</b> · {statusText(account.status)}</span>
         <div className="one-balance-actions"><button className="app-button primary" onClick={() => go('transact', 'send')}><Icon name="send" size={16} /> Send money</button><button className="app-button secondary" onClick={() => go('transact', 'receive')}><Icon name="receive" size={16} /> Receive</button></div></div>
-      <div className="one-form"><Transactions data={data} filters={filters} setFilters={f => { setFilters(f); setPage(1) }} page={page} setPage={setPage} /><Statements account={account as Account} /><ConfirmationLetter /></div></div>
+      <section className="content-card"><div className="section-head"><div><span>DOCUMENTS</span><h2>Get a document</h2></div></div>
+        <div className="one-doc-buttons"><button className={`app-button ${doc === 'statement' ? 'primary' : 'secondary'}`} aria-pressed={doc === 'statement'} onClick={() => { setProof(null); setDoc(doc === 'statement' ? null : 'statement') }}>Bank statement</button><button className={`app-button ${doc === 'letter' ? 'primary' : 'secondary'}`} aria-pressed={doc === 'letter'} onClick={() => { setProof(null); setDoc(doc === 'letter' ? null : 'letter') }}>Proof of account</button></div>
+        <p className="one-muted">For a proof of payment, choose “Proof of payment” on a payment in your transactions below.</p></section>
+      <div className="one-form">{doc === 'statement' && <Statements account={account as Account} />}{doc === 'letter' && <ConfirmationLetter />}{proof && <ProofOfPayment reference={proof} onClose={() => setProof(null)} />}
+        <Transactions data={data} filters={filters} setFilters={f => { setFilters(f); setPage(1) }} page={page} setPage={setPage} onProof={ref => { setDoc(null); setProof(ref); window.scrollTo({ top: 0, behavior: 'smooth' }) }} /></div></div>
   } else if (screen === 'cards') body = <div className="page"><PageHead eyebrow="CARDS" title="Cards" text="Request and manage your Visa or Mastercard debit card." /><div className="one-form">{gate(<Cards account={account} />)}</div></div>
   else if (screen === 'save') body = <div className="page"><PageHead eyebrow="SAVE" title="Savings and fixed deposits" text="Set a goal, move money in and out of your own accounts, or lock a savings account until a date." /><div className="one-form">{gate(<Savings accounts={data.accounts} onDone={refresh} />)}</div></div>
   else if (screen === 'loans') body = <div className="page"><PageHead eyebrow="BORROW" title="Loans" text="Apply online. Our team reviews every application and shows the full cost in writing before you accept." /><div className="one-form">{savings ? <Banner>Apply from your everyday account. Switch accounts first.</Banner> : gate(<Loans account={account} />)}</div></div>
