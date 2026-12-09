@@ -292,3 +292,11 @@ h1, h2, h3 { text-wrap: balance; }
 p, li { text-wrap: pretty; }
 html { scroll-padding-top: 120px; -webkit-text-size-adjust: 100%; text-rendering: optimizeLegibility; }
 ::selection { background: #14C38E55; }
+
+/* Premium polish: calmer rhythm, larger display type, soft depth */
+@layer base {
+  h2 { letter-spacing: -0.035em; line-height: 1.1; }
+}
+.mx-hero-bg { box-shadow: inset 0 -80px 80px -80px rgba(11,31,58,.08); }
+.eyebrow { letter-spacing: .14em; font-size: 13px; }
+@media (min-width: 1024px) { .section { padding-block: 96px; } }
