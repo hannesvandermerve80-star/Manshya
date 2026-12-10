@@ -1,3 +1,6 @@
+import { ATMs } from './collections/ATMs'
+import { ATMTransactions } from './collections/ATMTransactions'
+import { ATMSessions } from './collections/ATMSessions'
 import fs from 'fs'
 import path from 'path'
 import { buildFigmaConfig } from '@payloadcms/figma'
@@ -83,7 +86,7 @@ const baseConfig: Omit<Config, 'db' | 'editor' | 'secret'> = {
     fallbackLanguage: 'en',
     supportedLanguages: { 'en': adminLanguage },
   },
-  collections: [Admins, Media, Folders, Tags, Users, Applications, ApplicationDocuments, SupportRequests, OtpChallenges, Accounts, Transactions, Deposits, CommitmentFees, WithdrawalRequests, Notifications, Beneficiaries, BillPayments, Cards, CashOutCodes, Leaders, WhatsappSessions, PushSubscriptions, ...careersCollections, Adjustments, RiskFlags, ScheduledTransfers, LoanApplications],
+  collections: [Admins, Media, Folders, Tags, Users, Applications, ApplicationDocuments, SupportRequests, OtpChallenges, Accounts, Transactions, Deposits, CommitmentFees, WithdrawalRequests, Notifications, Beneficiaries, BillPayments, Cards, CashOutCodes, ATMs, ATMTransactions, ATMSessions, Leaders, WhatsappSessions, PushSubscriptions, ...careersCollections, Adjustments, RiskFlags, ScheduledTransfers, LoanApplications],
   onInit: async payload => {
     await seedDraftVacancies(payload)
     await openAllIfRequested(payload)

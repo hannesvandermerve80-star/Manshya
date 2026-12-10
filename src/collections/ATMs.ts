@@ -1,0 +1,46 @@
+import { APIError, type CollectionConfig } from 'payload'
+import { hasRole, noField } from './banking-access'
+import { atmHash } from '../lib/atm'
+
+/**
+ * A Manshya ATM terminal. The customer screen runs at /atm on the terminal. Staff register the terminal here, load its
+ * cash, and set its key once. The terminal key is never stored: only a keyed hash is kept.
+ */
+export const ATMs: CollectionConfig = {
+  slug: 'atms',
+  admin: { group: 'ATM network', useAsTitle: 'terminalId', defaultColumns: ['terminalId', 'displayName', 'status', 'lastHeartbeatAt'] },
+  access: { create: hasRole('operations'), read: hasRole('operations', 'teller', 'compliance', 'support'), update: hasRole('operations', 'teller'), delete: () => false },
+  hooks: {
+    beforeChange: [({ data, originalDoc, req }) => {
+      const key = typeof data.newTerminalKey === 'string' ? data.newTerminalKey.trim() : ''
+      delete data.newTerminalKey
+      if (key) {
+        if (key.length < 32) throw new APIError('The terminal key must be at least 32 characters. Generate one with: openssl rand -hex 24', 400)
+        data.keyHash = atmHash(req.payload, 'key', key)
+      }
+      if (!originalDoc && !data.keyHash) throw new APIError('Set a terminal key (at least 32 characters) so this terminal can connect.', 400)
+      return data
+    }],
+  },
+  fields: [
+    { name: 'terminalId', type: 'text', required: true, unique: true, index: true, maxLength: 24, admin: { description: 'Printed on the machine, for example MAN-0001.' } },
+    { name: 'displayName', type: 'text', required: true, maxLength: 80, admin: { description: 'Shown to customers when they approve a session in the app.' } },
+    { name: 'status', type: 'select', required: true, defaultValue: 'commissioning', index: true, options: ['commissioning', 'online', 'degraded', 'offline', 'maintenance', 'retired'] },
+    { name: 'location', type: 'group', fields: [
+      { name: 'address', type: 'text', required: true }, { name: 'city', type: 'text', required: true },
+      { name: 'siteType', type: 'select', options: ['branch', 'mall', 'retail', 'airport', 'standalone'] },
+    ] },
+    { name: 'acceptsDeposits', type: 'checkbox', defaultValue: false, admin: { description: 'Tick only if the machine has a certified note acceptor.' } },
+    { name: 'cash', type: 'group', admin: { description: 'Notes loaded in the cassettes. Update this whenever cash is loaded or removed. The machine counts down as it pays out.' }, fields: [
+      { name: 'notes20', type: 'number', defaultValue: 0, min: 0, label: 'K20 notes' },
+      { name: 'notes50', type: 'number', defaultValue: 0, min: 0, label: 'K50 notes' },
+      { name: 'notes100', type: 'number', defaultValue: 0, min: 0, label: 'K100 notes' },
+    ] },
+    { name: 'newTerminalKey', type: 'text', virtual: true, admin: { description: 'Write only. Paste a new random key (at least 32 characters) to connect or re-key this terminal. It is hashed and then discarded, so keep a copy for the terminal.' } },
+    { name: 'keyHash', type: 'text', index: true, access: { read: noField, create: noField, update: noField }, admin: { hidden: true } },
+    { name: 'failedCodeAttempts', type: 'number', defaultValue: 0, admin: { readOnly: true, position: 'sidebar' } },
+    { name: 'codeLockedUntil', type: 'date', admin: { readOnly: true, position: 'sidebar' } },
+    { name: 'lastHeartbeatAt', type: 'date', admin: { readOnly: true, position: 'sidebar' } },
+    { name: 'applicationVersion', type: 'text', admin: { readOnly: true, position: 'sidebar' } },
+  ],
+}

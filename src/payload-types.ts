@@ -176,6 +176,9 @@ export interface Config {
     'bill-payments': BillPayment;
     cards: Card;
     'cash-out-codes': CashOutCode;
+    atms: Atm;
+    'atm-transactions': AtmTransaction;
+    'atm-sessions': AtmSession;
     leaders: Leader;
     'whatsapp-sessions': WhatsappSession;
     'push-subscriptions': PushSubscription;
@@ -214,6 +217,9 @@ export interface Config {
     'bill-payments': BillPaymentsSelect<false> | BillPaymentsSelect<true>;
     cards: CardsSelect<false> | CardsSelect<true>;
     'cash-out-codes': CashOutCodesSelect<false> | CashOutCodesSelect<true>;
+    atms: AtmsSelect<false> | AtmsSelect<true>;
+    'atm-transactions': AtmTransactionsSelect<false> | AtmTransactionsSelect<true>;
+    'atm-sessions': AtmSessionsSelect<false> | AtmSessionsSelect<true>;
     leaders: LeadersSelect<false> | LeadersSelect<true>;
     'whatsapp-sessions': WhatsappSessionsSelect<false> | WhatsappSessionsSelect<true>;
     'push-subscriptions': PushSubscriptionsSelect<false> | PushSubscriptionsSelect<true>;
@@ -1208,6 +1214,155 @@ export interface CashOutCode {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "atms".
+ */
+export interface Atm {
+  id: number;
+  /**
+   * Printed on the machine, for example MAN-0001.
+   */
+  terminalId: string;
+  /**
+   * Shown to customers when they approve a session in the app.
+   */
+  displayName: string;
+  status: 'commissioning' | 'online' | 'degraded' | 'offline' | 'maintenance' | 'retired';
+  location: {
+    address: string;
+    city: string;
+    siteType?: ('branch' | 'mall' | 'retail' | 'airport' | 'standalone') | null;
+  };
+  /**
+   * Tick only if the machine has a certified note acceptor.
+   */
+  acceptsDeposits?: boolean | null;
+  /**
+   * Notes loaded in the cassettes. Update this whenever cash is loaded or removed. The machine counts down as it pays out.
+   */
+  cash?: {
+    notes20?: number | null;
+    notes50?: number | null;
+    notes100?: number | null;
+  };
+  /**
+   * Write only. Paste a new random key (at least 32 characters) to connect or re-key this terminal. It is hashed and then discarded, so keep a copy for the terminal.
+   */
+  newTerminalKey?: string | null;
+  keyHash?: string | null;
+  failedCodeAttempts?: number | null;
+  codeLockedUntil?: string | null;
+  lastHeartbeatAt?: string | null;
+  applicationVersion?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "atm-transactions".
+ */
+export interface AtmTransaction {
+  id: number;
+  reference: string;
+  terminal: number | Atm;
+  type: 'withdrawal' | 'cash-code' | 'deposit' | 'transfer';
+  status: 'authorized' | 'completed' | 'declined' | 'unconfirmed' | 'reversed';
+  account?: (number | null) | Account;
+  owner?: (number | null) | User;
+  /**
+   * Ngwee (100 ngwee = K1).
+   */
+  amount?: number | null;
+  amountKwacha?: string | null;
+  /**
+   * Notes paid out or accepted, by denomination.
+   */
+  notes?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  ledgerReference?: string | null;
+  note?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "atm-sessions".
+ */
+export interface AtmSession {
+  id: number;
+  codeHash: string;
+  tokenHash?: string | null;
+  terminal: number | Atm;
+  status: 'pending' | 'approved' | 'active' | 'ended' | 'expired';
+  owner?: (number | null) | User;
+  account?: (number | null) | Account;
+  expiresAt: string;
+  approvedAt?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "leaders".
  */
 export interface Leader {
@@ -2043,6 +2198,18 @@ export interface PayloadLockedDocument {
         value: number | CashOutCode;
       } | null)
     | ({
+        relationTo: 'atms';
+        value: number | Atm;
+      } | null)
+    | ({
+        relationTo: 'atm-transactions';
+        value: number | AtmTransaction;
+      } | null)
+    | ({
+        relationTo: 'atm-sessions';
+        value: number | AtmSession;
+      } | null)
+    | ({
         relationTo: 'leaders';
         value: number | Leader;
       } | null)
@@ -2626,6 +2793,79 @@ export interface CashOutCodesSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "atms_select".
+ */
+export interface AtmsSelect<T extends boolean = true> {
+  terminalId?: T;
+  displayName?: T;
+  status?: T;
+  location?:
+    | T
+    | {
+        address?: T;
+        city?: T;
+        siteType?: T;
+      };
+  acceptsDeposits?: T;
+  cash?:
+    | T
+    | {
+        notes20?: T;
+        notes50?: T;
+        notes100?: T;
+      };
+  newTerminalKey?: T;
+  keyHash?: T;
+  failedCodeAttempts?: T;
+  codeLockedUntil?: T;
+  lastHeartbeatAt?: T;
+  applicationVersion?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "atm-transactions_select".
+ */
+export interface AtmTransactionsSelect<T extends boolean = true> {
+  reference?: T;
+  terminal?: T;
+  type?: T;
+  status?: T;
+  account?: T;
+  owner?: T;
+  amount?: T;
+  amountKwacha?: T;
+  notes?: T;
+  ledgerReference?: T;
+  note?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "atm-sessions_select".
+ */
+export interface AtmSessionsSelect<T extends boolean = true> {
+  codeHash?: T;
+  tokenHash?: T;
+  terminal?: T;
+  status?: T;
+  owner?: T;
+  account?: T;
+  expiresAt?: T;
+  approvedAt?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "leaders_select".
  */
 export interface LeadersSelect<T extends boolean = true> {
@@ -3073,6 +3313,9 @@ export interface CollectionQueryWidget {
       | 'bill-payments'
       | 'cards'
       | 'cash-out-codes'
+      | 'atms'
+      | 'atm-transactions'
+      | 'atm-sessions'
       | 'leaders'
       | 'vacancies'
       | 'job-applications'
@@ -3123,6 +3366,9 @@ export interface ActivityWidget {
           | 'bill-payments'
           | 'cards'
           | 'cash-out-codes'
+          | 'atms'
+          | 'atm-transactions'
+          | 'atm-sessions'
           | 'leaders'
           | 'vacancies'
           | 'job-applications'

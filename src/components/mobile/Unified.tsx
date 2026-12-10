@@ -1,5 +1,6 @@
 'use client'
 
+import { AtmApprove } from '../manshya/AtmApprove'
 import { PayQr } from '../manshya/ScanPay'
 import Image from 'next/image'
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
@@ -147,10 +148,11 @@ export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: str
   else if (screen === 'home') body = <HomeScreen name={name} lockable={lockable} data={data} account={account} unread={unread} go={go} refresh={refresh} />
   else if (!opened) body = <div className="page"><Banner>This area opens when your account is approved. You will get an email and a message here.</Banner></div>
   else if (screen === 'transact') {
-    const items: [string, string, string, IconName][] = [['send', 'Send money', 'To a Manshya account, a saved person or your own accounts', 'send'], ['cash', 'Send cash', 'Anyone with a mobile number can collect it', 'cash'], ['code', 'Cash code', 'Withdraw cash without a card', 'scan'], ['withdraw', 'Withdraw', 'To a bank account or mobile money', 'receive'], ['scheduled', 'Scheduled', 'Once, weekly or monthly transfers', 'calendar'], ['receive', 'Receive money', 'Your account details to share', 'receipt']]
+    const items: [string, string, string, IconName][] = [['send', 'Send money', 'To a Manshya account, a saved person or your own accounts', 'send'], ['cash', 'Send cash', 'Anyone with a mobile number can collect it', 'cash'], ['atm', 'Use an ATM', 'Scan the ATM screen. No card needed', 'scan'], ['code', 'Cash code', 'Withdraw cash without a card', 'scan'], ['withdraw', 'Withdraw', 'To a bank account or mobile money', 'receive'], ['scheduled', 'Scheduled', 'Once, weekly or monthly transfers', 'calendar'], ['receive', 'Receive money', 'Your account details to share', 'receipt']]
     body = <div className="page">{sub ? <><Back label="Transact" onClick={() => setSub(null)} /><div className="one-form">{
       sub === 'send' ? gate(<><SendMoney data={data} account={account as Account} onDone={refresh} onPaid={setProof} />{proof && <ProofOfPayment reference={proof} onClose={() => setProof(null)} />}</>)
       : sub === 'cash' ? everyday(<SendCash account={account as Account} onDone={refresh} />)
+      : sub === 'atm' ? everyday(<AtmApprove accountNumber={account.accountNumber} accountLabel={accountName(account)} />)
       : sub === 'code' ? everyday(<CashCode accountNumber={account.accountNumber} onDone={refresh} />)
       : sub === 'withdraw' ? everyday(<Withdraw data={data} account={account as Account} onDone={refresh} />)
       : sub === 'scheduled' ? everyday(<Scheduled account={account} />)
@@ -305,6 +307,7 @@ function HomeScreen({ name, lockable, data, account, unread, go, refresh }: { na
     ['Accounts', 'Balances and statements', 'accounts', () => go('accounts')], ['Transact', 'Send and withdraw', 'transact', () => go('transact')], ['Receive', 'Get paid', 'receive', () => go('transact', 'receive')],
     ['Cards', 'Debit cards', 'cards', () => go('cards')], ['Bills and people', 'Pay and save contacts', 'payments', () => go('payments')], ['Exchange', 'Rates against the kwacha', 'globe', () => go('fx')],
     ['Scan to pay', 'Pay by QR code', 'send', () => go('transact', 'send')], ['Airtime and power', 'ZESCO, MTN, Airtel', 'payments', () => go('payments')], ['Spending', 'Where money went', 'accounts', () => go('accounts', account.accountNumber)],
+    ['Use an ATM', 'No card needed', 'scan', () => go('transact', 'atm')], ['Cash code', 'Cash without a card', 'receive', () => go('transact', 'code')], ['Scheduled', 'Repeat payments', 'calendar', () => go('transact', 'scheduled')],
   ]
   const grow: Feature[] = [
     ['Save', 'Goals and fixed deposits', 'save', () => go('save')], ['Loans', 'Apply online', 'loans', () => go('loans')], ['Insurance', 'Ask for a quote', 'insurance', () => go('insurance')],

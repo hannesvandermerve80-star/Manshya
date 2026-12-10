@@ -22,8 +22,10 @@ export function PayQr({ accountNumber }: { accountNumber: string }) {
   return <figure className="pay-qr"><img src={src} alt={`QR code for account ${accountNumber}`} width={180} height={180} /><figcaption>Scan to pay this account</figcaption></figure>
 }
 
-/** Camera scanner. Reads a Manshya pay QR code (or a plain 12 digit account number) and hands back the account number. */
-export function QrScanner({ onResult, onClose }: { onResult: (accountNumber: string) => void; onClose: () => void }) {
+/** Camera scanner. Reads a QR code and hands back whatever `parse` accepts: a pay code gives an account number, an ATM code gives the login code. */
+export const parseAtmPayload = (text: string): string | null => { const m = /^manshya:atm:([a-f0-9]{32})$/.exec(text.trim()); return m ? m[1] : null }
+
+export function QrScanner({ onResult, onClose, parse = parsePayPayload, hint = 'Point the camera at a Manshya payment QR code.' }: { onResult: (value: string) => void; onClose: () => void; parse?: (text: string) => string | null; hint?: string }) {
   const video = useRef<HTMLVideoElement>(null)
   const [error, setError] = useState('')
   useEffect(() => {
@@ -43,7 +45,7 @@ export function QrScanner({ onResult, onClose }: { onResult: (accountNumber: str
             const scale = Math.min(1, 640 / v.videoWidth); canvas.width = Math.round(v.videoWidth * scale); canvas.height = Math.round(v.videoHeight * scale)
             ctx.drawImage(v, 0, 0, canvas.width, canvas.height)
             const hit = jsQR(ctx.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height)
-            const acc = hit ? parsePayPayload(hit.data) : null
+            const acc = hit ? parse(hit.data) : null
             if (acc) { stopped = true; stream?.getTracks().forEach(t => t.stop()); onResult(acc); return }
           }
           raf = requestAnimationFrame(tick)
@@ -53,11 +55,11 @@ export function QrScanner({ onResult, onClose }: { onResult: (accountNumber: str
     }
     void start()
     return () => { stopped = true; cancelAnimationFrame(raf); stream?.getTracks().forEach(t => t.stop()) }
-  }, [onResult])
+  }, [onResult, parse])
   if (typeof document === 'undefined') return null
   return createPortal(<div className="qr-scanner" role="dialog" aria-modal="true" aria-label="Scan a payment QR code">
     <div className="qr-view"><video ref={video} muted playsInline aria-hidden="true" /><div className="qr-frame" aria-hidden="true" /></div>
-    <p>{error || 'Point the camera at a Manshya payment QR code.'}</p>
+    <p>{error || hint}</p>
     <button type="button" className="app-button secondary" onClick={onClose}>Close</button>
   </div>, document.body)
 }

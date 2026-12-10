@@ -2,6 +2,7 @@ import 'server-only'
 import { createHmac, randomUUID } from 'node:crypto'
 import { CASH_CODE_HOURS, cashOutLimitNgwee, hashCashCode, newCashCode } from './cash-code'
 import { cardNetworks, cardProgramme } from './card-processor'
+import { atmHash } from './atm'
 import { APIError, type Payload } from 'payload'
 import type { User } from '@/payload-types'
 import { appAuth } from './app-auth'
@@ -34,7 +35,7 @@ export async function spendingAccount(payload: Payload, user: User, accountNumbe
 }
 
 export const readOperations = ['beneficiaries', 'cards', 'notifications', 'bills', 'schedules', 'loans', 'profile-info', 'confirmation-letter', 'cashouts']
-export const postOperations = ['reset-request', 'reset-confirm', 'open-savings', 'savings-update', 'savings-lock', 'beneficiary-save', 'beneficiary-delete', 'bill-pay', 'loan-apply', 'schedule-create', 'schedule-cancel', 'card-request', 'card-action', 'notifications-read', 'prefs-save', 'address-save', 'contact-change-send', 'contact-change-verify', 'commitment-accept', 'cashout-request', 'cashout-cancel', 'loan-repay', 'proof-of-payment', 'account-open']
+export const postOperations = ['reset-request', 'reset-confirm', 'open-savings', 'savings-update', 'savings-lock', 'beneficiary-save', 'beneficiary-delete', 'bill-pay', 'loan-apply', 'schedule-create', 'schedule-cancel', 'card-request', 'card-action', 'notifications-read', 'prefs-save', 'address-save', 'contact-change-send', 'contact-change-verify', 'commitment-accept', 'cashout-request', 'atm-lookup', 'atm-approve', 'cashout-cancel', 'loan-repay', 'proof-of-payment', 'account-open']
 
 export async function handleRead(operation: string, payload: Payload, user: User) {
   const own = { owner: { equals: user.id } }
@@ -387,6 +388,23 @@ export async function handlePost(operation: string, request: Request, payload: P
     return json({ ok: true })
   }
 
+  if (operation === 'atm-lookup' || operation === 'atm-approve') {
+    const code = text(body.code, 64)
+    if (!/^[a-f0-9]{32}$/.test(code)) return json({ error: 'That is not a Manshya ATM code. Scan the QR code on the ATM screen.' }, 400)
+    const session = (await payload.find({ collection: 'atm-sessions', overrideAccess: true, depth: 1, limit: 1, where: { and: [{ codeHash: { equals: atmHash(payload, 'code', code) } }, { status: { equals: 'pending' } }] } })).docs[0]
+    if (!session || new Date(session.expiresAt) < new Date()) return json({ error: 'This ATM code has expired. Ask the ATM to show a new one.' }, 410)
+    const atm = typeof session.terminal === 'object' ? session.terminal : null
+    if (!atm || atm.status === 'maintenance' || atm.status === 'retired') return json({ error: 'This ATM is not available.' }, 409)
+    const where = { name: atm.displayName, terminalId: atm.terminalId, address: [atm.location?.address, atm.location?.city].filter(Boolean).join(', ') }
+    if (operation === 'atm-lookup') return json({ terminal: where })
+    requireBankingLive()
+    await confirm(user, body)
+    const account = await spendingAccount(payload, user, body.accountNumber)
+    if (account.type === 'Savings') return json({ error: 'Choose your Everyday or Business account to use at an ATM.' }, 409)
+    await payload.update({ collection: 'atm-sessions', id: session.id, overrideAccess: true, depth: 0, data: { status: 'approved', owner: user.id, account: account.id, approvedAt: new Date().toISOString() } })
+    await addNotification(payload, undefined, user.id, 'ATM session approved', `You approved a session on ${atm.displayName} (${atm.terminalId}) for account ${account.accountNumber}. If this was not you, block your account and call +260 955 548 500.`, 'security')
+    return json({ ok: true, message: `Approved. Continue on ${atm.displayName}.`, terminal: where })
+  }
   if (operation === 'cashout-request') {
     requireBankingLive()
     const amount = parseKwacha(body.amount)
