@@ -1,5 +1,6 @@
 'use client'
 
+import { PayQr } from '../manshya/ScanPay'
 import Image from 'next/image'
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import { formatMoney } from '@/lib/money'
@@ -235,6 +236,7 @@ export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: str
 
 function Receive({ data, account }: { data: Data; account: Account }) {
   return <div className="content-card"><h2>Receive money</h2><p className="one-muted">Give these details to anyone who wants to pay you.</p>
+    <PayQr accountNumber={account.accountNumber} />
     <dl className="one-dl">{([['Bank', 'Manshya Bank'], ['Account number', account.accountNumber], ['Account type', account.type]] as const).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
     <p className="one-muted">To add money from another bank or mobile money, pay using your account number as the reference. {data.depositInstructions ?? 'Call +260 955 548 500 for our deposit details.'}</p>
     <button className={secondary} onClick={() => void navigator.clipboard?.writeText(account.accountNumber)}>Copy account number</button></div>
@@ -302,10 +304,12 @@ function HomeScreen({ name, lockable, data, account, unread, go, refresh }: { na
   const banking: Feature[] = [
     ['Accounts', 'Balances and statements', 'accounts', () => go('accounts')], ['Transact', 'Send and withdraw', 'transact', () => go('transact')], ['Receive', 'Get paid', 'receive', () => go('transact', 'receive')],
     ['Cards', 'Debit cards', 'cards', () => go('cards')], ['Bills and people', 'Pay and save contacts', 'payments', () => go('payments')], ['Exchange', 'Rates against the kwacha', 'globe', () => go('fx')],
+    ['Scan to pay', 'Pay by QR code', 'send', () => go('transact', 'send')], ['Airtime and power', 'ZESCO, MTN, Airtel', 'payments', () => go('payments')], ['Spending', 'Where money went', 'accounts', () => go('accounts', account.accountNumber)],
   ]
   const grow: Feature[] = [
     ['Save', 'Goals and fixed deposits', 'save', () => go('save')], ['Loans', 'Apply online', 'loans', () => go('loans')], ['Insurance', 'Ask for a quote', 'insurance', () => go('insurance')],
     ['Notifications', unread ? `${unread} new` : 'Money alerts', 'bell', () => go('more', 'notifications')], ['Security', 'App lock and settings', 'profile', () => go('profile')], ['More', 'Everything else', 'more', () => go('more')],
+    ['Call us', 'Speak to our team', 'bell', () => { window.location.href = 'tel:+260955548500' }],
   ]
   const grid = (items: Feature[]) => <div className="feature-grid">{items.map(([label, hint, icon, fn]) => <button key={label} className={`${editing ? 'editing' : ''} ${favs.includes(label) ? 'pinned' : ''}`} aria-pressed={editing ? favs.includes(label) : undefined} onClick={editing ? () => togglePin(label) : fn}><span><Icon name={icon} size={22} /></span><strong>{label}</strong><small>{hint}</small></button>)}</div>
   const slides: { badge: string; title: string; text: string; cta: string; fn: () => void }[] = [

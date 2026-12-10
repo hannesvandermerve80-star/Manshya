@@ -1131,6 +1131,11 @@ export interface Card {
   expiry?: string | null;
   onlineEnabled?: boolean | null;
   internationalEnabled?: boolean | null;
+  contactlessEnabled?: boolean | null;
+  /**
+   * Daily card spending limit the customer set, in ngwee. Empty means no card limit beyond the account limits. Applied by the card partner once the card programme is live.
+   */
+  dailyLimit?: number | null;
   /**
    * Where and when the card will be collected or delivered. Visible to the customer.
    */
@@ -2589,6 +2594,8 @@ export interface CardsSelect<T extends boolean = true> {
   expiry?: T;
   onlineEnabled?: T;
   internationalEnabled?: T;
+  contactlessEnabled?: T;
+  dailyLimit?: T;
   deliveryNote?: T;
   createdBy?: T;
   updatedBy?: T;

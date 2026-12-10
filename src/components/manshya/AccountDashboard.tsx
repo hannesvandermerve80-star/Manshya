@@ -1,4 +1,5 @@
 'use client'
+import { QrScanner } from './ScanPay'
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import Link from 'next/link'
 import { formatMoney } from '@/lib/money'
@@ -124,7 +125,7 @@ export function Transactions({ data, filters, setFilters, page, setPage, onProof
 type Target = { key: string; label: string; number?: string; name?: string; external?: Beneficiary }
 export function SendMoney({ data, account, onDone, onPaid }: { data: Data; account: Account; onDone: () => Promise<void>; onPaid?: (reference: string) => void }) {
   const [bens, setBens] = useState<Beneficiary[]>([]), [choice, setChoice] = useState('number'), [to, setTo] = useState(''), [name, setName] = useState(''), [amount, setAmount] = useState(''), [narrative, setNarrative] = useState(''), [password, setPassword] = useState('')
-  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [errors, setErrors] = useState<Record<string, string>>({}), [done, setDone] = useState(''), [key, setKey] = useState(() => crypto.randomUUID())
+  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [errors, setErrors] = useState<Record<string, string>>({}), [done, setDone] = useState(''), [key, setKey] = useState(() => crypto.randomUUID()), [scanning, setScanning] = useState(false)
   useEffect(() => { api<{ beneficiaries: Beneficiary[] }>('beneficiaries').then(r => setBens(r.beneficiaries)).catch(() => setBens([])) }, [])
   const isSavings = account.type === 'Savings'
   const targets: Target[] = [
@@ -136,7 +137,7 @@ export function SendMoney({ data, account, onDone, onPaid }: { data: Data; accou
   const dest = target?.number ?? to
   const verifiedName = target ? target.name : name
   function select(value: string) { setChoice(value); setError(''); setDone(''); setName(''); setTo('') }
-  async function lookup() { setBusy(true); setError(''); setName(''); setDone(''); try { setName((await api<{ name: string }>('lookup', { accountNumber: to, fromAccountNumber: account.accountNumber })).name) } catch (e) { setError(e instanceof Error ? e.message : 'Lookup failed.') } finally { setBusy(false) } }
+  async function lookup(number = to) { setBusy(true); setError(''); setName(''); setDone(''); try { setName((await api<{ name: string }>('lookup', { accountNumber: number, fromAccountNumber: account.accountNumber })).name) } catch (e) { setError(e instanceof Error ? e.message : 'Lookup failed.') } finally { setBusy(false) } }
   async function send(e: FormEvent) {
     e.preventDefault(); setBusy(true); setError(''); setErrors({})
     try {
@@ -148,10 +149,11 @@ export function SendMoney({ data, account, onDone, onPaid }: { data: Data; accou
   return <form onSubmit={send} className={`${card} space-y-5`} noValidate>
     <h2 className="text-2xl font-semibold">Send money</h2>
     <p className="text-sm leading-6 text-[var(--muted)]">From {accountName(account)} ({formatMoney(account.balance)}). Instant and free between your own accounts and to other Manshya customers. Limits: {formatMoney(data.limits.perTransfer)} per transfer and {formatMoney(data.limits.perDay)} per day.</p>
+    {scanning && <QrScanner onClose={() => setScanning(false)} onResult={n => { setScanning(false); setChoice('number'); setTo(n); void lookup(n) }} />}
     {done && <Banner tone="ok">{done}</Banner>}{error && <Banner tone="error">{error}</Banner>}
     <div><label htmlFor="to-choice" className="text-sm font-medium">Send to</label><select id="to-choice" className="field mt-2" value={choice} onChange={e => select(e.target.value)}>{!isSavings && <option value="number">Another Manshya account number</option>}{targets.map(t => <option key={t.key} value={t.key}>{t.label}</option>)}</select></div>
     {external && <Banner>{external.kind === 'bank-account' ? 'Other banks' : 'Mobile money'} payments are sent to {external.details} by our team as a withdrawal request. Your balance is reduced when it is paid.</Banner>}
-    {!target && !isSavings && <div><label htmlFor="to-account" className="text-sm font-medium">Recipient account number</label><div className="mt-2 flex flex-wrap gap-3"><input id="to-account" inputMode="numeric" maxLength={12} value={to} onChange={e => { setTo(e.target.value.replace(/\D/g, '')); setName('') }} className="field !w-60 font-mono" /><button type="button" className={secondary} disabled={busy || to.length !== 12} onClick={lookup}>Check account</button></div></div>}
+    {!target && !isSavings && <div><label htmlFor="to-account" className="text-sm font-medium">Recipient account number</label><div className="mt-2 flex flex-wrap gap-3"><input id="to-account" inputMode="numeric" maxLength={12} value={to} onChange={e => { setTo(e.target.value.replace(/\D/g, '')); setName('') }} className="field !w-60 font-mono" /><button type="button" className={secondary} disabled={busy || to.length !== 12} onClick={() => void lookup()}>Check account</button><button type="button" className={secondary} onClick={() => setScanning(true)}>Scan QR code</button></div></div>}
     {verifiedName && !external && <p className="text-sm font-medium text-[var(--green)]" role="status">✓ Account holder: {verifiedName}</p>}
     <div className="grid gap-5 sm:grid-cols-2"><Field id="amount" label="Amount (K)" value={amount} onChange={setAmount} error={errors.amount} inputMode="decimal" placeholder="0.00" />
       {!external && <Field id="narrative" label={<>Reference <span className="text-[var(--muted)]">(optional)</span></>} value={narrative} onChange={setNarrative} maxLength={80} />}</div>

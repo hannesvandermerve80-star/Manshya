@@ -8,7 +8,7 @@ import { appAuth } from './app-auth'
 import { readJsonObject } from './request-security'
 import { addNotification, emailAlert } from './alerts'
 import { checkOtp, otpRequired, sendOtp, verifyOtp } from './otp'
-import { generateAccountNumber, isBankingLive, loanOutstanding, postLoanRepayment, raiseFlag, requireBankingLive, riskLimits } from './ledger'
+import { generateAccountNumber, isBankingLive, limits, loanOutstanding, postLoanRepayment, raiseFlag, requireBankingLive, riskLimits } from './ledger'
 import { formatMoney, isValidAccountNumber, maskName, parseKwacha } from './money'
 import { COMMITMENT_PHRASE, COMMITMENT_TERMS_VERSION, commitmentFeeNgwee } from './commitment'
 import { billCategories } from '../collections/BillPayments'
@@ -57,7 +57,7 @@ export async function handleRead(operation: string, payload: Payload, user: User
   }
   if (operation === 'cards') {
     const rows = await payload.find({ collection: 'cards', overrideAccess: false, user, depth: 1, limit: 10, sort: '-createdAt', where: own })
-    return json({ cards: rows.docs.map(c => ({ id: c.id, reference: c.reference, status: c.status, network: c.network ?? 'visa', last4: c.last4 ?? null, expiry: c.expiry ?? null, onlineEnabled: c.onlineEnabled !== false, internationalEnabled: c.internationalEnabled === true, deliveryNote: c.deliveryNote ?? null, accountNumber: typeof c.account === 'object' ? c.account.accountNumber : null })), programmeConnected: cardProgramme().connected, networks: cardNetworks })
+    return json({ cards: rows.docs.map(c => ({ id: c.id, reference: c.reference, status: c.status, network: c.network ?? 'visa', last4: c.last4 ?? null, expiry: c.expiry ?? null, onlineEnabled: c.onlineEnabled !== false, internationalEnabled: c.internationalEnabled === true, contactlessEnabled: c.contactlessEnabled !== false, dailyLimit: c.dailyLimit ?? null, deliveryNote: c.deliveryNote ?? null, accountNumber: typeof c.account === 'object' ? c.account.accountNumber : null })), programmeConnected: cardProgramme().connected, networks: cardNetworks })
   }
   if (operation === 'cashouts') {
     const rows = await payload.find({ collection: 'cash-out-codes', overrideAccess: false, user, depth: 0, limit: 20, sort: '-createdAt', where: own })
@@ -448,7 +448,21 @@ export async function handlePost(operation: string, request: Request, payload: P
       await set({ status: 'lost' }, 'Card reported lost or stolen', `Your card ${card.last4 ? `ending ${card.last4} ` : ''}was blocked permanently. Request a new card from your dashboard.`, true)
     } else if (action === 'settings') {
       if (card.status !== 'active') return json({ error: 'Settings can be changed on an active card.' }, 409)
-      await set({ onlineEnabled: body.onlineEnabled !== false, internationalEnabled: body.internationalEnabled === true }, 'Card settings changed', 'Your card online and international settings were updated.')
+      const patch: Record<string, unknown> = {}
+      if (typeof body.onlineEnabled === 'boolean') patch.onlineEnabled = body.onlineEnabled
+      if (typeof body.internationalEnabled === 'boolean') patch.internationalEnabled = body.internationalEnabled
+      if (typeof body.contactlessEnabled === 'boolean') patch.contactlessEnabled = body.contactlessEnabled
+      if (body.dailyLimit !== undefined) {
+        if (body.dailyLimit === null || body.dailyLimit === '') patch.dailyLimit = null
+        else {
+          const v = parseKwacha(body.dailyLimit)
+          if (!v || v <= 0) return json({ error: 'Enter a card limit in kwacha, for example 500.', errors: { dailyLimit: 'Enter an amount above zero.' } }, 400)
+          if (v > limits().perDay) return json({ error: `A card limit cannot be above your daily account limit of ${formatMoney(limits().perDay)}.`, errors: { dailyLimit: `Keep it at or below ${formatMoney(limits().perDay)}.` } }, 400)
+          patch.dailyLimit = v
+        }
+      }
+      if (!Object.keys(patch).length) return json({ error: 'Nothing to change.' }, 400)
+      await set(patch, 'Card settings changed', 'Your card tap to pay, online, international and limit settings were updated.')
     } else return json({ error: 'Unknown card action.' }, 400)
     return json({ ok: true })
   }
