@@ -3126,7 +3126,7 @@
 .account-meta strong { font-size: 15px; }
 .account-meta small { font-size: 12px; color: var(--muted); }
 .account-status { padding: 4px 9px; border-radius: 99px; font-size: 11px; font-style: normal; font-weight: 700; color: #07885c; background: #e2f6ed; }
-.account-status.pending-approval, .account-status.approved { color: #a35a12; background: #fff0e4; }
+.account-status.pending-approval, .account-status.approved, .account-status.due, .account-status.awaiting { color: #a35a12; background: #fff0e4; }
 .account-status.frozen, .account-status.closed, .account-status.declined { color: #b42318; background: #fde8e6; }
 
 .content-card.one-balance { gap: 8px; padding: 22px; border: 0; color: #fff; background: linear-gradient(135deg, #1b1163, #4a2fc0); box-shadow: 0 14px 30px -14px rgba(60, 40, 170, .55); }
@@ -3150,3 +3150,6 @@
 .open-card .account-list { margin: 14px 0 0; }
 .open-card .account-list > button { box-shadow: none; background: var(--surface-soft); }
 .open-card .one-muted { margin: 10px 0 0; }
+
+.commit-balance { background: linear-gradient(135deg, #0b1f3a, #14594a); }
+.commit-row { border-style: dashed; }

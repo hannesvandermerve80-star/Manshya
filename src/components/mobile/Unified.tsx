@@ -86,6 +86,8 @@ export function SignIn({ notice, onDone }: { notice: string; onDone: () => void 
 
 /* ---------- signed-in app ---------- */
 const money = (n: number) => formatMoney(n)
+/** The Commitment account shows once the application is approved (to pay) or after the fee is recorded (receipt). */
+const showCommitment = (d: Data, a: Account) => !!d.commitment && (['approved', 'active'].includes(a.status) || !!d.commitment.paidAt)
 const greeting = () => { const h = Number(new Date().toLocaleString('en-GB', { hour: '2-digit', hour12: false, timeZone: 'Africa/Lusaka' })); return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening' }
 const monthName = (key: string) => new Date(`${key}-15T12:00:00Z`).toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' })
 
@@ -161,9 +163,14 @@ export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: str
     const canOpen = held.some(x => ['approved', 'active'].includes(x.status))
     const openers: { type: 'Everyday' | 'Savings' | 'Business'; title: string; text: string }[] = [{ type: 'Everyday', title: 'Everyday account', text: 'For daily spending and payments.' }, { type: 'Savings', title: 'Savings plan', text: 'Set a goal and save toward it.' }, { type: 'Business', title: 'Business account', text: 'For your business money.' }]
     const missing = openers.filter(o => !has(o.type))
-    if (sub?.startsWith('open-')) body = <div className="page"><Back label="Accounts" onClick={() => setSub(null)} /><OpenAccountForm type={sub === 'open-Business' ? 'Business' : 'Everyday'} onDone={refresh} /></div>
+    const commitShown = showCommitment(data, account), cm = data.commitment, cmState = cm?.paidAt ? 'received' : cm?.acceptedAt ? 'awaiting' : 'due'
+    const cmLabel = cmState === 'received' ? 'Fee received' : cmState === 'awaiting' ? 'Awaiting payment' : 'Fee due'
+    if (sub === 'commitment' && cm && commitShown) body = <div className="page"><Back label="Accounts" onClick={() => setSub(null)} />
+      <div className="content-card one-balance commit-balance"><small>COMMITMENT ACCOUNT · ZMW</small><strong>{cm.paidAt ? money(cm.feeNgwee) : 'Not paid yet'}</strong><span>{cm.paidAt ? 'Founding commitment received' : `Founding commitment fee: ${money(cm.feeNgwee)}`} · linked to account <b>{account.accountNumber}</b></span></div>
+      <CommitmentPanel c={cm} accountNumber={account.accountNumber} onDone={refresh} /></div>
+    else if (sub?.startsWith('open-')) body = <div className="page"><Back label="Accounts" onClick={() => setSub(null)} /><OpenAccountForm type={sub === 'open-Business' ? 'Business' : 'Everyday'} onDone={refresh} /></div>
     else if (!picked) body = <div className="page"><PageHead eyebrow="ACCOUNTS" title="Your accounts" text="Choose an account to see its balance, activity and statements." />
-      <div className="account-list">{data.accounts.map(x => <button key={x.accountNumber} onClick={() => { choose(x.accountNumber); setSub(x.accountNumber); window.scrollTo({ top: 0 }) }}>
+      <div className="account-list">{commitShown && cm && <button className="commit-row" onClick={() => { setSub('commitment'); window.scrollTo({ top: 0 }) }}><span className="account-icon"><Icon name="security" /></span><span className="account-meta"><strong>Commitment account</strong><small>{cm.paidAt ? `${money(cm.feeNgwee)} founding fee · non-refundable` : 'Founding fee · non-refundable'}</small></span><em className={`account-status ${cmState}`}>{cmLabel}</em><Icon name="arrow" /></button>}{data.accounts.map(x => <button key={x.accountNumber} onClick={() => { choose(x.accountNumber); setSub(x.accountNumber); window.scrollTo({ top: 0 }) }}>
         <span className="account-icon"><Icon name={x.type === 'Savings' ? 'save' : 'accounts'} /></span>
         <span className="account-meta"><strong>{accountName(x)}</strong><small>{x.type} · {x.accountNumber}</small></span>
         <em className={`account-status ${x.status}`}>{statusText(x.status)}</em><Icon name="arrow" /></button>)}</div>
@@ -263,6 +270,7 @@ function OpenAccountForm({ type, onDone }: { type: 'Everyday' | 'Business'; onDo
 }
 
 function HomeScreen({ name, lockable, data, account, unread, go, refresh }: { name: string; lockable: boolean; data: Data; account: Account; unread: number; go: (s: ScreenId, sub?: string | null) => void; refresh: (open?: string) => Promise<void> }) {
+  const commitShown = showCommitment(data, account)
   const [slide, setSlide] = useState(0), [paused, setPaused] = useState(false)
   useEffect(() => {
     if (paused || (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) return
@@ -302,7 +310,7 @@ function HomeScreen({ name, lockable, data, account, unread, go, refresh }: { na
     {!data.live && <Banner>Money services are not available on your account yet. You cannot make deposits, transfers, withdrawals or payments until they are switched on.</Banner>}
     {account.status === 'pending-approval' && <Banner>Your application is waiting for approval. We will email you when it is approved.</Banner>}
     {['frozen', 'closed', 'declined'].includes(account.status) && <Banner tone="error">This account is {account.status}. Call +260 955 548 500 for help.</Banner>}
-    {data.commitment && (account.status === 'approved' || data.commitment.paidAt) && (data.live ? !!data.commitment.paidAt : true) && <CommitmentPanel c={data.commitment} accountNumber={account.accountNumber} onDone={refresh} />}
+    {commitShown && !data.commitment!.paidAt && <button className="one-nudge" onClick={() => go('accounts', 'commitment')}><b>Founding commitment fee.</b> Read the terms and pay {money(data.commitment!.feeNgwee)} from your Commitment account. <span>Open it</span></button>}
     <section className="content-card feature-panel"><div className="section-head"><div><span>BANKING</span><h2>What do you need?</h2></div></div>{grid(banking)}</section>
     <section className="content-card feature-panel"><div className="section-head"><div><span>GROW AND GET HELP</span><h2>More from Manshya</h2></div></div>{grid(grow)}</section>
     {!lockable && <button className="one-nudge" onClick={() => go('profile')}><b>Protect your app.</b> Set a PIN or fingerprint unlock so it locks when you step away. <span>Set it up</span></button>}
