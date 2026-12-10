@@ -11,7 +11,7 @@ import { Beneficiaries, Bills, Cards, Notifications, Loans, Savings, Scheduled, 
 export type Account = AccountLite & { currency: string; activatedAt: string | null }
 type Tx = { id: number; createdAt: string; reference: string; type: string; direction: 'credit' | 'debit'; amount: number; balanceAfter: number; narrative: string; counterpartyAccount: string | null; counterpartyName: string | null }
 type Withdrawal = { id: number; reference: string; amount: number; status: string; payoutMethod: string; createdAt: string; staffNote: string | null }
-export type Data = { cashflow?: { month: string; income: number; spending: number }[]; live: boolean; limits: { perTransfer: number; perDay: number }; depositInstructions: string | null; commitment: Commitment | null; accounts: AccountLite[]; account: Account | null; transactions: Tx[]; totalPages: number; page: number; withdrawals: Withdrawal[] }
+export type Data = { spendTracker?: { month: string | null; previousTotal: number; categories: { name: string; amount: number }[] }; cashflow?: { month: string; income: number; spending: number }[]; live: boolean; limits: { perTransfer: number; perDay: number }; depositInstructions: string | null; commitment: Commitment | null; accounts: AccountLite[]; account: Account | null; transactions: Tx[]; totalPages: number; page: number; withdrawals: Withdrawal[] }
 export type Filters = { type: string; q: string; min: string; max: string; from: string; to: string }
 export const noFilters: Filters = { type: '', q: '', min: '', max: '', from: '', to: '' }
 

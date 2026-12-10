@@ -189,6 +189,7 @@ export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: str
         <div className="one-doc-buttons"><button className={`app-button ${doc === 'statement' ? 'primary' : 'secondary'}`} aria-pressed={doc === 'statement'} onClick={() => { setProof(null); setDoc(doc === 'statement' ? null : 'statement') }}>Bank statement</button><button className={`app-button ${doc === 'letter' ? 'primary' : 'secondary'}`} aria-pressed={doc === 'letter'} onClick={() => { setProof(null); setDoc(doc === 'letter' ? null : 'letter') }}>Proof of account</button></div>
         <p className="one-muted">For a proof of payment, choose “Proof of payment” on a payment in your transactions below.</p></section>
       <div className="one-form">{doc === 'statement' && <Statements account={account as Account} />}{doc === 'letter' && <ConfirmationLetter />}{proof && <ProofOfPayment reference={proof} onClose={() => setProof(null)} />}
+        <SpendTracker data={data} />
         <Transactions data={data} filters={filters} setFilters={f => { setFilters(f); setPage(1) }} page={page} setPage={setPage} onProof={ref => { setDoc(null); setProof(ref); window.scrollTo({ top: 0, behavior: 'smooth' }) }} /></div></div>
   } else if (screen === 'cards') body = <div className="page"><PageHead eyebrow="CARDS" title="Cards" text="Request and manage your Visa or Mastercard debit card." /><div className="one-form">{gate(<Cards account={account} />)}</div></div>
   else if (screen === 'save') body = <div className="page"><PageHead eyebrow="SAVE" title="Savings and fixed deposits" text="Set a goal, move money in and out of your own accounts, or lock a savings account until a date." /><div className="one-form">{gate(<Savings accounts={data.accounts} onDone={refresh} />)}</div></div>
@@ -269,8 +270,26 @@ function OpenAccountForm({ type, onDone }: { type: 'Everyday' | 'Business'; onDo
   </form>
 }
 
+/** Money out this month, grouped by what it was for (like Capitec's Track). */
+function SpendTracker({ data }: { data: Data }) {
+  const t = data.spendTracker
+  if (!t) return null
+  const total = t.categories.reduce((n, c) => n + c.amount, 0), top = Math.max(1, ...t.categories.map(c => c.amount))
+  const month = t.month ? new Date(`${t.month}-15T12:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }) : 'This month'
+  const diff = t.previousTotal ? Math.round(((total - t.previousTotal) / t.previousTotal) * 100) : null
+  return <section className="content-card spend-card"><div className="section-head"><div><span>SPENDING TRACKER</span><h2>Where your money went</h2></div></div>
+    {!t.categories.length ? <p className="one-muted">Nothing has gone out of this account in {month} yet. Payments, transfers and withdrawals will be grouped here.</p> : <>
+      <p className="spend-total"><strong>{money(total)}</strong><span>out in {month}{diff === null ? '' : diff === 0 ? ', the same as last month' : `, ${Math.abs(diff)}% ${diff > 0 ? 'more' : 'less'} than last month`}</span></p>
+      <ul className="spend-list">{t.categories.map((c, i) => <li key={c.name}><div><span>{c.name}</span><b>{money(c.amount)}</b></div><i style={{ width: `${Math.max(4, (c.amount / top) * 100)}%` }} className={`cat-${i % 5}`} /></li>)}</ul></>}
+  </section>
+}
+
 function HomeScreen({ name, lockable, data, account, unread, go, refresh }: { name: string; lockable: boolean; data: Data; account: Account; unread: number; go: (s: ScreenId, sub?: string | null) => void; refresh: (open?: string) => Promise<void> }) {
   const commitShown = showCommitment(data, account)
+  const favKey = 'manshya.favourites'
+  const [favs, setFavs] = useState<string[]>([]), [editing, setEditing] = useState(false)
+  useEffect(() => { try { const v = JSON.parse(window.localStorage.getItem(favKey) ?? '[]'); if (Array.isArray(v)) setFavs(v.filter(x => typeof x === 'string').slice(0, 4)) } catch { /* storage unavailable */ } }, [])
+  const togglePin = (label: string) => setFavs(cur => { const next = cur.includes(label) ? cur.filter(x => x !== label) : cur.length >= 4 ? cur : [...cur, label]; try { window.localStorage.setItem(favKey, JSON.stringify(next)) } catch { /* storage unavailable */ } return next })
   const [slide, setSlide] = useState(0), [paused, setPaused] = useState(false)
   useEffect(() => {
     if (paused || (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) return
@@ -288,7 +307,7 @@ function HomeScreen({ name, lockable, data, account, unread, go, refresh }: { na
     ['Save', 'Goals and fixed deposits', 'save', () => go('save')], ['Loans', 'Apply online', 'loans', () => go('loans')], ['Insurance', 'Ask for a quote', 'insurance', () => go('insurance')],
     ['Notifications', unread ? `${unread} new` : 'Money alerts', 'bell', () => go('more', 'notifications')], ['Security', 'App lock and settings', 'profile', () => go('profile')], ['More', 'Everything else', 'more', () => go('more')],
   ]
-  const grid = (items: Feature[]) => <div className="feature-grid">{items.map(([label, hint, icon, fn]) => <button key={label} onClick={fn}><span><Icon name={icon} size={22} /></span><strong>{label}</strong><small>{hint}</small></button>)}</div>
+  const grid = (items: Feature[]) => <div className="feature-grid">{items.map(([label, hint, icon, fn]) => <button key={label} className={`${editing ? 'editing' : ''} ${favs.includes(label) ? 'pinned' : ''}`} aria-pressed={editing ? favs.includes(label) : undefined} onClick={editing ? () => togglePin(label) : fn}><span><Icon name={icon} size={22} /></span><strong>{label}</strong><small>{hint}</small></button>)}</div>
   const slides: { badge: string; title: string; text: string; cta: string; fn: () => void }[] = [
     { badge: 'WELCOME', title: 'Everything in one app.', text: 'Accounts, payments, cards, savings and loans. Pick a service below.', cta: 'View accounts', fn: () => go('accounts') },
     { badge: 'SAVING', title: goal ? `${accountName(goal)}: ${pct}% saved` : 'Save toward a goal.', text: goal ? 'Open your savings to see how close you are.' : 'Open a savings account and set a target amount.', cta: goal ? 'View savings' : 'Open savings', fn: () => go('save') },
@@ -311,6 +330,9 @@ function HomeScreen({ name, lockable, data, account, unread, go, refresh }: { na
     {account.status === 'pending-approval' && <Banner>Your application is waiting for approval. We will email you when it is approved.</Banner>}
     {['frozen', 'closed', 'declined'].includes(account.status) && <Banner tone="error">This account is {account.status}. Call +260 955 548 500 for help.</Banner>}
     {commitShown && !data.commitment!.paidAt && <button className="one-nudge" onClick={() => go('accounts', 'commitment')}><b>Founding commitment fee.</b> Read the terms and pay {money(data.commitment!.feeNgwee)} from your Commitment account. <span>Open it</span></button>}
+    <section className="content-card feature-panel favourites"><div className="section-head"><div><span>FAVOURITES</span><h2>Your shortcuts</h2></div><button className="app-button secondary small" onClick={() => setEditing(e => !e)}>{editing ? 'Done' : 'Edit'}</button></div>
+      {editing && <p className="one-muted">Tap a feature below to pin it here. You can pin up to four. They are saved on this device.</p>}
+      {favs.length ? grid([...banking, ...grow].filter(f => favs.includes(f[0])).sort((a, b) => favs.indexOf(a[0]) - favs.indexOf(b[0]))) : !editing && <p className="one-muted">Pin the features you use most for one tap access. Choose Edit to start.</p>}</section>
     <section className="content-card feature-panel"><div className="section-head"><div><span>BANKING</span><h2>What do you need?</h2></div></div>{grid(banking)}</section>
     <section className="content-card feature-panel"><div className="section-head"><div><span>GROW AND GET HELP</span><h2>More from Manshya</h2></div></div>{grid(grow)}</section>
     {!lockable && <button className="one-nudge" onClick={() => go('profile')}><b>Protect your app.</b> Set a PIN or fingerprint unlock so it locks when you step away. <span>Set it up</span></button>}

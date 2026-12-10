@@ -3193,3 +3193,19 @@
 @media (prefers-reduced-motion: reduce) { .feature-grid button { transition: none; } .feature-grid button:hover { transform: none; } }
 [data-theme='dark'] .feature-grid button, [data-theme='dark'] .account-list button { background: linear-gradient(160deg, #1b2740, #151f35); border-color: rgba(255, 255, 255, .08); }
 .bank-app .one-balance-actions .app-button.primary { color: #17175a; background: #fff !important; box-shadow: 0 10px 20px -12px rgba(0, 0, 0, .5); }
+
+/* Spending tracker */
+.spend-total { display: grid; gap: 2px; margin: 4px 0 14px; }
+.spend-total strong { font-size: 28px; letter-spacing: -.03em; }
+.spend-total span { color: var(--muted, #6b7280); font-size: 13px; }
+.spend-list { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
+.spend-list li div { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 6px; font-size: 14px; }
+.spend-list li i { display: block; height: 8px; border-radius: 99px; background: linear-gradient(90deg, #8b7cf0, #5540c7); }
+.spend-list li i.cat-1 { background: linear-gradient(90deg, #34d399, #07885c); }
+.spend-list li i.cat-2 { background: linear-gradient(90deg, #fbbf6a, #d36820); }
+.spend-list li i.cat-3 { background: linear-gradient(90deg, #60c6f5, #1a7fc4); }
+.spend-list li i.cat-4 { background: linear-gradient(90deg, #f58ab0, #c92f6b); }
+/* Favourites edit mode */
+.feature-grid button.editing { outline: 2px dashed rgba(85, 64, 199, .35); outline-offset: -2px; }
+.feature-grid button.pinned::before { content: '\2605'; position: absolute; left: 8px; top: 6px; z-index: 1; color: #d99a1a; font-size: 14px; }
+.app-button.small { min-height: 36px; padding: 6px 14px; font-size: 13px; }

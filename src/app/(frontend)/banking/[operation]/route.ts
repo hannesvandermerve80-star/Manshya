@@ -59,9 +59,15 @@ export async function GET(_request: Request, context: Context) {
       const monthKey = (d: Date) => new Date(d.getTime() + 2 * 3_600_000).toISOString().slice(0, 7)
       const cashflow = Array.from({ length: 6 }, (_, i) => { const d = new Date(since); d.setUTCMonth(d.getUTCMonth() + i); return { month: monthKey(new Date(d.getTime() + 3 * 86_400_000)), income: 0, spending: 0 } })
       for (const r of flowRows) { if (String(r.type).startsWith('own-transfer')) continue; const slot = cashflow.find(c => c.month === monthKey(new Date(r.createdAt))); if (slot) { if (r.direction === 'credit') slot.income += r.amount; else slot.spending += r.amount } }
+      // Spending tracker: this month's money out grouped by what it was for, with last month's total for comparison.
+      const spendLabel: Record<string, string> = { 'transfer-out': 'Sent to people', payment: 'Bills and payments', withdrawal: 'Cash withdrawals', fee: 'Fees', 'loan-repayment': 'Loan repayments' }
+      const thisMonth = cashflow[cashflow.length - 1]?.month, lastMonth = cashflow[cashflow.length - 2]?.month
+      const byCategory = new Map<string, number>()
+      for (const r of flowRows) { if (r.direction !== 'debit' || String(r.type).startsWith('own-transfer')) continue; if (monthKey(new Date(r.createdAt)) !== thisMonth) continue; const k = spendLabel[String(r.type)] ?? 'Other'; byCategory.set(k, (byCategory.get(k) ?? 0) + r.amount) }
+      const spendTracker = { month: thisMonth ?? null, previousTotal: cashflow.find(c => c.month === lastMonth)?.spending ?? 0, categories: [...byCategory.entries()].map(([name, amount]) => ({ name, amount })).sort((a, b) => b.amount - a.amount) }
       const max = limits()
       return json({
-        cashflow,
+        cashflow, spendTracker,
         live: isBankingLive(), limits: { perTransfer: max.perTransfer, perDay: max.perDay },
         depositInstructions: process.env.DEPOSIT_INSTRUCTIONS || null,
         commitment: account && account.type !== 'Savings' ? { feeNgwee: commitmentFeeNgwee(), termsVersion: COMMITMENT_TERMS_VERSION, points: commitmentPoints(formatMoney(commitmentFeeNgwee())), phrase: COMMITMENT_PHRASE, acceptedAt: account.commitmentAcceptedAt ?? null, paidAt: account.commitmentPaidAt ?? null, instructions: process.env.COMMITMENT_INSTRUCTIONS || process.env.DEPOSIT_INSTRUCTIONS || null } : null,
