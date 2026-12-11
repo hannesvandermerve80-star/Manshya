@@ -504,6 +504,9 @@ await check('a loan payout can only be reversed in full, once, on its own accoun
   await denied(payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'declined', staffNote: 'Not recovered yet' } as never }))
   await rev(a.id, 16_000)
   await assert.rejects(rev(a.id, 16_000), /already been reversed/)
+  // The recovery itself cannot be cancelled afterwards.
+  const recoveryRow = (await payload.find({ collection: 'transactions', overrideAccess: true, depth: 0, limit: 1, where: { and: [{ relatedReference: { equals: `LOAN-LNP2-${run}` } }, { type: { equals: 'reversal' } }] } })).docs[0]
+  await assert.rejects(postAdjustment(payload, undefined, { accountId: a.id, kind: 'reversal', direction: 'credit', amount: 16_000, reason: 'cancel recovery', relatedReference: recoveryRow.reference }), /recovered a loan payout and cannot be cancelled/)
   await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'declined', staffNote: 'Payout fully recovered' } as never })
   assert.equal((await payload.findByID({ collection: 'loan-applications', id: l.id, overrideAccess: true, depth: 0 })).status, 'declined')
   const rec = await reconcile(payload)
@@ -536,6 +539,8 @@ await check('a late payout save cannot reopen a loan that has been repaid', asyn
   await denied(payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'disbursed', interestRatePct: 0, agreementSigned: true } as never }))
   const after = await payload.findByID({ collection: 'loan-applications', id: l.id, overrideAccess: true, depth: 0 })
   assert.equal(after.status, 'repaid'); assert.equal(after.outstanding, 0)
+  // A repayment cannot be reversed with an adjustment (it would restore debt the loan record shows as paid).
+  await assert.rejects(postAdjustment(payload, undefined, { accountId: a.id, kind: 'reversal', direction: 'credit', amount: 6_000, reason: 'undo repayment', relatedReference: `LRP-lnz-${run}` }), /Loan repayments cannot be reversed with an adjustment yet/)
   assert.ok((await reconcile(payload)).ok)
 })
 

@@ -196,6 +196,14 @@ export async function postAdjustment(payload: Payload, req: Partial<PayloadReque
         if ((await payoutRecovery(payload, request, payout.reference)).any) throw new APIError('This loan payout has already been reversed.', 409)
       }
     }
+    if (input.relatedReference && (input.kind === 'reversal' || input.kind === 'adjustment')) {
+      const target = (await payload.find({ collection: 'transactions', req: request as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: input.relatedReference } } })).docs[0]
+      // Loan repayments are corrected through loan servicing, not by mirroring them: a mirrored repayment would restore
+      // the receivable while the loan record still shows it paid.
+      if (target?.type === 'loan-repayment') throw new APIError('Loan repayments cannot be reversed with an adjustment yet. Record it with the loans team.', 409)
+      // A recovery of a loan payout cannot be cancelled: the loan was declined on the strength of it.
+      if (target?.type === 'reversal' && target.relatedReference?.startsWith('LOAN-')) throw new APIError('This reversal recovered a loan payout and cannot be cancelled.', 409)
+    }
     if (input.kind === 'reversal' && !input.contra && input.relatedReference) {
       const mirror = await mirrorOfPosting(payload, request, input.relatedReference, input.accountId, input.direction, input.amount)
       if (mirror) { contra = mirror.contra; extraLines = mirror.extraLines }
