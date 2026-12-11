@@ -1,7 +1,7 @@
 // Unauthenticated API probe. Every check asserts the exact anonymous response, so a server error,
 // a missing route or a different control (such as the origin check) can never count as a pass.
 // Run against a server started with a throwaway database:  BASE_URL=http://localhost:3000 node tests/integration/api-probe.mjs
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 
 const base = (process.env.BASE_URL || 'http://localhost:3000').replace(/\/$/, '')
 const origin = new URL(base).origin
@@ -16,6 +16,8 @@ const privateCollections = [
   'job-applications', 'job-application-documents', 'support-requests', 'careers-audit', 'vacancies',
   'folders', 'tags',
 ]
+// Public by design: site images and published leadership profiles.
+const publicCollections = ['media', 'leaders']
 
 // Banking router inventory. Every operation the router accepts must be listed below as protected or public.
 // GET read routes answer anonymous callers with 200 and an empty, data-free body (the "anonymous contract").
@@ -70,6 +72,17 @@ for (const c of privateCollections) {
     expect(r.body && !('docs' in r.body), 'response contains documents')
   })
 }
+
+// Drift check for collections: every collection defined in src/collections must be listed as private or public.
+await check('every Payload collection is classified as private or public', async () => {
+  const dir = new URL('../../src/collections/', import.meta.url)
+  const slugs = readdirSync(dir).filter(f => f.endsWith('.ts')).flatMap(f => [...readFileSync(new URL(f, dir), 'utf8').matchAll(/\bslug:\s*['\"]([a-z0-9-]+)['\"]/g)].map(m => m[1]))
+  expect(slugs.length > 10, `found only ${slugs.length} collection slugs; the drift check cannot read src/collections`)
+  const known = [...privateCollections, ...publicCollections]
+  const unclassified = slugs.filter(c => !known.includes(c)), stale = known.filter(c => !slugs.includes(c))
+  expect(unclassified.length === 0, `new collections must be added to this probe as private or public: ${unclassified.join(', ')}`)
+  expect(stale.length === 0, `collections listed here no longer exist: ${stale.join(', ')}`)
+})
 
 await check('every banking operation in the router is classified as protected or public', async () => {
   const knownReads = [...anonymousContractReads, ...refusedReads], knownPosts = [...protectedPosts, ...publicPosts]

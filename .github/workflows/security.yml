@@ -27,13 +27,29 @@ jobs:
         run: |
           pipx install "semgrep==${SEMGREP_VERSION}"
           semgrep --version
+      # Rules come from a pinned commit of semgrep/semgrep-rules, so the verdict for a given revision of
+      # this repository only changes through a reviewed change to this file.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: semgrep/semgrep-rules
+          ref: 8eb1ac1eaf0926a8b0434a68552f74edcda40db4
+          path: .semgrep-rules
+          persist-credentials: false
       - name: Blocking scan (error-severity findings fail the check)
-        run: semgrep scan --metrics=off --config p/default --config p/typescript --config p/react --config p/nextjs --config p/secrets --severity ERROR --error
+        run: >-
+          semgrep scan --metrics=off --exclude .semgrep-rules
+          --config .semgrep-rules/javascript --config .semgrep-rules/typescript
+          --config .semgrep-rules/generic/secrets --config .semgrep-rules/yaml/github-actions
+          --severity ERROR --error
       # The report is produced and published even when the blocking scan fails,
       # and a publishing failure cannot hide the blocking verdict above.
       - name: Full scan (report to code scanning)
         if: always()
-        run: semgrep scan --metrics=off --config p/default --config p/typescript --config p/react --config p/nextjs --config p/secrets --sarif --output semgrep.sarif || true
+        run: >-
+          semgrep scan --metrics=off --exclude .semgrep-rules
+          --config .semgrep-rules/javascript --config .semgrep-rules/typescript
+          --config .semgrep-rules/generic/secrets --config .semgrep-rules/yaml/github-actions
+          --sarif --output semgrep.sarif || true
       - uses: github/codeql-action/upload-sarif@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3
         if: always()
         with:

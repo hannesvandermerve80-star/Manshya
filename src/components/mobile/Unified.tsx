@@ -48,7 +48,7 @@ export function Shell({ children }: { children: ReactNode }) {
 const ThemeContext = createContext<{ theme: string; setTheme: (t: string) => void }>({ theme: 'light', setTheme: () => undefined })
 
 function Brand({ compact = false }: { compact?: boolean }) {
-  return <div className="brand"><Image src={compact ? '/assets/manshya-bank-icon.png' : '/assets/manshya-bank-logo.png'} alt="Manshya Bank" width={compact ? 38 : 150} height={compact ? 37 : 37} unoptimized priority /></div>
+  return <div className="brand"><Image src={compact ? '/assets/manshya-bank-icon.png' : '/assets/manshya-bank-logo.png'} alt="Manshya Bank" width={compact ? 38 : 150} height={37} unoptimized priority /></div>
 }
 
 /* ---------- sign in ---------- */
