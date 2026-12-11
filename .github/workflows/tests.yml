@@ -54,23 +54,17 @@ jobs:
           export PAYLOAD_SECRET="ci-test-$(openssl rand -hex 24)"
           pnpm exec payload run tests/integration/security.run.ts
 
-      # Unauthenticated callers must be refused by every data collection and banking action.
+      # Unauthenticated callers: every private collection and banking action must answer with
+      # its exact anonymous response. Server errors or other controls never count as a pass.
       - name: API security probe (unauthenticated)
         env:
           DATABASE_URL: file:${{ runner.temp }}/security-test.db
           NODE_OPTIONS: --no-deprecation
-          PORT: '3000'
         run: |
           export PAYLOAD_SECRET="ci-test-$(openssl rand -hex 24)"
           pnpm exec next dev --port 3000 > "$RUNNER_TEMP/next.log" 2>&1 &
-          for i in $(seq 1 90); do curl -sf -o /dev/null http://localhost:3000/ && break; sleep 2; done
-          fail=0
-          for c in accounts transactions users withdrawal-requests beneficiaries adjustments admins applications application-documents loan-applications cards notifications bill-payments scheduled-transfers deposits atm-sessions atm-transactions atms cash-out-codes commitment-fees otp-challenges risk-flags whatsapp-sessions push-subscriptions job-applications job-application-documents support-requests careers-audit vacancies; do
-            body=$(curl -s "http://localhost:3000/api/$c?limit=1")
-            if echo "$body" | grep -q '"docs"'; then echo "FAIL: /api/$c is readable without login"; fail=1; else echo "ok   /api/$c refused"; fi
-          done
-          for op in transfer accounts statement; do
-            code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{}' "http://localhost:3000/banking/$op")
-            if [ "$code" -lt 400 ]; then echo "FAIL: POST /banking/$op returned $code without login"; fail=1; else echo "ok   POST /banking/$op -> $code"; fi
-          done
-          exit $fail
+          BASE_URL=http://localhost:3000 node tests/integration/api-probe.mjs
+
+      - name: Server log (on failure)
+        if: failure()
+        run: tail -n 200 "$RUNNER_TEMP/next.log" || true

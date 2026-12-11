@@ -24,9 +24,9 @@ Run and pass before asking for a merge:
 
 - Unit tests: `pnpm test`
 - Security integration tests on a throwaway database:
-  `BANKING_LIVE=true DATABASE_URL=file:/tmp/sec.db PAYLOAD_SECRET=<any test value> pnpm payload run tests/integration/security.run.ts`
+  `BANKING_LIVE=true DATABASE_URL=file:/tmp/sec.db PAYLOAD_SECRET="test-$(openssl rand -hex 24)" pnpm payload run tests/integration/security.run.ts`
   These cover authentication and authorisation, account isolation, transaction integrity, duplicate transactions and race conditions, and ledger consistency.
-- API security: unauthenticated requests to `/api/*` collections and `/banking/*` actions must be refused.
+- API security: `tests/integration/api-probe.mjs`, run against a local server on a throwaway database. Every private collection under `/api/*` and every protected `/banking/*` action must give its exact anonymous response (refusal, or an empty data-free response for the read routes). Public by design, and so excluded: `media` (site images) and `leaders` (published leadership profiles). Any new public collection must be documented here.
 
 New financial behaviour needs a new check in `tests/integration/security.run.ts`.
 

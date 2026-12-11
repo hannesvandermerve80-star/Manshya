@@ -23,15 +23,18 @@ jobs:
       image: semgrep/semgrep
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Blocking scan (error-severity findings fail the check)
+        run: semgrep scan --metrics=off --config p/default --config p/typescript --config p/react --config p/nextjs --config p/secrets --severity ERROR --error
+      # The report is produced and published even when the blocking scan fails,
+      # and a publishing failure cannot hide the blocking verdict above.
       - name: Full scan (report to code scanning)
+        if: always()
         run: semgrep scan --metrics=off --config p/default --config p/typescript --config p/react --config p/nextjs --config p/secrets --sarif --output semgrep.sarif || true
       - uses: github/codeql-action/upload-sarif@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3
         if: always()
         with:
           sarif_file: semgrep.sarif
           category: semgrep
-      - name: Blocking scan (error-severity findings fail the check)
-        run: semgrep scan --metrics=off --config p/default --config p/typescript --config p/react --config p/nextjs --config p/secrets --severity ERROR --error
 
   codeql:
     name: CodeQL
@@ -60,26 +63,38 @@ jobs:
       security-events: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Blocking scan (critical vulnerabilities with a fix fail the check)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scanners: vuln
+          format: table
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+      - name: Blocking secret scan (any secret, at any severity, fails the check)
+        if: always()
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scanners: secret
+          format: table
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+          exit-code: '1'
+      # The report is produced and published even when a blocking scan fails,
+      # and a publishing failure cannot hide the blocking verdicts above.
       - name: Full scan (report to code scanning)
+        if: always()
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
           scanners: vuln,secret,misconfig
           format: sarif
           output: trivy.sarif
-          severity: LOW,MEDIUM,HIGH,CRITICAL
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
           exit-code: '0'
       - uses: github/codeql-action/upload-sarif@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3
         if: always()
         with:
           sarif_file: trivy.sarif
           category: trivy
-      - name: Blocking scan (critical findings with a fix, and any secret, fail the check)
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          scan-type: fs
-          scanners: vuln,secret
-          format: table
-          severity: CRITICAL
-          ignore-unfixed: true
-          exit-code: '1'
