@@ -1,6 +1,8 @@
 // Unauthenticated API probe. Every check asserts the exact anonymous response, so a server error,
 // a missing route or a different control (such as the origin check) can never count as a pass.
 // Run against a server started with a throwaway database:  BASE_URL=http://localhost:3000 node tests/integration/api-probe.mjs
+import { readFileSync } from 'node:fs'
+
 const base = (process.env.BASE_URL || 'http://localhost:3000').replace(/\/$/, '')
 const origin = new URL(base).origin
 
@@ -12,7 +14,30 @@ const privateCollections = [
   'scheduled-transfers', 'deposits', 'atm-sessions', 'atm-transactions', 'atms', 'cash-out-codes',
   'commitment-fees', 'otp-challenges', 'risk-flags', 'whatsapp-sessions', 'push-subscriptions',
   'job-applications', 'job-application-documents', 'support-requests', 'careers-audit', 'vacancies',
+  'folders', 'tags',
 ]
+
+// Banking router inventory. Every operation the router accepts must be listed below as protected or public.
+// GET read routes answer anonymous callers with 200 and an empty, data-free body (the "anonymous contract").
+const anonymousContractReads = ['identity', 'session', 'accounts', 'statement', 'beneficiaries', 'cards', 'notifications', 'bills', 'schedules', 'loans', 'profile-info', 'confirmation-letter', 'cashouts']
+const refusedReads = ['security'] // 401
+// POST actions that must be refused by the sign-in check (401) when the origin is valid.
+const protectedPosts = ['profile', 'change-password', 'logout-all', 'lookup', 'transfer', 'withdraw', 'otp-send', 'otp-verify', 'save', 'submit', 'upload',
+  'open-savings', 'savings-update', 'savings-lock', 'beneficiary-save', 'beneficiary-delete', 'bill-pay', 'loan-apply', 'schedule-create', 'schedule-cancel',
+  'card-request', 'card-action', 'notifications-read', 'prefs-save', 'address-save', 'contact-change-send', 'contact-change-verify', 'commitment-accept',
+  'cashout-request', 'atm-lookup', 'atm-approve', 'cashout-cancel', 'loan-repay', 'proof-of-payment', 'account-open']
+// Public by design: account sign-up and sign-in, sign-out, the contact form, and password reset.
+const publicPosts = ['signup', 'login', 'logout', 'support', 'reset-request', 'reset-confirm']
+
+// Drift check: read the operations the router and banking-ops actually accept from the source.
+function literalList(file, pattern) {
+  const m = readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8').match(pattern)
+  if (!m) throw new Error(`Could not find the operation list in ${file}`)
+  return [...m[1].matchAll(/'([a-z-]+)'/g)].map(x => x[1])
+}
+const opsFile = 'src/lib/banking-ops.ts', routeFile = 'src/app/(frontend)/banking/[operation]/route.ts'
+const sourceReads = [...literalList(routeFile, /if \(!\[([^\]]*)\.\.\.readOperations\]\.includes\(operation\)\)/), ...literalList(opsFile, /export const readOperations = \[([^\]]*)\]/)]
+const sourcePosts = [...literalList(routeFile, /if \(!\[([^\]]*)\.\.\.postOperations\]\.includes\(operation\)\)/), ...literalList(opsFile, /export const postOperations = \[([^\]]*)\]/)]
 
 async function waitForServer() {
   for (let i = 0; i < 120; i++) {
@@ -46,8 +71,15 @@ for (const c of privateCollections) {
   })
 }
 
-// Read routes answer anonymous callers with 200 and an empty, data-free body.
-for (const op of ['accounts', 'statement']) {
+await check('every banking operation in the router is classified as protected or public', async () => {
+  const knownReads = [...anonymousContractReads, ...refusedReads], knownPosts = [...protectedPosts, ...publicPosts]
+  const unclassified = [...sourceReads.filter(o => !knownReads.includes(o)).map(o => `GET ${o}`), ...sourcePosts.filter(o => !knownPosts.includes(o)).map(o => `POST ${o}`)]
+  const stale = [...knownReads.filter(o => !sourceReads.includes(o)).map(o => `GET ${o}`), ...knownPosts.filter(o => !sourcePosts.includes(o)).map(o => `POST ${o}`)]
+  expect(unclassified.length === 0, `new operations must be added to this probe as protected or public: ${unclassified.join(', ')}`)
+  expect(stale.length === 0, `operations listed here no longer exist in the router: ${stale.join(', ')}`)
+})
+
+for (const op of anonymousContractReads) {
   await check(`GET /banking/${op} returns no data without login`, async () => {
     const r = await call(`/banking/${op}`)
     expect(r.status === 200, `expected 200 (anonymous contract), got ${r.status}: ${r.text.slice(0, 160)}`)
@@ -59,17 +91,21 @@ for (const op of ['accounts', 'statement']) {
   })
 }
 
-await check('GET /banking/security is refused without login', async () => {
-  const r = await call('/banking/security')
-  expect(r.status === 401, `expected 401, got ${r.status}`)
-})
+for (const op of refusedReads) {
+  await check(`GET /banking/${op} is refused without login`, async () => {
+    const r = await call(`/banking/${op}`)
+    expect(r.status === 401, `expected 401, got ${r.status}: ${r.text.slice(0, 160)}`)
+  })
+}
 
-// With a valid origin the request passes the origin check and must be refused by the sign-in check.
-await check('POST /banking/transfer is refused by the sign-in check', async () => {
-  const r = await call('/banking/transfer', { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify({ to: '1000000000', amount: '10' }) })
-  expect(r.status === 401, `expected 401, got ${r.status}: ${r.text.slice(0, 160)}`)
-  expect(r.body && /sign in/i.test(r.body.error ?? ''), `expected a sign-in error, got: ${r.text.slice(0, 160)}`)
-})
+// With a valid origin each request passes the origin check and must be refused by the sign-in check.
+for (const op of protectedPosts) {
+  await check(`POST /banking/${op} is refused by the sign-in check`, async () => {
+    const r = await call(`/banking/${op}`, { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: '{}' })
+    expect(r.status === 401, `expected 401, got ${r.status}: ${r.text.slice(0, 160)}`)
+    expect(r.body && /sign in/i.test(r.body.error ?? ''), `expected a sign-in error, got: ${r.text.slice(0, 160)}`)
+  })
+}
 
 // Without an origin the cross-site request check must refuse it first.
 await check('POST /banking/transfer without an origin is refused by the origin check', async () => {

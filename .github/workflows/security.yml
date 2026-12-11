@@ -19,10 +19,14 @@ jobs:
     permissions:
       contents: read
       security-events: write
-    container:
-      image: semgrep/semgrep
+    env:
+      SEMGREP_VERSION: '1.189.0' # pinned: a scanner upgrade is a reviewed change
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install Semgrep (pinned version)
+        run: |
+          pipx install "semgrep==${SEMGREP_VERSION}"
+          semgrep --version
       - name: Blocking scan (error-severity findings fail the check)
         run: semgrep scan --metrics=off --config p/default --config p/typescript --config p/react --config p/nextjs --config p/secrets --severity ERROR --error
       # The report is produced and published even when the blocking scan fails,

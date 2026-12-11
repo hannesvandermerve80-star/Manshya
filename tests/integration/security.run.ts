@@ -12,7 +12,19 @@ const results: [string, boolean, string?][] = []
 async function check(name: string, fn: () => Promise<void>) {
   try { await fn(); results.push([name, true]) } catch (e) { results.push([name, false, e instanceof Error ? e.message : String(e)]) }
 }
-const denied = async (p: Promise<unknown>) => { try { await p } catch { return } throw new Error('was allowed but should be denied') }
+// Only a deliberate refusal counts as "denied": a Payload access error or an APIError raised by a banking rule,
+// with a 4xx status. A storage or code failure (5xx or no status) or a field-validation error (the test sent bad
+// data) fails the check, so a broken call can never pass as a security denial.
+const denied = async (p: Promise<unknown>) => {
+  try { await p } catch (e) {
+    const err = e as { name?: string; status?: number; message?: string }
+    const status = typeof err?.status === 'number' ? err.status : 0
+    if (err?.name === 'ValidationError') throw new Error(`rejected by field validation, not by a security rule: ${err.message}`)
+    if (status < 400 || status >= 500) throw new Error(`rejected by an unexpected error, not a deliberate refusal: ${err?.name} ${status || 'no status'} ${err?.message}`)
+    return
+  }
+  throw new Error('was allowed but should be denied')
+}
 const run = Date.now().toString().slice(-6)
 const mkAccountNumber = (n: number) => { const b = `10${run}${String(n).padStart(3, '0')}`; return `${b}${luhnCheckDigit(b)}` }
 const mkAdmin = (role: string, n: string) => payload.create({ collection: 'admins', overrideAccess: true, data: { email: `${n}-${run}@test.local`, password: 'Test-pass-123456!', role: role as never } })
