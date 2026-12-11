@@ -32,10 +32,18 @@ function gate(client: LibsqlClient) {
   }
 }
 
-/** Call once from onInit: WAL journal, a busy timeout for other processes (such as migrations), and the gate. */
-export async function prepareSqlite(payload: Payload) {
+/**
+ * Call once from onInit: WAL journal, a busy timeout for other processes (such as migrations), and the gate.
+ * Only for a local SQLite file. A remote libSQL URL sends each statement on its own stream, so BEGIN / COMMIT on the
+ * shared client would not hold a transaction; there the gate stays off and money services refuse to run (503).
+ */
+export async function prepareSqlite(payload: Payload, databaseUrl: string) {
   const db = payload.db as unknown as SqliteAdapter
   if (db.name !== 'sqlite' || !db.drizzle || !db.client || db.__ledgerGate) return
+  if (!databaseUrl.startsWith('file:')) {
+    payload.logger.error('[ledger] DATABASE_URL is not a local SQLite file: ledger transactions are unavailable, so money services are off.')
+    return
+  }
   await db.drizzle.run(sql`PRAGMA journal_mode = WAL`)
   await db.drizzle.run(sql`PRAGMA busy_timeout = 5000`)
   gate(db.client)

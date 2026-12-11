@@ -93,7 +93,7 @@ const baseConfig: Omit<Config, 'db' | 'editor' | 'secret'> = {
   collections: [Admins, Media, Folders, Tags, Users, Applications, ApplicationDocuments, SupportRequests, OtpChallenges, Accounts, Transactions, Deposits, CommitmentFees, WithdrawalRequests, Notifications, Beneficiaries, BillPayments, Cards, CashOutCodes, ATMs, ATMTransactions, ATMSessions, Leaders, WhatsappSessions, PushSubscriptions, ...careersCollections, Adjustments, RiskFlags, ScheduledTransfers, LoanApplications, GlAccounts, JournalEntries],
   onInit: async payload => {
     // First: SQLite in WAL mode with a busy timeout, before anything writes.
-    await prepareSqlite(payload)
+    await prepareSqlite(payload, databaseUrl)
     // Chart of accounts, then the one-time cut-over of existing balances onto the general ledger. It needs a database
     // with transactions; without one it refuses and logs, and money services stay unavailable (see inLedgerTransaction).
     try { await ensureGeneralLedger(payload) } catch (error) { payload.logger.error(`[gl] general ledger not ready: ${error instanceof Error ? error.message : 'unknown error'}`) }

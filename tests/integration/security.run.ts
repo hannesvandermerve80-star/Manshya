@@ -414,6 +414,16 @@ await check('other writes made while a posting is open are kept when that postin
   assert.ok((await reconcile(payload)).ok)
 })
 
+await check('a deposit with a 114-character reference posts with one bounded journal', async () => {
+  const ext = `LONG-${run}-`.padEnd(114, 'X')
+  assert.equal(ext.length, 114)
+  const row = await postDeposit(payload, undefined, { accountId: a.id, amount: 1_234, method: 'bank-transfer', externalReference: ext })
+  const journals = await payload.find({ collection: 'journal-entries', overrideAccess: true, depth: 0, limit: 5, where: { transaction: { equals: row.id } } })
+  assert.equal(journals.totalDocs, 1, 'expected exactly one journal for the deposit')
+  assert.equal(journals.docs[0].reference, `JE-${row.id}`, 'journal reference must be bounded and based on the transaction id')
+  assert.ok((await reconcile(payload)).ok)
+})
+
 await check('a cash code paid at an ATM is booked to ATM cash, one paid at the counter to the vault', async () => {
   const mk = async (ref: string) => payload.create({ collection: 'cash-out-codes', overrideAccess: true, depth: 0, data: { reference: ref, account: a.id, owner: alice.id, amount: 1_000, codeHash: hashCashCode(payload, ref, '12345678'), expiresAt: new Date(Date.now() + 3_600_000).toISOString(), status: 'ready' } as never })
   const atmCode = await mk(`CCA-${run}`), counterCode = await mk(`CCB-${run}`)
