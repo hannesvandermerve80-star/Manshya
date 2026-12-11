@@ -251,6 +251,10 @@ export async function postLoanDisbursement(payload: Payload, req: Partial<Payloa
     const existing = await payload.find({ collection: 'transactions', req: request as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: `LOAN-${input.loanReference}` } } })
     if (existing.docs[0]) {
       const paid = existing.docs[0]
+      // A payout that was reversed afterwards is not proof of payment: completing the loan would leave the customer
+      // owing money they no longer hold. That loan must be decided again, not completed from the old payout.
+      const reversed = await payload.count({ collection: 'transactions', req: request as PayloadRequest, overrideAccess: true, where: { and: [{ relatedReference: { equals: paid.reference } }, { direction: { equals: 'debit' } }] } })
+      if (reversed.totalDocs) throw new APIError(`The payout for loan ${input.loanReference} was reversed. It cannot be completed from that payout; record a new decision instead.`, 409)
       if (paid.amount !== input.amount) throw new APIError(`Loan ${input.loanReference} was already paid out with a different amount. Check it before trying again.`, 409)
       const total = input.totalRepayable ?? input.amount
       const journal = await payload.find({ collection: 'journal-entries', req: request as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { transaction: { equals: paid.id } } })

@@ -198,7 +198,12 @@ export async function reconcile(payload: Payload, req?: Partial<PayloadRequest>)
     if (!res.hasNextPage) break
     page++
   }
+  // Readiness: the cut-over must have committed and the whole chart must exist, or totals of zero could look "balanced".
+  const cutover = (await payload.count({ collection: 'journal-entries', req, overrideAccess: true, where: { reference: { equals: 'GL-CUTOVER' } } })).totalDocs
+  const chart = (await payload.count({ collection: 'gl-accounts', req, overrideAccess: true })).totalDocs
   const checks = [
+    { name: 'General ledger cut-over committed (GL-CUTOVER journal present)', expected: 1, actual: cutover },
+    { name: 'Chart of accounts complete', expected: Object.keys(CHART).length, actual: chart },
     { name: 'Trial balance: total debits equal total credits', expected: tb.totalDebits, actual: tb.totalCredits },
     { name: 'Loans receivable (1200) equals the amounts owed on loans', expected: owed, actual: glBal('1200') },
     { name: 'Everyday balances equal GL 2010', expected: sums.Everyday, actual: glBal('2010') },

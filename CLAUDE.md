@@ -39,8 +39,9 @@ New financial behaviour needs a new check in `tests/integration/security.run.ts`
 - Finance staff view the trial balance and reconciliation at `/staff/reports/ledger`. A failing reconciliation is an incident.
 - Release prerequisites for the general ledger:
   - `DATABASE_URL` must be a local SQLite file (`file:...`) on a persistent volume. Remote libSQL is not supported for money services: postings refuse (503) there.
-  - Before deploying the cut-over, resolve every ATM transaction marked "unconfirmed" (cash paid or not paid) and complete or reverse every loan that was paid out but is still "approved".
-  - After the first start, open `/staff/reports/ledger` and confirm every reconciliation check passes before re-enabling money services (`BANKING_LIVE=true`).
+  - Before deploying the cut-over: switch money services off (remove `BANKING_LIVE`), stop new payouts, and resolve every ATM transaction marked "authorized" or "unconfirmed" (cash paid or not paid).
+  - Do not complete a loan that was paid out but is still "approved" by running the payout again on the old release. After the upgrade, completing it books only its receivable without a second credit. A payout that was reversed cannot be completed; the loan must be decided again. Follow the team's policy for each case.
+  - After the first start, open `/staff/reports/ledger` and confirm every check passes, including "General ledger cut-over committed" and "Chart of accounts complete", before switching money services back on (`BANKING_LIVE=true`).
 
 ## Deployment rules
 

@@ -469,6 +469,26 @@ await check('a payout retry with different terms than the receivable already boo
   assert.ok(rec.ok, rec.checks.filter(c => !c.ok).map(c => `${c.name}: expected ${c.expected}, got ${c.actual}`).join('; '))
 })
 
+await check('a loan whose payout was reversed cannot be completed from that payout', async () => {
+  const l = await payload.create({ collection: 'loan-applications', overrideAccess: true, data: { reference: `LNV-${run}`, owner: alice.id, account: a.id, amount: 12_000, termMonths: 6, purpose: 'business', employment: 'Shop', monthlyIncome: 500_000 } as never })
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops1, collection: 'admins' }), data: { status: 'approved', staffNote: 'Approved' } as never })
+  const before = await balance(a.id as number)
+  await postLoanDisbursement(payload, undefined, { accountId: a.id, amount: 12_000, loanReference: `LNV-${run}`, totalRepayable: 12_000 })
+  // Operations recovers the stranded payout with a reversal of that payment.
+  await postAdjustment(payload, undefined, { accountId: a.id, kind: 'reversal', direction: 'debit', amount: 12_000, reason: 'stranded payout recovered', relatedReference: `LOAN-LNV-${run}`, contra: '1200' })
+  assert.equal(await balance(a.id as number), before)
+  await denied(payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'disbursed', interestRatePct: 0, agreementSigned: true } as never }))
+  assert.equal((await payload.findByID({ collection: 'loan-applications', id: l.id, overrideAccess: true, depth: 0 })).status, 'approved')
+  assert.equal(await balance(a.id as number), before)
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'declined', staffNote: 'Payout reversed; reapply' } as never }).catch(() => undefined)
+})
+
+await check('the ledger report is not "ready" without a committed cut-over and a complete chart', async () => {
+  const rec = await reconcile(payload)
+  const cut = rec.checks.find(c => c.name.startsWith('General ledger cut-over committed')), chart = rec.checks.find(c => c.name === 'Chart of accounts complete')
+  assert.ok(cut?.ok && chart?.ok, 'cut-over and chart checks must be present and passing')
+})
+
 await check('a payout made before general-ledger cut-over books only its receivable when the loan is completed', async () => {
   const l = await payload.create({ collection: 'loan-applications', overrideAccess: true, data: { reference: `LNL-${run}`, owner: alice.id, account: a.id, amount: 20_000, termMonths: 4, purpose: 'business', employment: 'Shop', monthlyIncome: 500_000 } as never })
   await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops1, collection: 'admins' }), data: { status: 'approved', staffNote: 'Approved' } as never })
@@ -480,12 +500,16 @@ await check('a payout made before general-ledger cut-over books only its receiva
     await payload.create({ collection: 'transactions', req, overrideAccess: true, context: { ledger: true }, depth: 0, data: { reference: `LOAN-LNL-${run}`, account: a.id, owner: alice.id, type: 'loan-disbursement', direction: 'credit', amount: 20_000, balanceAfter: before + 20_000, narrative: 'legacy payout', groupId: `legacy-${run}`, status: 'posted' } as never })
     await writeJournal(payload, req, { reference: `OPEN-LEGACY-${run}`, groupId: 'gl-cutover', source: 'opening-balance', narrative: 'legacy opening', lines: [{ code: '2010', side: 'credit', amount: 20_000, customerAccount: a.id }, { code: '1990', side: 'debit', amount: 20_000 }] })
   })
-  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'disbursed', interestRatePct: 0, agreementSigned: true } as never })
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'disbursed', interestRatePct: 24, agreementSigned: true } as never })
   assert.equal(await balance(a.id as number), before + 20_000, 'the legacy loan was paid again')
+  const r24 = 0.24 / 12, total24 = Math.ceil((20_000 * r24) / (1 - (1 + r24) ** -4)) * 4
+  assert.equal((await payload.findByID({ collection: 'loan-applications', id: l.id, overrideAccess: true, depth: 0 })).totalRepayable, total24)
   const tx = (await payload.find({ collection: 'transactions', overrideAccess: true, depth: 0, limit: 1, where: { reference: { equals: `LOAN-LNL-${run}` } } })).docs[0]
   const j = (await payload.find({ collection: 'journal-entries', overrideAccess: true, depth: 0, limit: 5, where: { transaction: { equals: tx.id } } })).docs
   assert.equal(j.length, 1); assert.equal(j[0].source, 'loan-disbursement-legacy')
-  assert.equal((j[0].lines ?? []).filter(x => x.code === '1200').reduce((t, x) => t + (x.debit ?? 0), 0), 20_000)
+  const line = (code: string, side: 'debit' | 'credit') => (j[0].lines ?? []).filter(x => x.code === code).reduce((t, x) => t + (x[side] ?? 0), 0)
+  assert.ok(total24 > 20_000)
+  assert.equal(line('1200', 'debit'), total24); assert.equal(line('1990', 'credit'), 20_000); assert.equal(line('2300', 'credit'), total24 - 20_000)
   assert.equal((j[0].lines ?? []).some(x => x.code === '2010'), false, 'the customer must not be credited again')
   const rec = await reconcile(payload)
   assert.ok(rec.ok, rec.checks.filter(c => !c.ok).map(c => `${c.name}: expected ${c.expected}, got ${c.actual}`).join('; '))
