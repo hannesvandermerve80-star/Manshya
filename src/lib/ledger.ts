@@ -154,12 +154,42 @@ export async function postPayment(payload: Payload, req: Partial<PayloadRequest>
 /** Bank charges, refunds, reversals and corrections posted by staff. Always a new entry; history is never edited. */
 export async function postAdjustment(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; kind: 'fee' | 'refund' | 'reversal' | 'adjustment'; direction: 'credit' | 'debit'; amount: number; reason: string; relatedReference?: string; contra?: GlCode }) {
   requireBankingLive()
-  return inLedgerTransaction(payload, req, request => post(payload, request, {
-    accountId: input.accountId, direction: input.direction, amount: input.amount, type: input.kind, relatedReference: input.relatedReference,
+  return inLedgerTransaction(payload, req, async request => {
     // Fees and fee refunds go to fee income; other reversals and corrections go to suspense unless the caller knows the source.
-    contra: input.contra ?? (input.kind === 'fee' || input.kind === 'refund' ? '4100' : '1900'),
-    narrative: `${input.kind[0].toUpperCase()}${input.kind.slice(1)}: ${input.reason}`, groupId: randomUUID(), reference: `ADJ-${randomUUID()}`,
-  }))
+    let contra: GlCode = input.contra ?? (input.kind === 'fee' || input.kind === 'refund' ? '4100' : '1900')
+    let extraLines: JournalLine[] = []
+    // A full reversal of a specific posting mirrors that posting's journal, so every account (cash, loans receivable,
+    // unearned interest...) returns to where it was, not only the customer's balance.
+    if (input.kind === 'reversal' && !input.contra && input.relatedReference) {
+      const mirror = await mirrorOfPosting(payload, request, input.relatedReference, input.accountId, input.direction, input.amount)
+      if (mirror) { contra = mirror.contra; extraLines = mirror.extraLines }
+    }
+    return post(payload, request, {
+      accountId: input.accountId, direction: input.direction, amount: input.amount, type: input.kind, relatedReference: input.relatedReference, contra, extraLines,
+      narrative: `${input.kind[0].toUpperCase()}${input.kind.slice(1)}: ${input.reason}`, groupId: randomUUID(), reference: `ADJ-${randomUUID()}`,
+    })
+  })
+}
+
+/**
+ * The journal that undoes a posting: same accounts, sides swapped. Only for a full reversal of a posting on the same
+ * account in the opposite direction, whose journal exists (postings from before cut-over have none: those reversals
+ * go to suspense for operations to clear).
+ */
+async function mirrorOfPosting(payload: Payload, req: Partial<PayloadRequest>, reference: string, accountId: number | string, direction: 'credit' | 'debit', amount: number): Promise<{ contra: GlCode; extraLines: JournalLine[] } | null> {
+  const tx = (await payload.find({ collection: 'transactions', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: reference } } })).docs[0]
+  if (!tx || tx.amount !== amount || tx.direction === direction) return null
+  const txAccount = typeof tx.account === 'object' && tx.account ? tx.account.id : tx.account
+  if (String(txAccount) !== String(accountId)) return null
+  const journal = (await payload.find({ collection: 'journal-entries', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { transaction: { equals: tx.id } } })).docs[0]
+  if (!journal) return null
+  const lines = (journal.lines ?? []).map(l => ({ code: l.code as GlCode, debit: l.debit ?? 0, credit: l.credit ?? 0, customer: Boolean(l.customerAccount) }))
+  const customerIndex = lines.findIndex(l => l.customer)
+  // The main contra line: the first bank-side line for the full amount, on the side opposite the customer line.
+  const contraIndex = lines.findIndex((l, i) => i !== customerIndex && !l.customer && (tx.direction === 'credit' ? l.debit : l.credit) === amount)
+  if (customerIndex < 0 || contraIndex < 0) return null
+  const extraLines: JournalLine[] = lines.filter((_, i) => i !== customerIndex && i !== contraIndex).map(l => l.debit > 0 ? { code: l.code, side: 'credit' as const, amount: l.debit } : { code: l.code, side: 'debit' as const, amount: l.credit })
+  return { contra: lines[contraIndex].code, extraLines }
 }
 
 /** Open a flag for staff when activity looks unusual. Never blocks the customer by itself. */
@@ -240,38 +270,51 @@ export async function postInterest(payload: Payload, req: Partial<PayloadRequest
 }
 
 /** Loan money paid into the customer's account. Called from the loan record's own hook, inside its database transaction. */
-export async function postLoanDisbursement(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; loanReference: string; totalRepayable?: number }) {
+export type LoanCompletion = { id: number | string; interestRatePct: number; monthlyInstalment: number; disbursedBy: number | string }
+
+/**
+ * Pay out a loan. When `loan` is given, the loan record is saved as disbursed inside the same database transaction
+ * as the payout posting, so a payout can never commit without its loan being marked paid out (or the reverse).
+ * Idempotent on LOAN-<reference>: a payout that already exists is returned instead of paying again.
+ */
+export async function postLoanDisbursement(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; loanReference: string; totalRepayable?: number; loan?: LoanCompletion }) {
   requireBankingLive()
   // The receivable is booked at the full amount agreed; the interest part waits in unearned interest until it is earned.
-  const interest = Math.max(0, (input.totalRepayable ?? input.amount) - input.amount)
+  const total = input.totalRepayable ?? input.amount
+  const interest = Math.max(0, total - input.amount)
   const extraLines: JournalLine[] = interest > 0 ? [{ code: '1200', side: 'debit', amount: interest }, { code: '2300', side: 'credit', amount: interest }] : []
   return inLedgerTransaction(payload, req, async request => {
-    // Idempotent: if this loan was already paid out (for example the posting committed but saving the loan as
-    // disbursed then failed), return that posting so a retry completes the loan without paying it again.
+    const completeLoan = async (transactionId: number | string) => {
+      if (!input.loan) return
+      await payload.update({ collection: 'loan-applications', id: input.loan.id, req: request as PayloadRequest, depth: 0, overrideAccess: true, context: { loanRepayment: true },
+        data: { status: 'disbursed', interestRatePct: input.loan.interestRatePct, monthlyInstalment: input.loan.monthlyInstalment, totalRepayable: total, outstanding: total, disbursedBy: input.loan.disbursedBy as number, disbursedAt: new Date().toISOString(), disbursementTransaction: transactionId as number } })
+    }
     const existing = await payload.find({ collection: 'transactions', req: request as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: `LOAN-${input.loanReference}` } } })
     if (existing.docs[0]) {
       const paid = existing.docs[0]
-      // A payout that was reversed afterwards is not proof of payment: completing the loan would leave the customer
-      // owing money they no longer hold. That loan must be decided again, not completed from the old payout.
-      const reversed = await payload.count({ collection: 'transactions', req: request as PayloadRequest, overrideAccess: true, where: { and: [{ relatedReference: { equals: paid.reference } }, { direction: { equals: 'debit' } }] } })
-      if (reversed.totalDocs) throw new APIError(`The payout for loan ${input.loanReference} was reversed. It cannot be completed from that payout; record a new decision instead.`, 409)
+      // A payout that was reversed afterwards is not proof of payment. Only a reversal counts: a fee that merely
+      // refers to the payout does not.
+      const reversed = await payload.count({ collection: 'transactions', req: request as PayloadRequest, overrideAccess: true, where: { and: [{ relatedReference: { equals: paid.reference } }, { type: { equals: 'reversal' } }, { direction: { equals: 'debit' } }] } })
+      if (reversed.totalDocs) throw new APIError(`The payout for loan ${input.loanReference} was reversed. It cannot be completed from that payout; decline the loan and record a new decision instead.`, 409)
       if (paid.amount !== input.amount) throw new APIError(`Loan ${input.loanReference} was already paid out with a different amount. Check it before trying again.`, 409)
-      const total = input.totalRepayable ?? input.amount
       const journal = await payload.find({ collection: 'journal-entries', req: request as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { transaction: { equals: paid.id } } })
       if (journal.docs[0]) {
         // The retry must carry the same terms as the receivable already booked.
         const booked = (journal.docs[0].lines ?? []).filter(l => l.code === '1200').reduce((t, l) => t + (l.debit ?? 0), 0)
         if (booked !== total) throw new APIError(`Loan ${input.loanReference} was already paid out with a total repayable of ${formatMoney(booked)}, not ${formatMoney(total)}. Use the same rate and term.`, 409)
-        return paid
+      } else {
+        // Paid out by the ledger before general-ledger cut-over, with the loan never saved as disbursed: the customer
+        // credit is already inside the opening balance (against migration suspense), so book only the receivable.
+        await writeJournal(payload, request, { reference: `JE-${paid.id}`, groupId: paid.groupId ?? randomUUID(), source: 'loan-disbursement-legacy', transaction: paid.id,
+          narrative: `Receivable for loan ${input.loanReference}, paid out before general-ledger cut-over`,
+          lines: [{ code: '1200', side: 'debit', amount: total }, { code: '1990', side: 'credit', amount: input.amount }, ...(interest > 0 ? [{ code: '2300' as GlCode, side: 'credit' as const, amount: interest }] : [])] })
       }
-      // Paid out by the ledger before general-ledger cut-over, with the loan never saved as disbursed: the customer
-      // credit is already inside the opening balance (against migration suspense), so book only the receivable.
-      await writeJournal(payload, request, { reference: `JE-${paid.id}`, groupId: paid.groupId ?? randomUUID(), source: 'loan-disbursement-legacy', transaction: paid.id,
-        narrative: `Receivable for loan ${input.loanReference}, paid out before general-ledger cut-over`,
-        lines: [{ code: '1200', side: 'debit', amount: total }, { code: '1990', side: 'credit', amount: input.amount }, ...(total > input.amount ? [{ code: '2300' as GlCode, side: 'credit' as const, amount: total - input.amount }] : [])] })
+      await completeLoan(paid.id)
       return paid
     }
-    return post(payload, request, { accountId: input.accountId, direction: 'credit', amount: input.amount, type: 'loan-disbursement', contra: '1200', extraLines, narrative: `Loan ${input.loanReference} paid out`, groupId: randomUUID(), reference: `LOAN-${input.loanReference}` })
+    const row = await post(payload, request, { accountId: input.accountId, direction: 'credit', amount: input.amount, type: 'loan-disbursement', contra: '1200', extraLines, narrative: `Loan ${input.loanReference} paid out`, groupId: randomUUID(), reference: `LOAN-${input.loanReference}` })
+    await completeLoan(row.id)
+    return row
   })
 }
 

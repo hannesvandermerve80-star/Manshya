@@ -18,6 +18,14 @@ export const LoanApplications: CollectionConfig = {
       if (context?.loanRepayment) return data
       if (!originalDoc || data.status === undefined || data.status === originalDoc.status) return data
       if (['declined', 'disbursed', 'repaid'].includes(originalDoc.status)) throw new APIError('This application is closed.', 409)
+      if (originalDoc.status === 'approved' && data.status === 'declined') {
+        // An approved loan can be declined only after its payout was reversed: a new decision, with a note.
+        const reversed = await req.payload.count({ collection: 'transactions', req, overrideAccess: true, where: { and: [{ relatedReference: { equals: `LOAN-${originalDoc.reference}` } }, { type: { equals: 'reversal' } }, { direction: { equals: 'debit' } }] } })
+        if (!reversed.totalDocs) throw new APIError('This application has already been decided. Approved loans can only be paid out, unless the payout was reversed.', 409)
+        if (!String(data.staffNote ?? '').trim() || String(data.staffNote).trim() === String(originalDoc.staffNote ?? '').trim()) throw new APIError('Add a new note explaining why the loan is declined after its payout was reversed.', 400)
+        data.decidedBy = req.user?.id; data.decidedAt = new Date().toISOString()
+        return data
+      }
       if (originalDoc.status === 'approved' && data.status !== 'disbursed') throw new APIError('This application has already been decided. Approved loans can only be paid out.', 409)
       if (['approved', 'declined'].includes(data.status)) {
         if (!String(data.staffNote ?? originalDoc.staffNote ?? '').trim()) throw new APIError('Add a note for the customer explaining the decision, including next steps.', 400)
@@ -36,7 +44,8 @@ export const LoanApplications: CollectionConfig = {
         const principal = Number(originalDoc.amount), n = Number(originalDoc.termMonths), r = rate / 100 / 12
         const instalment = Math.ceil(r === 0 ? principal / n : (principal * r) / (1 - (1 + r) ** -n))
         const accountId = typeof originalDoc.account === 'object' ? originalDoc.account.id : originalDoc.account
-        const entry = await postLoanDisbursement(req.payload, req, { accountId, amount: principal, loanReference: originalDoc.reference, totalRepayable: instalment * n })
+        // The loan is saved as disbursed inside the payout's own database transaction; the fields below repeat it here.
+        const entry = await postLoanDisbursement(req.payload, req, { accountId, amount: principal, loanReference: originalDoc.reference, totalRepayable: instalment * n, loan: { id: originalDoc.id, interestRatePct: rate, monthlyInstalment: instalment, disbursedBy: req.user.id } })
         Object.assign(data, { interestRatePct: rate, monthlyInstalment: instalment, totalRepayable: instalment * n, outstanding: instalment * n, disbursedBy: req.user.id, disbursedAt: new Date().toISOString(), disbursementTransaction: entry.id })
       }
       return data

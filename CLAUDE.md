@@ -39,9 +39,12 @@ New financial behaviour needs a new check in `tests/integration/security.run.ts`
 - Finance staff view the trial balance and reconciliation at `/staff/reports/ledger`. A failing reconciliation is an incident.
 - Release prerequisites for the general ledger:
   - `DATABASE_URL` must be a local SQLite file (`file:...`) on a persistent volume. Remote libSQL is not supported for money services: postings refuse (503) there.
-  - Before deploying the cut-over: switch money services off (remove `BANKING_LIVE`), stop new payouts, and resolve every ATM transaction marked "authorized" or "unconfirmed" (cash paid or not paid).
-  - Do not complete a loan that was paid out but is still "approved" by running the payout again on the old release. After the upgrade, completing it books only its receivable without a second credit. A payout that was reversed cannot be completed; the loan must be decided again. Follow the team's policy for each case.
-  - After the first start, open `/staff/reports/ledger` and confirm every check passes, including "General ledger cut-over committed" and "Chart of accounts complete", before switching money services back on (`BANKING_LIVE=true`).
+  - Release sequence for the cut-over:
+    1. Stop new payouts while money services stay on: set every ATM to offline or maintenance, and stop releasing withdrawals, bill payments, cash codes and loan payouts.
+    2. Drain with money services still on, because recoveries are postings too: resolve every ATM transaction marked "authorized" or "unconfirmed" (cash paid, or cash not paid, which returns the money), and every loan that was paid out but is still "approved".
+    3. Check the queues are empty, then switch money services off (remove `BANKING_LIVE`) and deploy.
+    4. After the first start, open `/staff/reports/ledger` and confirm every check passes, including "General ledger cut-over committed" and "Chart of accounts complete". Then switch money services back on (`BANKING_LIVE=true`) and bring ATMs and payouts back.
+  - Never complete a stranded loan by running its payout again on the old release. After the upgrade, a payout and its loan status commit together. A stranded loan from before is completed without a second credit (only its receivable is booked); a payout that was reversed cannot be completed, and the loan is then declined with a new note. A full reversal of a posting (an Adjustment of kind reversal with the posting's reference) mirrors its journal, so cash, loans receivable and unearned interest are all unwound.
 
 ## Deployment rules
 

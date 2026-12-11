@@ -473,14 +473,54 @@ await check('a loan whose payout was reversed cannot be completed from that payo
   const l = await payload.create({ collection: 'loan-applications', overrideAccess: true, data: { reference: `LNV-${run}`, owner: alice.id, account: a.id, amount: 12_000, termMonths: 6, purpose: 'business', employment: 'Shop', monthlyIncome: 500_000 } as never })
   await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops1, collection: 'admins' }), data: { status: 'approved', staffNote: 'Approved' } as never })
   const before = await balance(a.id as number)
-  await postLoanDisbursement(payload, undefined, { accountId: a.id, amount: 12_000, loanReference: `LNV-${run}`, totalRepayable: 12_000 })
-  // Operations recovers the stranded payout with a reversal of that payment.
-  await postAdjustment(payload, undefined, { accountId: a.id, kind: 'reversal', direction: 'debit', amount: 12_000, reason: 'stranded payout recovered', relatedReference: `LOAN-LNV-${run}`, contra: '1200' })
+  await postLoanDisbursement(payload, undefined, { accountId: a.id, amount: 12_000, loanReference: `LNV-${run}`, totalRepayable: 12_600 })
+  // Operations recovers the stranded payout the way staff do (an Adjustment reversal, no account chosen):
+  // it mirrors the payout's journal, so loans receivable and unearned interest are unwound too.
+  await postAdjustment(payload, undefined, { accountId: a.id, kind: 'reversal', direction: 'debit', amount: 12_000, reason: 'stranded payout recovered', relatedReference: `LOAN-LNV-${run}` })
+  const revTx = (await payload.find({ collection: 'transactions', overrideAccess: true, depth: 0, limit: 1, sort: '-createdAt', where: { relatedReference: { equals: `LOAN-LNV-${run}` } } })).docs[0]
+  const revJ = (await payload.find({ collection: 'journal-entries', overrideAccess: true, depth: 0, limit: 1, where: { transaction: { equals: revTx.id } } })).docs[0]
+  const rl = (code: string, side: 'debit' | 'credit') => (revJ.lines ?? []).filter(x => x.code === code).reduce((t, x) => t + (x[side] ?? 0), 0)
+  assert.equal(rl('2010', 'debit'), 12_000); assert.equal(rl('1200', 'credit'), 12_600); assert.equal(rl('2300', 'debit'), 600)
   assert.equal(await balance(a.id as number), before)
   await denied(payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'disbursed', interestRatePct: 0, agreementSigned: true } as never }))
   assert.equal((await payload.findByID({ collection: 'loan-applications', id: l.id, overrideAccess: true, depth: 0 })).status, 'approved')
   assert.equal(await balance(a.id as number), before)
-  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'declined', staffNote: 'Payout reversed; reapply' } as never }).catch(() => undefined)
+  // A new decision: the reversed loan can be declined, with a new note, and is then closed.
+  await denied(payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'declined' } as never }))
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'declined', staffNote: 'Payout reversed; please reapply' } as never })
+  assert.equal((await payload.findByID({ collection: 'loan-applications', id: l.id, overrideAccess: true, depth: 0 })).status, 'declined')
+  await denied(payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops1, collection: 'admins' }), data: { status: 'disbursed', interestRatePct: 0, agreementSigned: true } as never }))
+  const rec = await reconcile(payload)
+  assert.ok(rec.ok, rec.checks.filter(c => !c.ok).map(c => `${c.name}: expected ${c.expected}, got ${c.actual}`).join('; '))
+})
+
+await check('an approved loan without a reversed payout cannot be declined', async () => {
+  const l = await payload.create({ collection: 'loan-applications', overrideAccess: true, data: { reference: `LND-${run}`, owner: alice.id, account: a.id, amount: 10_000, termMonths: 6, purpose: 'business', employment: 'Shop', monthlyIncome: 500_000 } as never })
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops1, collection: 'admins' }), data: { status: 'approved', staffNote: 'Approved' } as never })
+  await denied(payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'declined', staffNote: 'Changed mind' } as never }))
+})
+
+await check('a fee that refers to a payout does not block completing its loan', async () => {
+  const l = await payload.create({ collection: 'loan-applications', overrideAccess: true, data: { reference: `LNF-${run}`, owner: alice.id, account: a.id, amount: 18_000, termMonths: 6, purpose: 'business', employment: 'Shop', monthlyIncome: 500_000 } as never })
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops1, collection: 'admins' }), data: { status: 'approved', staffNote: 'Approved' } as never })
+  await postLoanDisbursement(payload, undefined, { accountId: a.id, amount: 18_000, loanReference: `LNF-${run}`, totalRepayable: 18_000 })
+  await postAdjustment(payload, undefined, { accountId: a.id, kind: 'fee', direction: 'debit', amount: 100, reason: 'loan arrangement fee', relatedReference: `LOAN-LNF-${run}` })
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'disbursed', interestRatePct: 0, agreementSigned: true } as never })
+  assert.equal((await payload.findByID({ collection: 'loan-applications', id: l.id, overrideAccess: true, depth: 0 })).status, 'disbursed')
+  const rec = await reconcile(payload)
+  assert.ok(rec.ok, rec.checks.filter(c => !c.ok).map(c => `${c.name}: expected ${c.expected}, got ${c.actual}`).join('; '))
+})
+
+await check('a payout saves its loan as disbursed in the same database transaction', async () => {
+  const l = await payload.create({ collection: 'loan-applications', overrideAccess: true, data: { reference: `LNA-${run}`, owner: alice.id, account: a.id, amount: 15_000, termMonths: 6, purpose: 'business', employment: 'Shop', monthlyIncome: 500_000 } as never })
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops1, collection: 'admins' }), data: { status: 'approved', staffNote: 'Approved' } as never })
+  // Called directly, with no outer save of the loan afterwards: the loan must already be saved as disbursed.
+  const row = await postLoanDisbursement(payload, undefined, { accountId: a.id, amount: 15_000, loanReference: `LNA-${run}`, totalRepayable: 15_000, loan: { id: l.id, interestRatePct: 0, monthlyInstalment: 2_500, disbursedBy: ops2.id } })
+  const saved = await payload.findByID({ collection: 'loan-applications', id: l.id, overrideAccess: true, depth: 0 })
+  assert.equal(saved.status, 'disbursed'); assert.equal(saved.totalRepayable, 15_000)
+  assert.equal(String(typeof saved.disbursementTransaction === 'object' && saved.disbursementTransaction ? saved.disbursementTransaction.id : saved.disbursementTransaction), String(row.id))
+  const rec = await reconcile(payload)
+  assert.ok(rec.ok, rec.checks.filter(c => !c.ok).map(c => `${c.name}: expected ${c.expected}, got ${c.actual}`).join('; '))
 })
 
 await check('the ledger report is not "ready" without a committed cut-over and a complete chart', async () => {
