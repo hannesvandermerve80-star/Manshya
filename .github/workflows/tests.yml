@@ -1,0 +1,68 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-and-security-integration:
+    name: Unit and banking security tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Type check
+        run: pnpm exec tsc --noEmit -p .
+
+      - name: Unit tests
+        run: pnpm test
+
+      # Authentication, authorisation, account isolation, transaction integrity,
+      # duplicate transactions and race conditions, ledger consistency.
+      # Runs on a throwaway SQLite database with generated test data only.
+      - name: Banking security integration tests
+        env:
+          BANKING_LIVE: 'true'
+          DATABASE_URL: file:${{ runner.temp }}/security-test.db
+          NODE_OPTIONS: --no-deprecation
+        run: |
+          export PAYLOAD_SECRET="ci-test-$(openssl rand -hex 24)"
+          pnpm exec payload run tests/integration/security.run.ts
+
+      # Unauthenticated callers must be refused by every data collection and banking action.
+      - name: API security probe (unauthenticated)
+        env:
+          DATABASE_URL: file:${{ runner.temp }}/security-test.db
+          NODE_OPTIONS: --no-deprecation
+          PORT: '3000'
+        run: |
+          export PAYLOAD_SECRET="ci-test-$(openssl rand -hex 24)"
+          pnpm exec next dev --port 3000 > "$RUNNER_TEMP/next.log" 2>&1 &
+          for i in $(seq 1 90); do curl -sf -o /dev/null http://localhost:3000/ && break; sleep 2; done
+          fail=0
+          for c in accounts transactions users withdrawal-requests beneficiaries adjustments admins applications application-documents loan-applications cards notifications bill-payments scheduled-transfers deposits atm-sessions atm-transactions atms cash-out-codes commitment-fees otp-challenges risk-flags whatsapp-sessions push-subscriptions job-applications job-application-documents support-requests careers-audit vacancies; do
+            body=$(curl -s "http://localhost:3000/api/$c?limit=1")
+            if echo "$body" | grep -q '"docs"'; then echo "FAIL: /api/$c is readable without login"; fail=1; else echo "ok   /api/$c refused"; fi
+          done
+          for op in transfer accounts statement; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{}' "http://localhost:3000/banking/$op")
+            if [ "$code" -lt 400 ]; then echo "FAIL: POST /banking/$op returned $code without login"; fail=1; else echo "ok   POST /banking/$op -> $code"; fi
+          done
+          exit $fail
