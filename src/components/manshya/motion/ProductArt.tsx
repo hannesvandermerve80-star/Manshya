@@ -44,4 +44,4 @@ function BusinessArt() { return <Wrap id="bz">
   {[0, 1, 2].map(r => <rect key={r} x={40} y={60 + r * 14} width="10" height="8" rx="1.5" fill="#079c70" opacity=".5" />)}
   <rect x="140" y="52" width="20" height="4" rx="2" fill="#fff" opacity=".8" /><rect x="140" y="62" width="14" height="4" rx="2" fill="#fff" opacity=".6" />
 </Wrap> }
-export const productArt: Record<string, () => ReactNode> = { 'Everyday banking': Everyday, Cards: CardsArt, Borrow: BorrowArt, Invest: InvestArt, Insure: InsureArt, Business: BusinessArt }
+export const productArt: Record<string, () => ReactNode> = { 'Everyday banking': Everyday, Cards: CardsArt, Borrow: BorrowArt, Invest: InvestArt, Save: InvestArt, Insure: InsureArt, Business: BusinessArt }
