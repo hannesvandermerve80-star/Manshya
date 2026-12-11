@@ -245,7 +245,16 @@ export async function postLoanDisbursement(payload: Payload, req: Partial<Payloa
   // The receivable is booked at the full amount agreed; the interest part waits in unearned interest until it is earned.
   const interest = Math.max(0, (input.totalRepayable ?? input.amount) - input.amount)
   const extraLines: JournalLine[] = interest > 0 ? [{ code: '1200', side: 'debit', amount: interest }, { code: '2300', side: 'credit', amount: interest }] : []
-  return inLedgerTransaction(payload, req, request => post(payload, request, { accountId: input.accountId, direction: 'credit', amount: input.amount, type: 'loan-disbursement', contra: '1200', extraLines, narrative: `Loan ${input.loanReference} paid out`, groupId: randomUUID(), reference: `LOAN-${input.loanReference}` }))
+  return inLedgerTransaction(payload, req, async request => {
+    // Idempotent: if this loan was already paid out (for example the posting committed but saving the loan as
+    // disbursed then failed), return that posting so a retry completes the loan without paying it again.
+    const existing = await payload.find({ collection: 'transactions', req: request as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: `LOAN-${input.loanReference}` } } })
+    if (existing.docs[0]) {
+      if (existing.docs[0].amount !== input.amount) throw new APIError(`Loan ${input.loanReference} was already paid out with a different amount. Check it before trying again.`, 409)
+      return existing.docs[0]
+    }
+    return post(payload, request, { accountId: input.accountId, direction: 'credit', amount: input.amount, type: 'loan-disbursement', contra: '1200', extraLines, narrative: `Loan ${input.loanReference} paid out`, groupId: randomUUID(), reference: `LOAN-${input.loanReference}` })
+  })
 }
 
 /** What is still owed on a loan: the total agreed minus every repayment posted against it. */

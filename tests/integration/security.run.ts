@@ -3,9 +3,10 @@ import { getPayload } from 'payload'
 import config from '../../src/payload.config'
 import assert from 'node:assert/strict'
 import { luhnCheckDigit } from '../../src/lib/money'
-import { ensureGeneralLedger, inLedgerTransaction, loanOutstanding, postAdjustment, postDeposit, postLoanRepayment, postTransfer, postWithdrawal } from '../../src/lib/ledger'
+import { ensureGeneralLedger, inLedgerTransaction, loanOutstanding, postAdjustment, postDeposit, postLoanDisbursement, postLoanRepayment, postTransfer, postWithdrawal } from '../../src/lib/ledger'
 import { compareAndSetBalance, depositAccountFor, reconcile, settlementAccountFor, trialBalance, writeJournal } from '../../src/lib/gl'
 import { hashCashCode } from '../../src/lib/cash-code'
+import { isFenced, rollbackOrFence, resetFenceForTests } from '../../src/lib/db-transactions'
 import { monthlyInterest, runInterest } from '../../src/lib/interest'
 import { runDueSchedules } from '../../src/lib/scheduled-transfers'
 
@@ -424,6 +425,24 @@ await check('a deposit with a 114-character reference posts with one bounded jou
   assert.ok((await reconcile(payload)).ok)
 })
 
+await check('a loan payout that posted but was not saved as paid out completes on retry without paying twice', async () => {
+  const l = await payload.create({ collection: 'loan-applications', overrideAccess: true, data: { reference: `LNR-${run}`, owner: alice.id, account: a.id, amount: 50_000, termMonths: 6, purpose: 'business', employment: 'Shop', monthlyIncome: 500_000 } as never })
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops1, collection: 'admins' }), data: { status: 'approved', staffNote: 'Approved' } as never })
+  const before = await balance(a.id as number)
+  // The posting commits, then (simulated) saving the loan as disbursed fails: the loan is still "approved".
+  await postLoanDisbursement(payload, undefined, { accountId: a.id, amount: 50_000, loanReference: `LNR-${run}`, totalRepayable: 52_000 })
+  assert.equal(await balance(a.id as number), before + 50_000)
+  assert.equal(!(await reconcile(payload)).ok, true, 'reconciliation must flag the stranded payout until the loan is completed')
+  // Retry by a second staff member completes the loan and does not pay again.
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'disbursed', interestRatePct: 0, agreementSigned: true } as never })
+  assert.equal(await balance(a.id as number), before + 50_000, 'the loan was paid twice')
+  assert.equal((await payload.count({ collection: 'transactions', overrideAccess: true, where: { reference: { equals: `LOAN-LNR-${run}` } } })).totalDocs, 1)
+  const done = await payload.findByID({ collection: 'loan-applications', id: l.id, overrideAccess: true, depth: 0 })
+  assert.equal(done.status, 'disbursed')
+  // A retry with a different amount is refused rather than silently accepted.
+  await assert.rejects(postLoanDisbursement(payload, undefined, { accountId: a.id, amount: 60_000, loanReference: `LNR-${run}` }), /already paid out with a different amount/)
+})
+
 await check('a cash code paid at an ATM is booked to ATM cash, one paid at the counter to the vault', async () => {
   const mk = async (ref: string) => payload.create({ collection: 'cash-out-codes', overrideAccess: true, depth: 0, data: { reference: ref, account: a.id, owner: alice.id, amount: 1_000, codeHash: hashCashCode(payload, ref, '12345678'), expiresAt: new Date(Date.now() + 3_600_000).toISOString(), status: 'ready' } as never })
   const atmCode = await mk(`CCA-${run}`), counterCode = await mk(`CCB-${run}`)
@@ -451,6 +470,19 @@ await check('the general ledger cut-over runs once only', async () => {
   await ensureGeneralLedger(payload); await ensureGeneralLedger(payload)
   assert.equal((await payload.count({ collection: 'journal-entries', overrideAccess: true })).totalDocs, before)
   assert.equal((await payload.count({ collection: 'journal-entries', overrideAccess: true, where: { reference: { equals: 'GL-CUTOVER' } } })).totalDocs, 1)
+})
+
+// Last: it fences the shared connection on purpose, then resets it.
+await check('a rollback that cannot be confirmed fences the database instead of letting work run inside it', async () => {
+  const ok = { execute: async (q: unknown) => { if (q === 'BEGIN') return; return } }
+  await rollbackOrFence(payload, ok as never)
+  assert.equal(isFenced(), false, 'a confirmed rollback must not fence')
+  const stuck = { execute: async (q: unknown) => { if (q === 'BEGIN') throw new Error('cannot start a transaction within a transaction'); return } }
+  await rollbackOrFence(payload, stuck as never)
+  assert.equal(isFenced(), true)
+  await assert.rejects(payload.count({ collection: 'accounts', overrideAccess: true }), (e: unknown) => /Database connection unavailable/.test(String((e as { cause?: { message?: string } })?.cause?.message ?? (e as Error)?.message)))
+  resetFenceForTests()
+  assert.ok((await payload.count({ collection: 'accounts', overrideAccess: true })).totalDocs > 0)
 })
 
 let failed = 0

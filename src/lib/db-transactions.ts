@@ -20,6 +20,8 @@ type SqliteAdapter = { name?: string; client?: LibsqlClient; drizzle?: { run: (q
 
 const context = new AsyncLocalStorage<{ token: string }>()
 let open: { token: string; done: Promise<void> } | null = null
+/** Set when a failed ROLLBACK left the connection in an unknown state: every statement is refused until restart. */
+let fenced: string | null = null
 
 function gate(client: LibsqlClient) {
   for (const method of ['execute', 'batch', 'executeMultiple'] as const) {
@@ -27,6 +29,7 @@ function gate(client: LibsqlClient) {
     client[method] = async (...args: unknown[]) => {
       // Wait while another posting's transaction is open on the connection.
       while (open && context.getStore()?.token !== open.token) await open.done
+      if (fenced) throw new Error(`Database connection unavailable: ${fenced}`)
       return original(...args)
     }
   }
@@ -71,7 +74,7 @@ export async function inSqliteTransaction<T>(payload: Payload, fn: () => Promise
         await db.client!.execute('COMMIT')
         return result
       } catch (error) {
-        try { await db.client!.execute('ROLLBACK') } catch (rollbackError) { payload.logger.error(`[ledger] rollback failed: ${rollbackError instanceof Error ? rollbackError.message : rollbackError}`) }
+        await rollbackOrFence(payload, db.client!)
         throw error
       }
     })
@@ -80,3 +83,28 @@ export async function inSqliteTransaction<T>(payload: Payload, fn: () => Promise
     finish()
   }
 }
+
+/**
+ * Roll back, then prove the connection is out of the transaction before anything else may use it: SQLite refuses
+ * BEGIN inside an open transaction, so a BEGIN that succeeds (and is rolled back at once) shows it is clear. If that
+ * cannot be shown, the connection is fenced: every later statement fails instead of running inside a transaction
+ * that may still be open. A restart opens a fresh connection.
+ */
+export async function rollbackOrFence(payload: Payload, client: LibsqlClient) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try { await client.execute('ROLLBACK') } catch { /* no transaction, or the rollback failed: the probe decides */ }
+    try {
+      await client.execute('BEGIN')
+      await client.execute('ROLLBACK')
+      return
+    } catch (probeError) {
+      payload.logger.error(`[ledger] transaction still open after rollback (attempt ${attempt + 1}): ${probeError instanceof Error ? probeError.message : probeError}`)
+    }
+  }
+  fenced = 'a ledger transaction could not be rolled back; restart the service'
+  payload.logger.fatal('[ledger] database connection fenced: a transaction could not be rolled back. Restart the service.')
+}
+
+/** For tests only: whether the connection is fenced, and a way to clear it after a deliberate fence. */
+export const isFenced = () => fenced !== null
+export const resetFenceForTests = () => { fenced = null }
