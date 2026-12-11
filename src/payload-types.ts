@@ -1249,6 +1249,15 @@ export interface Atm {
    */
   newTerminalKey?: string | null;
   keyHash?: string | null;
+  /**
+   * Value of the notes loaded.
+   */
+  cashTotal?: string | null;
+  /**
+   * Low means under K2,000 or fewer than 20 notes of any kind. Reload the machine.
+   */
+  cashLevel?: string | null;
+  connection?: string | null;
   failedCodeAttempts?: number | null;
   codeLockedUntil?: string | null;
   lastHeartbeatAt?: string | null;
@@ -2816,6 +2825,9 @@ export interface AtmsSelect<T extends boolean = true> {
       };
   newTerminalKey?: T;
   keyHash?: T;
+  cashTotal?: T;
+  cashLevel?: T;
+  connection?: T;
   failedCodeAttempts?: T;
   codeLockedUntil?: T;
   lastHeartbeatAt?: T;

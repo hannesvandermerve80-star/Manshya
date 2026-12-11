@@ -2,7 +2,7 @@ import { getPayload, APIError, type Payload } from 'payload'
 import config from '@payload-config'
 import { randomUUID } from 'node:crypto'
 import type { Atm, Account } from '@/payload-types'
-import { atmHash, atmLimits, newSecret, notesValue, planNotes, safeEqual, startOfLusakaDay, withCassetteLock } from '@/lib/atm'
+import { atmHash, atmLimits, newSecret, notesValue, planNotes, returnNotes, safeEqual, startOfLusakaDay, withCassetteLock } from '@/lib/atm'
 import { cashCodeMatches } from '@/lib/cash-code'
 import { isBankingLive, maskName, postAdjustment, postDeposit, postTransfer, postWithdrawal, requireBankingLive } from '@/lib/ledger'
 import { formatMoney, isValidAccountNumber, parseKwacha } from '@/lib/money'
@@ -51,12 +51,7 @@ async function reserveNotes(payload: Payload, atmId: number, kwacha: number) {
     return plan
   })
 }
-async function addNotes(payload: Payload, atmId: number, plan: Record<number, number>) {
-  return withCassetteLock(async () => {
-    const a = await payload.findByID({ collection: 'atms', id: atmId, overrideAccess: true, depth: 0 }), have = cassettes(a)
-    await payload.update({ collection: 'atms', id: atmId, overrideAccess: true, depth: 0, data: { cash: { notes20: have[20] + (plan[20] ?? 0), notes50: have[50] + (plan[50] ?? 0), notes100: have[100] + (plan[100] ?? 0) } } })
-  })
-}
+const addNotes = (payload: Payload, atmId: number, plan: Record<number, number>) => returnNotes(payload, atmId, plan)
 async function withdrawnToday(payload: Payload, ownerId: number) {
   const rows = (await payload.find({ collection: 'atm-transactions', overrideAccess: true, depth: 0, limit: 500, pagination: false, select: { amount: true }, where: { and: [{ owner: { equals: ownerId } }, { type: { in: ['withdrawal', 'cash-code'] } }, { status: { in: ['authorized', 'completed', 'unconfirmed'] } }, { createdAt: { greater_than_equal: startOfLusakaDay() } }] } })).docs
   return rows.reduce((n, r) => n + (r.amount ?? 0), 0)

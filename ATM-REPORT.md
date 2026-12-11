@@ -12,7 +12,8 @@ An ATM customer screen and host API, connected to the same ledger as the app. Cu
 ## What is wired to the bank
 - Withdrawals post to the ledger through `postWithdrawal`; deposits through `postDeposit`; transfers through `postTransfer`. Same balances, statements and notifications as the app.
 - If the machine reports that cash was not paid out, the debit is reversed automatically and the notes go back into the cassette count.
-- If the machine never reports, the journal entry becomes **Machine did not confirm** after 5 minutes. Staff check the cash count in Admin, then reverse it from Adjustments if cash was not paid.
+- If the machine never reports, the journal entry becomes **Machine did not confirm** after 5 minutes. In Admin, ATM network, ATM transactions, open it, check the cash count or camera, then choose **The machine paid out** or **The machine did NOT pay out**. The second option returns the money and the notes once, records who decided and why, and notifies the customer. Only operations staff can do this.
+- The ATM list shows each terminal's connection and cash level (OK, Low, Empty).
 - Limits (Railway variables, kwacha): `ATM_WITHDRAW_LIMIT_ZMW` (default 3000 each time), `ATM_DAILY_LIMIT_ZMW` (5000 a day), `ATM_DEPOSIT_LIMIT_ZMW` (10000 each time).
 - Five wrong cash codes pause cash codes on that machine for 10 minutes.
 

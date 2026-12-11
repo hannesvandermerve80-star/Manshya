@@ -8,7 +8,7 @@ import { atmHash } from '../lib/atm'
  */
 export const ATMs: CollectionConfig = {
   slug: 'atms',
-  admin: { group: 'ATM network', useAsTitle: 'terminalId', defaultColumns: ['terminalId', 'displayName', 'status', 'lastHeartbeatAt'] },
+  admin: { group: 'ATM network', useAsTitle: 'terminalId', defaultColumns: ['terminalId', 'displayName', 'status', 'connection', 'cashLevel', 'cashTotal'] },
   access: { create: hasRole('operations'), read: hasRole('operations', 'teller', 'compliance', 'support'), update: hasRole('operations', 'teller'), delete: () => false },
   hooks: {
     beforeChange: [({ data, originalDoc, req }) => {
@@ -38,6 +38,9 @@ export const ATMs: CollectionConfig = {
     ] },
     { name: 'newTerminalKey', type: 'text', virtual: true, admin: { description: 'Write only. Paste a new random key (at least 32 characters) to connect or re-key this terminal. It is hashed and then discarded, so keep a copy for the terminal.' } },
     { name: 'keyHash', type: 'text', index: true, access: { read: noField, create: noField, update: noField }, admin: { hidden: true } },
+    { name: 'cashTotal', type: 'text', virtual: true, admin: { readOnly: true, position: 'sidebar', description: 'Value of the notes loaded.' }, hooks: { afterRead: [({ siblingData }) => { const c = siblingData?.cash ?? {}; return `K${(((c.notes20 ?? 0) * 20) + ((c.notes50 ?? 0) * 50) + ((c.notes100 ?? 0) * 100)).toLocaleString('en-GB')}` }] } },
+    { name: 'cashLevel', type: 'text', virtual: true, admin: { readOnly: true, position: 'sidebar', description: 'Low means under K2,000 or fewer than 20 notes of any kind. Reload the machine.' }, hooks: { afterRead: [({ siblingData }) => { const c = siblingData?.cash ?? {}, n = [c.notes20 ?? 0, c.notes50 ?? 0, c.notes100 ?? 0], total = n[0] * 20 + n[1] * 50 + n[2] * 100; return total === 0 ? 'Empty' : total < 2000 || Math.min(...n) < 20 ? 'Low' : 'OK' }] } },
+    { name: 'connection', type: 'text', virtual: true, admin: { readOnly: true, position: 'sidebar' }, hooks: { afterRead: [({ siblingData }) => { const t = siblingData?.lastHeartbeatAt ? Date.now() - new Date(siblingData.lastHeartbeatAt).getTime() : Infinity; return t < 3 * 60_000 ? 'Connected' : t === Infinity ? 'Never connected' : 'No signal for ' + Math.round(t / 60_000) + ' min' }] } },
     { name: 'failedCodeAttempts', type: 'number', defaultValue: 0, admin: { readOnly: true, position: 'sidebar' } },
     { name: 'codeLockedUntil', type: 'date', admin: { readOnly: true, position: 'sidebar' } },
     { name: 'lastHeartbeatAt', type: 'date', admin: { readOnly: true, position: 'sidebar' } },

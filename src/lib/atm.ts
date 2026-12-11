@@ -57,3 +57,12 @@ export function startOfLusakaDay(now = new Date()) {
   lusaka.setUTCHours(0, 0, 0, 0)
   return new Date(lusaka.getTime() - 2 * 3_600_000).toISOString()
 }
+
+/** Put notes back into a terminal's cassette count (after a failed payout, or a staff-confirmed non-payout). */
+export function returnNotes(payload: Payload, atmId: number | string, plan: Record<number, number>, req?: Parameters<Payload['update']>[0]['req']) {
+  return withCassetteLock(async () => {
+    const a = await payload.findByID({ collection: 'atms', id: atmId, overrideAccess: true, depth: 0, req })
+    await payload.update({ collection: 'atms', id: atmId, overrideAccess: true, depth: 0, req, data: { cash: { notes20: (a.cash?.notes20 ?? 0) + (plan[20] ?? 0), notes50: (a.cash?.notes50 ?? 0) + (plan[50] ?? 0), notes100: (a.cash?.notes100 ?? 0) + (plan[100] ?? 0) } } })
+  })
+}
+export const notesFromJournal = (n: unknown): Record<number, number> => Object.fromEntries(Object.entries((n ?? {}) as Record<string, unknown>).map(([k, v]) => [Number(k), Number(v) || 0]))

@@ -3,7 +3,7 @@ import { getPayload } from 'payload'
 import config from '../../src/payload.config'
 import assert from 'node:assert/strict'
 import { luhnCheckDigit } from '../../src/lib/money'
-import { loanOutstanding, postDeposit, postLoanRepayment, postTransfer } from '../../src/lib/ledger'
+import { loanOutstanding, postDeposit, postLoanRepayment, postTransfer, postWithdrawal } from '../../src/lib/ledger'
 import { monthlyInterest, runInterest } from '../../src/lib/interest'
 import { runDueSchedules } from '../../src/lib/scheduled-transfers'
 
@@ -236,6 +236,38 @@ await check('ledger is balanced: balances equal the sum of postings', async () =
     assert.equal(sum, await balance(acc.id as number))
   }
 })
+
+// ---- ATM: settling a payout the machine never confirmed ----
+{
+  const u = await mkUser('atmcust'), acc = await mkAccount(u.id as number, 71)
+  await postDeposit(payload, undefined, { accountId: acc.id, amount: 500_000, method: 'cash', externalReference: `atm-seed-${run}` })
+  const term = await payload.create({ collection: 'atms', overrideAccess: true, data: { terminalId: `T${run}`, displayName: 'Test ATM', status: 'online', location: { address: 'Test road', city: 'Lusaka' }, cash: { notes20: 10, notes50: 10, notes100: 10 }, newTerminalKey: `k${run}`.padEnd(40, 'x') } as never })
+  const unconfirmed = async (ref: string) => {
+    const w = await postWithdrawal(payload, undefined, { accountId: acc.id, amount: 50_000, reference: ref, payout: 'ATM test' })
+    return payload.create({ collection: 'atm-transactions', overrideAccess: true, data: { reference: ref, terminal: term.id, type: 'withdrawal', status: 'unconfirmed', account: acc.id, owner: u.id, amount: 50_000, notes: { '20': 0, '50': 0, '100': 5 }, ledgerReference: w.reference } as never })
+  }
+  const resolve = (user: object, id: number, data: object) => payload.update({ collection: 'atm-transactions', id, ...as(user), data: data as never })
+  const t1 = await unconfirmed(`ATMT1${run}`), t2 = await unconfirmed(`ATMT2${run}`)
+  await check('a terminal key is stored hashed, never as typed', async () => { const t = await payload.findByID({ collection: 'atms', id: term.id, overrideAccess: true }); assert.ok(t.keyHash && !t.keyHash.includes(`k${run}`)); assert.equal((t as never as Record<string, unknown>).newTerminalKey, undefined) })
+  await check('a terminal cannot be created without a long key', () => denied(payload.create({ collection: 'atms', overrideAccess: true, data: { terminalId: `S${run}`, displayName: 'x', location: { address: 'a', city: 'b' }, newTerminalKey: 'short' } as never })))
+  await check('tellers cannot settle an ATM payout', () => denied(resolve({ ...teller, collection: 'admins' }, t1.id as number, { resolution: 'cash-not-paid', resolutionNote: 'Cash count was over by K500' })))
+  await check('settling needs a written note', () => denied(resolve({ ...ops1, collection: 'admins' }, t1.id as number, { resolution: 'cash-not-paid', resolutionNote: 'ok' })))
+  await check('staff cannot edit the status or amount of an ATM transaction directly', async () => { await resolve({ ...ops1, collection: 'admins' }, t1.id as number, { status: 'completed', amount: 1 }).catch(() => undefined); const t = await payload.findByID({ collection: 'atm-transactions', id: t1.id, overrideAccess: true }); assert.equal(t.status, 'unconfirmed'); assert.equal(t.amount, 50_000) })
+  await check('"cash was not paid" returns the money once and restores the notes', async () => {
+    const before = await balance(acc.id as number), cash = (await payload.findByID({ collection: 'atms', id: term.id, overrideAccess: true })).cash!
+    await resolve({ ...ops1, collection: 'admins' }, t1.id as number, { resolution: 'cash-not-paid', resolutionNote: 'Cassette count was over by K500, camera shows no cash taken' })
+    assert.equal(await balance(acc.id as number), before + 50_000)
+    assert.equal((await payload.findByID({ collection: 'atms', id: term.id, overrideAccess: true })).cash!.notes100, (cash.notes100 ?? 0) + 5)
+    assert.equal((await payload.findByID({ collection: 'atm-transactions', id: t1.id, overrideAccess: true })).status, 'reversed')
+    await denied(resolve({ ...ops2, collection: 'admins' }, t1.id as number, { resolution: 'cash-not-paid', resolutionNote: 'Trying to return it a second time' }))
+    assert.equal(await balance(acc.id as number), before + 50_000)
+  })
+  await check('"cash was paid" closes the item without moving money', async () => {
+    const before = await balance(acc.id as number)
+    await resolve({ ...ops2, collection: 'admins' }, t2.id as number, { resolution: 'cash-paid', resolutionNote: 'Cash count matches, customer collected cash' })
+    assert.equal(await balance(acc.id as number), before); assert.equal((await payload.findByID({ collection: 'atm-transactions', id: t2.id, overrideAccess: true })).status, 'completed')
+  })
+}
 
 let failed = 0
 for (const [name, ok, msg] of results) { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : `\n      ${msg}`}`); if (!ok) failed++ }

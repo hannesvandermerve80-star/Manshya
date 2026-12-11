@@ -1,25 +1,51 @@
-import type { CollectionConfig } from 'payload'
-import { hasRole } from './banking-access'
+import { APIError, type CollectionConfig } from 'payload'
+import { hasRole, hasRoleField, noField } from './banking-access'
+import { notesFromJournal, returnNotes } from '../lib/atm'
+import { postAdjustment } from '../lib/ledger'
+import { addNotification, ownerId } from '../lib/alerts'
+import { formatMoney } from '../lib/money'
 
 /** Journal of everything an ATM did. The money itself lives in the ledger (transactions); this records the machine side. */
 export const ATMTransactions: CollectionConfig = {
   slug: 'atm-transactions',
   admin: { group: 'ATM network', useAsTitle: 'reference', defaultColumns: ['reference', 'terminal', 'type', 'status', 'amountKwacha', 'createdAt'] },
-  access: { create: () => false, read: hasRole('operations', 'teller', 'compliance', 'support'), update: () => false, delete: () => false },
+  access: { create: () => false, read: hasRole('operations', 'teller', 'compliance', 'support'), update: hasRole('operations'), delete: () => false },
+  hooks: {
+    /** Staff settle a payout the machine never confirmed. Only that decision can be saved; everything else stays locked. */
+    beforeChange: [async ({ data, originalDoc, req }) => {
+      if (!req.user) return data // the ATM host API updates its own journal; only staff actions are settled below
+      const decision = data.resolution as string | undefined, note = String(data.resolutionNote ?? '').trim()
+      delete data.resolution
+      if (!originalDoc || originalDoc.status !== 'unconfirmed') throw new APIError('Only a transaction marked "Machine did not confirm" can be resolved.', 409)
+      if (decision !== 'cash-paid' && decision !== 'cash-not-paid') throw new APIError('Choose whether the cash was paid out or not.', 400)
+      if (note.length < 10) throw new APIError('Write what you checked (for example the cash count or camera) so there is a record.', 400)
+      data.resolvedBy = req.user?.id; data.resolvedAt = new Date().toISOString()
+      if (decision === 'cash-paid') { data.status = 'completed'; return data }
+      const account = typeof originalDoc.account === 'object' ? originalDoc.account.id : originalDoc.account
+      const terminal = typeof originalDoc.terminal === 'object' ? originalDoc.terminal.id : originalDoc.terminal
+      if (originalDoc.type === 'deposit' || originalDoc.type === 'transfer') throw new APIError('Only cash payouts can be reversed here.', 409)
+      await postAdjustment(req.payload, req, { accountId: account, kind: 'reversal', direction: 'credit', amount: originalDoc.amount, reason: `ATM cash was not paid out (${originalDoc.reference})`, relatedReference: originalDoc.ledgerReference ?? undefined })
+      await returnNotes(req.payload, terminal, notesFromJournal(originalDoc.notes), req)
+      const acc = await req.payload.findByID({ collection: 'accounts', id: account, depth: 0, overrideAccess: true, req })
+      await addNotification(req.payload, req, ownerId(acc.owner), 'ATM withdrawal returned', `${formatMoney(originalDoc.amount)} from ATM withdrawal ${originalDoc.reference} has been returned to account ${acc.accountNumber}, because the machine did not pay out the cash.`, 'money')
+      data.status = 'reversed'
+      return data
+    }],
+  },
   fields: [
-    { name: 'reference', type: 'text', required: true, unique: true, index: true },
-    { name: 'terminal', type: 'relationship', relationTo: 'atms', required: true, index: true },
-    { name: 'type', type: 'select', required: true, index: true, options: ['withdrawal', 'cash-code', 'deposit', 'transfer'] },
-    { name: 'status', type: 'select', required: true, index: true, options: [
+    { name: 'reference', access: { update: noField }, type: 'text', required: true, unique: true, index: true },
+    { name: 'terminal', access: { update: noField }, type: 'relationship', relationTo: 'atms', required: true, index: true },
+    { name: 'type', access: { update: noField }, type: 'select', required: true, index: true, options: ['withdrawal', 'cash-code', 'deposit', 'transfer'] },
+    { name: 'status', access: { update: noField }, type: 'select', required: true, index: true, options: [
       { label: 'Authorised, waiting for the machine', value: 'authorized' }, { label: 'Cash paid out', value: 'completed' }, { label: 'Declined', value: 'declined' },
       { label: 'Machine did not confirm. Check and reverse if cash was not paid', value: 'unconfirmed' }, { label: 'Reversed to the customer', value: 'reversed' },
     ] },
-    { name: 'account', type: 'relationship', relationTo: 'accounts', index: true },
-    { name: 'owner', type: 'relationship', relationTo: 'users', index: true },
-    { name: 'amount', type: 'number', min: 0, admin: { description: 'Ngwee (100 ngwee = K1).' } },
-    { name: 'amountKwacha', type: 'text', virtual: true, admin: { readOnly: true }, hooks: { afterRead: [({ siblingData }) => (Number(siblingData?.amount ?? 0) / 100).toFixed(2)] } },
-    { name: 'notes', type: 'json', admin: { description: 'Notes paid out or accepted, by denomination.' } },
-    { name: 'ledgerReference', type: 'text', index: true },
-    { name: 'note', type: 'text' },
+    { name: 'account', access: { update: noField }, type: 'relationship', relationTo: 'accounts', index: true },
+    { name: 'owner', access: { update: noField }, type: 'relationship', relationTo: 'users', index: true },
+    { name: 'amount', access: { update: noField }, type: 'number', min: 0, admin: { description: 'Ngwee (100 ngwee = K1).' } },
+    { name: 'amountKwacha', type: 'text', virtual: true, access: { update: noField }, admin: { readOnly: true }, hooks: { afterRead: [({ siblingData }) => (Number(siblingData?.amount ?? 0) / 100).toFixed(2)] } },
+    { name: 'notes', access: { update: noField }, type: 'json', admin: { description: 'Notes paid out or accepted, by denomination.' } },
+    { name: 'ledgerReference', access: { update: noField }, type: 'text', index: true },
+    { name: 'note', access: { update: noField }, type: 'text' },
   ],
 }
