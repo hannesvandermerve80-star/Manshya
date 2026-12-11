@@ -27,6 +27,29 @@ export const isBankingLive = () => process.env.BANKING_LIVE === 'true'
 export function requireBankingLive() {
   if (!isBankingLive()) throw new APIError('Money services are not available on your account yet.', 403)
 }
+/**
+ * Maintenance switch for releases: while PAYOUTS_PAUSED=true, nothing new leaves the bank (withdrawals at ATMs and
+ * counters, cash codes, staff payouts, bill payments, new loan payouts). Deposits, transfers between Manshya
+ * accounts, ATM cash confirmations and reversals still work, so in-flight items can be drained.
+ */
+export const payoutsPaused = () => process.env.PAYOUTS_PAUSED === 'true'
+export function requirePayoutsOpen() {
+  if (payoutsPaused()) throw new APIError('Payouts are paused for maintenance. Please try again later.', 503)
+}
+
+/**
+ * What has been recovered from a payout: only reversals (kind reversal, a debit) on the same account that refer to
+ * that payout's reference count. Fees, other accounts and other kinds of posting do not.
+ */
+export async function payoutRecovery(payload: Payload, req: Partial<PayloadRequest> | undefined, payoutReference: string) {
+  const payout = (await payload.find({ collection: 'transactions', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: payoutReference } } })).docs[0]
+  if (!payout) return { payout: null, recovered: 0, any: false, full: false }
+  const account = typeof payout.account === 'object' && payout.account ? payout.account.id : payout.account
+  const rows = await payload.find({ collection: 'transactions', req: req as PayloadRequest, depth: 0, limit: 100, pagination: false, overrideAccess: true, where: { and: [{ relatedReference: { equals: payoutReference } }, { type: { equals: 'reversal' } }, { direction: { equals: 'debit' } }, { account: { equals: account } }] } })
+  const recovered = rows.docs.reduce((t, r) => t + r.amount, 0)
+  return { payout, recovered, any: recovered > 0, full: recovered >= payout.amount }
+}
+
 export const limits = () => ({
   perTransfer: Math.round(Number(process.env.TRANSFER_LIMIT_ZMW || 20000) * 100),
   perDay: Math.round(Number(process.env.TRANSFER_DAILY_LIMIT_ZMW || 50000) * 100),
@@ -139,6 +162,7 @@ export async function postDeposit(payload: Payload, req: Partial<PayloadRequest>
 /** Staff-paid withdrawal. The debit is only posted when staff mark the request as paid. */
 export async function postWithdrawal(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; reference: string; payout: string }) {
   requireBankingLive()
+  requirePayoutsOpen()
   return inLedgerTransaction(payload, req, request => post(payload, request, {
     accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'withdrawal', contra: settlementAccountFor(input.payout),
     narrative: `Withdrawal ${input.reference} to ${input.payout}`, groupId: randomUUID(), reference: `WDR-${input.reference}`,
@@ -148,6 +172,7 @@ export async function postWithdrawal(payload: Payload, req: Partial<PayloadReque
 /** Staff-paid bill. The debit is only posted when staff mark the payment as paid. */
 export async function postPayment(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; reference: string; narrative: string }) {
   requireBankingLive()
+  requirePayoutsOpen()
   return inLedgerTransaction(payload, req, request => post(payload, request, { accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'payment', contra: '1030', narrative: input.narrative, groupId: randomUUID(), reference: `PAY-${input.reference}` }))
 }
 
@@ -160,6 +185,17 @@ export async function postAdjustment(payload: Payload, req: Partial<PayloadReque
     let extraLines: JournalLine[] = []
     // A full reversal of a specific posting mirrors that posting's journal, so every account (cash, loans receivable,
     // unearned interest...) returns to where it was, not only the customer's balance.
+    // A loan payout can only be reversed in full, on its own account: that reversal mirrors the payout's journal and
+    // so also unwinds loans receivable and unearned interest. Partial or misdirected reversals would strand them.
+    if (input.kind === 'reversal' && input.relatedReference?.startsWith('LOAN-')) {
+      const payout = (await payload.find({ collection: 'transactions', req: request as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: input.relatedReference } } })).docs[0]
+      if (payout && payout.type === 'loan-disbursement') {
+        const payoutAccount = typeof payout.account === 'object' && payout.account ? payout.account.id : payout.account
+        if (String(payoutAccount) !== String(input.accountId)) throw new APIError('A loan payout can only be reversed on the account it was paid into.', 409)
+        if (input.direction !== 'debit' || input.amount !== payout.amount) throw new APIError(`A loan payout can only be reversed in full: ${formatMoney(payout.amount)}.`, 409)
+        if ((await payoutRecovery(payload, request, payout.reference)).any) throw new APIError('This loan payout has already been reversed.', 409)
+      }
+    }
     if (input.kind === 'reversal' && !input.contra && input.relatedReference) {
       const mirror = await mirrorOfPosting(payload, request, input.relatedReference, input.accountId, input.direction, input.amount)
       if (mirror) { contra = mirror.contra; extraLines = mirror.extraLines }
@@ -292,10 +328,10 @@ export async function postLoanDisbursement(payload: Payload, req: Partial<Payloa
     const existing = await payload.find({ collection: 'transactions', req: request as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: `LOAN-${input.loanReference}` } } })
     if (existing.docs[0]) {
       const paid = existing.docs[0]
-      // A payout that was reversed afterwards is not proof of payment. Only a reversal counts: a fee that merely
-      // refers to the payout does not.
-      const reversed = await payload.count({ collection: 'transactions', req: request as PayloadRequest, overrideAccess: true, where: { and: [{ relatedReference: { equals: paid.reference } }, { type: { equals: 'reversal' } }, { direction: { equals: 'debit' } }] } })
-      if (reversed.totalDocs) throw new APIError(`The payout for loan ${input.loanReference} was reversed. It cannot be completed from that payout; decline the loan and record a new decision instead.`, 409)
+      // A payout that was (even partly) recovered by a reversal is not proof of payment.
+      const recovery = await payoutRecovery(payload, request, paid.reference)
+      if (recovery.full) throw new APIError(`The payout for loan ${input.loanReference} was reversed. It cannot be completed from that payout; decline the loan and record a new decision instead.`, 409)
+      if (recovery.any) throw new APIError(`The payout for loan ${input.loanReference} was partly reversed (${formatMoney(recovery.recovered)} of ${formatMoney(paid.amount)}). Reverse the rest, then decline the loan.`, 409)
       if (paid.amount !== input.amount) throw new APIError(`Loan ${input.loanReference} was already paid out with a different amount. Check it before trying again.`, 409)
       const journal = await payload.find({ collection: 'journal-entries', req: request as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { transaction: { equals: paid.id } } })
       if (journal.docs[0]) {
@@ -312,6 +348,7 @@ export async function postLoanDisbursement(payload: Payload, req: Partial<Payloa
       await completeLoan(paid.id)
       return paid
     }
+    requirePayoutsOpen() // a new payout; completing an existing one above still works while paused
     const row = await post(payload, request, { accountId: input.accountId, direction: 'credit', amount: input.amount, type: 'loan-disbursement', contra: '1200', extraLines, narrative: `Loan ${input.loanReference} paid out`, groupId: randomUUID(), reference: `LOAN-${input.loanReference}` })
     await completeLoan(row.id)
     return row

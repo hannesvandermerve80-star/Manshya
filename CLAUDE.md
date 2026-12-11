@@ -39,12 +39,17 @@ New financial behaviour needs a new check in `tests/integration/security.run.ts`
 - Finance staff view the trial balance and reconciliation at `/staff/reports/ledger`. A failing reconciliation is an incident.
 - Release prerequisites for the general ledger:
   - `DATABASE_URL` must be a local SQLite file (`file:...`) on a persistent volume. Remote libSQL is not supported for money services: postings refuse (503) there.
-  - Release sequence for the cut-over:
-    1. Stop new payouts while money services stay on: set every ATM to offline or maintenance, and stop releasing withdrawals, bill payments, cash codes and loan payouts.
-    2. Drain with money services still on, because recoveries are postings too: resolve every ATM transaction marked "authorized" or "unconfirmed" (cash paid, or cash not paid, which returns the money), and every loan that was paid out but is still "approved".
-    3. Check the queues are empty, then switch money services off (remove `BANKING_LIVE`) and deploy.
-    4. After the first start, open `/staff/reports/ledger` and confirm every check passes, including "General ledger cut-over committed" and "Chart of accounts complete". Then switch money services back on (`BANKING_LIVE=true`) and bring ATMs and payouts back.
-  - Never complete a stranded loan by running its payout again on the old release. After the upgrade, a payout and its loan status commit together. A stranded loan from before is completed without a second credit (only its receivable is booked); a payout that was reversed cannot be completed, and the loan is then declined with a new note. A full reversal of a posting (an Adjustment of kind reversal with the posting's reference) mirrors its journal, so cash, loans receivable and unearned interest are all unwound.
+  - Release sequence for the cut-over.
+    - Before deploying (old release, money services on):
+      1. Set `PAYOUTS_PAUSED=true`. Nothing new leaves the bank (ATM and counter withdrawals, cash codes, staff payouts, bill payments, new loan payouts), while deposits, transfers, ATM cash confirmations and reversals keep working.
+      2. Wait for requests already in progress to finish, then resolve every ATM transaction marked "authorized" or "unconfirmed": cash paid, or cash not paid (which returns the money).
+      3. For each loan paid out but still "approved", establish the cash position only. Do not run the payout again and do not try to close the application: that is done after the upgrade.
+      4. Check the queues are empty, then switch money services off (remove `BANKING_LIVE`) and deploy.
+    - After the first start (new release):
+      5. Open `/staff/reports/ledger` and confirm every check passes, including "General ledger cut-over committed" and "Chart of accounts complete".
+      6. Switch money services back on (`BANKING_LIVE=true`) with payouts still paused, and resolve each stranded loan: complete it (only its receivable is booked, no second credit), or reverse the payout in full and then decline the loan with a new note.
+      7. Re-check the ledger page, then remove `PAYOUTS_PAUSED`.
+  - Reversals: a loan payout can only be reversed in full, once, on the account it was paid into. A full reversal of a posting (an Adjustment of kind reversal quoting the posting's reference) mirrors its journal, so cash, loans receivable and unearned interest are all unwound. A posting from before the cut-over has no journal to mirror: its reversal goes to suspense (1900), the original accounts are not unwound, and operations must clear the suspense entry.
 
 ## Deployment rules
 

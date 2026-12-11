@@ -3,7 +3,7 @@ import { getPayload } from 'payload'
 import config from '../../src/payload.config'
 import assert from 'node:assert/strict'
 import { luhnCheckDigit } from '../../src/lib/money'
-import { ensureGeneralLedger, inLedgerTransaction, loanOutstanding, postAdjustment, postDeposit, postLoanDisbursement, postLoanRepayment, postTransfer, postWithdrawal } from '../../src/lib/ledger'
+import { ensureGeneralLedger, inLedgerTransaction, loanOutstanding, postAdjustment, postDeposit, postLoanDisbursement, postLoanRepayment, postPayment, postTransfer, postWithdrawal } from '../../src/lib/ledger'
 import { compareAndSetBalance, depositAccountFor, reconcile, settlementAccountFor, trialBalance, writeJournal } from '../../src/lib/gl'
 import { hashCashCode } from '../../src/lib/cash-code'
 import { isFenced, rollbackOrFence, resetFenceForTests } from '../../src/lib/db-transactions'
@@ -492,6 +492,51 @@ await check('a loan whose payout was reversed cannot be completed from that payo
   await denied(payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops1, collection: 'admins' }), data: { status: 'disbursed', interestRatePct: 0, agreementSigned: true } as never }))
   const rec = await reconcile(payload)
   assert.ok(rec.ok, rec.checks.filter(c => !c.ok).map(c => `${c.name}: expected ${c.expected}, got ${c.actual}`).join('; '))
+})
+
+await check('a loan payout can only be reversed in full, once, on its own account', async () => {
+  const l = await payload.create({ collection: 'loan-applications', overrideAccess: true, data: { reference: `LNP2-${run}`, owner: alice.id, account: a.id, amount: 16_000, termMonths: 6, purpose: 'business', employment: 'Shop', monthlyIncome: 500_000 } as never })
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops1, collection: 'admins' }), data: { status: 'approved', staffNote: 'Approved' } as never })
+  await postLoanDisbursement(payload, undefined, { accountId: a.id, amount: 16_000, loanReference: `LNP2-${run}`, totalRepayable: 16_002 })
+  const rev = (accountId: number | string, amount: number) => postAdjustment(payload, undefined, { accountId, kind: 'reversal', direction: 'debit', amount, reason: 'recovery', relatedReference: `LOAN-LNP2-${run}` })
+  await assert.rejects(rev(b.id, 16_000), /only be reversed on the account it was paid into/)
+  await assert.rejects(rev(a.id, 6_000), /only be reversed in full/)
+  await denied(payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'declined', staffNote: 'Not recovered yet' } as never }))
+  await rev(a.id, 16_000)
+  await assert.rejects(rev(a.id, 16_000), /already been reversed/)
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'declined', staffNote: 'Payout fully recovered' } as never })
+  assert.equal((await payload.findByID({ collection: 'loan-applications', id: l.id, overrideAccess: true, depth: 0 })).status, 'declined')
+  const rec = await reconcile(payload)
+  assert.ok(rec.ok, rec.checks.filter(c => !c.ok).map(c => `${c.name}: expected ${c.expected}, got ${c.actual}`).join('; '))
+})
+
+await check('while payouts are paused nothing new leaves the bank, but deposits, transfers and recoveries still work', async () => {
+  const before = await balance(a.id as number)
+  process.env.PAYOUTS_PAUSED = 'true'
+  try {
+    await assert.rejects(postWithdrawal(payload, undefined, { accountId: a.id, amount: 1_000, reference: `PZW-${run}`, payout: 'ATM T-1' }), /Payouts are paused/)
+    await assert.rejects(postPayment(payload, undefined, { accountId: a.id, amount: 1_000, reference: `PZP-${run}`, narrative: 'bill' }), /Payouts are paused/)
+    await assert.rejects(postLoanDisbursement(payload, undefined, { accountId: a.id, amount: 1_000, loanReference: `PZL-${run}`, totalRepayable: 1_000 }), /Payouts are paused/)
+    assert.equal(await balance(a.id as number), before)
+    await postDeposit(payload, undefined, { accountId: a.id, amount: 2_000, method: 'cash', externalReference: `PZD-${run}` })
+    await postTransfer(payload, { fromAccountNumber: a.accountNumber, toAccountNumber: b.accountNumber, amount: 500, narrative: 'during pause', idempotencyKey: `pz-${run}`, ownerId: alice.id as number })
+    await postAdjustment(payload, undefined, { accountId: a.id, kind: 'reversal', direction: 'credit', amount: 300, reason: 'ATM cash not paid', contra: '1020' })
+    assert.equal(await balance(a.id as number), before + 2_000 - 500 + 300)
+  } finally { delete process.env.PAYOUTS_PAUSED }
+  assert.ok((await reconcile(payload)).ok)
+})
+
+await check('a late payout save cannot reopen a loan that has been repaid', async () => {
+  const l = await payload.create({ collection: 'loan-applications', overrideAccess: true, data: { reference: `LNZ-${run}`, owner: alice.id, account: a.id, amount: 6_000, termMonths: 6, purpose: 'business', employment: 'Shop', monthlyIncome: 500_000 } as never })
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops1, collection: 'admins' }), data: { status: 'approved', staffNote: 'Approved' } as never })
+  await postLoanDisbursement(payload, undefined, { accountId: a.id, amount: 6_000, loanReference: `LNZ-${run}`, totalRepayable: 6_000, loan: { id: l.id, interestRatePct: 0, monthlyInstalment: 1_000, disbursedBy: ops2.id } })
+  await postLoanRepayment(payload, undefined, { accountId: a.id, amount: 6_000, loanReference: `LNZ-${run}`, totalRepayable: 6_000, idempotencyKey: `lnz-${run}` })
+  await payload.update({ collection: 'loan-applications', id: l.id, overrideAccess: true, depth: 0, context: { loanRepayment: true }, data: { outstanding: 0, status: 'repaid' } as never })
+  // The staff save that started the payout arrives late: it must not turn the repaid loan back into an open one.
+  await denied(payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'disbursed', interestRatePct: 0, agreementSigned: true } as never }))
+  const after = await payload.findByID({ collection: 'loan-applications', id: l.id, overrideAccess: true, depth: 0 })
+  assert.equal(after.status, 'repaid'); assert.equal(after.outstanding, 0)
+  assert.ok((await reconcile(payload)).ok)
 })
 
 await check('an approved loan without a reversed payout cannot be declined', async () => {
