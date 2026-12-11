@@ -28,6 +28,14 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
 
+      # next-env.d.ts (image and route types) is generated, not committed.
+      - name: Generate Next.js types
+        env:
+          NODE_OPTIONS: --no-deprecation
+        run: |
+          export PAYLOAD_SECRET="ci-test-$(openssl rand -hex 24)"
+          pnpm exec next typegen
+
       - name: Type check
         run: pnpm exec tsc --noEmit -p .
 
