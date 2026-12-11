@@ -1,58 +1,291 @@
-.atm { --navy: #0b1f3a; --green: #14c38e; position: fixed; inset: 0; display: flex; flex-direction: column; color: #fff; background: radial-gradient(1200px 700px at 80% -10%, #1b3f73 0%, transparent 60%), linear-gradient(160deg, #0b1f3a, #07142a); font-family: var(--font-inter, system-ui), system-ui, sans-serif; font-size: 18px; overflow: auto; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
-.atm-large { font-size: 22px; }
-.atm h1 { margin: 0 0 8px; font-size: clamp(30px, 4vw, 48px); letter-spacing: -.03em; line-height: 1.1; }
-.atm h2 { margin: 0 0 8px; }
-.atm-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 28px; }
-.atm-brand { display: flex; align-items: center; gap: 12px; }
-.atm-brand b { display: block; font-size: 1.1em; }
-.atm-brand small { color: #9fb2cf; }
-.atm-mark { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 14px; font-weight: 800; color: var(--navy); background: linear-gradient(135deg, #5ff0be, var(--green)); }
-.atm-top-actions { display: flex; gap: 8px; }
-.atm-link { min-height: 48px; padding: 8px 16px; border: 1px solid rgba(255, 255, 255, .25); border-radius: 999px; background: transparent; color: #fff; font: inherit; font-size: .85em; cursor: pointer; }
-.atm-body { flex: 1; width: min(1100px, 100%); margin: 0 auto; padding: 12px 28px 36px; }
-.atm-lead { margin: 0 0 20px; color: #c3d2e8; font-size: 1.05em; line-height: 1.5; }
-.atm-center { display: grid; place-content: center; justify-items: center; gap: 14px; min-height: 60vh; text-align: center; }
-.atm-narrow { max-width: 520px; margin: 0 auto; }
-.atm-welcome { display: grid; grid-template-columns: 1.2fr .8fr; gap: 40px; align-items: center; min-height: 62vh; }
-.atm-steps { margin: 0 0 24px; padding-left: 1.4em; list-style: decimal; color: #e4edf8; line-height: 1.9; }
-.atm-qr { display: grid; justify-items: center; gap: 12px; padding: 24px; border-radius: 28px; background: #fff; color: var(--navy); font-weight: 600; box-shadow: 0 30px 60px -30px #000; }
-.atm-qr img { border-radius: 12px; }
-.atm-primary, .atm-secondary { min-height: 64px; min-width: 220px; padding: 14px 28px; border: 0; border-radius: 18px; font: inherit; font-weight: 700; cursor: pointer; }
-.atm-primary { color: var(--navy); background: linear-gradient(135deg, #5ff0be, var(--green)); box-shadow: 0 14px 30px -14px var(--green); }
-.atm-secondary { color: #fff; background: rgba(255, 255, 255, .1); border: 1px solid rgba(255, 255, 255, .25); }
-.atm button:disabled { opacity: .4; cursor: not-allowed; }
-.atm button:focus-visible, .atm input:focus-visible { outline: 3px solid #ffd166; outline-offset: 3px; }
-.atm-back { margin: 0 0 12px; padding: 10px 4px; border: 0; background: none; color: #9fe8cf; font: inherit; cursor: pointer; min-height: 48px; }
-.atm-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
-.atm-tiles button { display: grid; align-content: center; gap: 6px; min-height: 130px; padding: 18px 22px; border: 1px solid rgba(255, 255, 255, .16); border-radius: 22px; color: #fff; text-align: left; font: inherit; background: linear-gradient(160deg, rgba(255, 255, 255, .12), rgba(255, 255, 255, .04)); cursor: pointer; }
-.atm-tiles button b { font-size: 1.15em; }
-.atm-tiles button span { color: #b4c6e0; font-size: .85em; }
-.atm-tiles button.end { background: rgba(255, 90, 90, .14); border-color: rgba(255, 120, 120, .4); }
-.atm-fast { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 8px; }
-.atm-fast button { min-height: 96px; border: 1px solid rgba(255, 255, 255, .2); border-radius: 20px; color: #fff; font: inherit; font-size: 1.4em; font-weight: 700; background: rgba(255, 255, 255, .08); cursor: pointer; }
-.atm-fast button.other { color: var(--navy); background: linear-gradient(135deg, #5ff0be, var(--green)); }
-.atm-display { margin: 8px 0 14px; padding: 16px 20px; border-radius: 18px; background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .18); font-size: 2em; font-weight: 700; letter-spacing: .08em; text-align: center; }
-.atm-display.mono { font-size: 1.5em; font-variant-numeric: tabular-nums; }
-.atm-display.big { font-size: 3em; letter-spacing: -.02em; }
-.atm-keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 0 0 16px; }
-.atm-keypad button { min-height: 68px; border: 1px solid rgba(255, 255, 255, .2); border-radius: 16px; color: #fff; font: inherit; font-size: 1.5em; font-weight: 600; background: rgba(255, 255, 255, .1); cursor: pointer; }
-.atm-keypad button.alt { font-size: .95em; background: rgba(255, 255, 255, .04); }
-.atm-list { margin: 0 0 20px; padding: 0; list-style: none; display: grid; gap: 8px; }
-.atm-list li { display: grid; grid-template-columns: 70px 1fr auto; gap: 12px; align-items: center; padding: 14px 16px; border-radius: 14px; background: rgba(255, 255, 255, .07); }
-.atm-list .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #dbe6f5; }
-.atm-list b.credit { color: #5ff0be; }
-.atm-row { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; }
-.atm-error { margin: 0 0 14px; padding: 12px 16px; border-radius: 14px; color: #ffd7d7; background: rgba(255, 80, 80, .18); border: 1px solid rgba(255, 120, 120, .4); }
-.atm-spin { width: 56px; height: 56px; border-radius: 50%; border: 6px solid rgba(255, 255, 255, .18); border-top-color: var(--green); animation: atm-spin 1s linear infinite; }
-@keyframes atm-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .atm-spin { animation-duration: 3s; } }
-.atm-sim { color: #ffd166; }
-.atm-pair { display: grid; gap: 14px; max-width: 520px; margin: 8vh auto 0; }
-.atm-pair input { min-height: 60px; padding: 0 18px; border-radius: 16px; border: 1px solid rgba(255, 255, 255, .3); background: rgba(255, 255, 255, .08); color: #fff; font: inherit; user-select: text; }
-.atm-overlay { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; background: rgba(4, 10, 22, .86); text-align: center; }
-.atm-overlay > div { max-width: 460px; padding: 32px; border-radius: 28px; background: #12284a; border: 1px solid rgba(255, 255, 255, .2); }
+/* Manshya ATM customer screen. Ported from the Figma Make ATM design (navy and teal brand layer). All classes are atm- prefixed so nothing leaks into the website. */
+.atm { --ink: #061c3c; --forest: #06316b; --deep: #001e46; --lime: #00e7b2; --cream: #f4f8fb; --line: #d9e4ec; --muted: #627487;
+  position: fixed; inset: 0; overflow: auto; color: var(--ink); background: var(--cream); font-family: var(--font-inter), system-ui, sans-serif; -webkit-font-smoothing: antialiased; user-select: none; touch-action: manipulation; }
+.atm * { box-sizing: border-box; }
+.atm h1, .atm h2, .atm h3, .atm strong, .atm .atm-primary, .atm-keypad button { font-family: var(--font-jakarta), var(--font-inter), system-ui, sans-serif; }
+.atm button { font-family: inherit; font-size: inherit; cursor: pointer; }
+.atm h1, .atm h2, .atm h3 { font-weight: 700; }
+.atm button:disabled { cursor: not-allowed; }
+.atm button:focus-visible, .atm a:focus-visible, .atm input:focus-visible { outline: 3px solid var(--lime); outline-offset: 3px; }
+.atm-large { font-size: 20px; }
+.atm-contrast { filter: contrast(1.2); }
+@media (prefers-reduced-motion: reduce) { .atm *, .atm *::before, .atm *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; } }
+
+/* Shared */
+.atm-logo { display: flex; align-items: center; justify-content: center; line-height: 0; }
+.atm-logo img { display: block; width: 156px; height: auto; }
+.atm-logo.compact img { width: 42px; height: 41px; object-fit: contain; }
+.atm-label, .atm-step { font-size: 11px; letter-spacing: .17em; font-weight: 800; color: #078679; }
+.atm-primary { width: 100%; min-height: 60px; padding: 0 22px; border: 0; border-radius: 12px; color: #fff; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 12px; background: linear-gradient(110deg, var(--forest), #084e91); box-shadow: 0 8px 22px rgba(0, 38, 90, .17); transition: .2s; }
+.atm-primary:hover { background: linear-gradient(110deg, #001e46, #063f7d); transform: translateY(-1px); }
+.atm-primary:disabled { background: #aab7c2; box-shadow: none; transform: none; }
+.atm-primary.lime { background: var(--lime); color: var(--deep); width: 200px; margin-top: 20px; }
+.atm-outline { min-height: 56px; border: 1px solid #c4d1da; background: #fff; color: var(--forest); border-radius: 12px; padding: 0 20px; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 8px; }
+.atm-outline.wide { width: 100%; margin: 6px 0 12px; }
+.atm-cancel { width: 100%; background: none; border: 0; padding: 16px; color: #46596b; font-weight: 700; }
+.atm-error { margin: 0 0 14px; padding: 12px 16px; border-radius: 12px; color: #8a1f1f; background: #fdeaea; border: 1px solid #f2b8b8; font-size: .95em; }
+.atm-spin { width: 56px; height: 56px; border-radius: 50%; border: 6px solid #d6e2ea; border-top-color: var(--forest); animation: atm-rot 1s linear infinite; }
+.atm-sim { color: #8a6a1f; }
+.atm-row { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; margin-top: 18px; }
+.atm-row > button { width: auto; min-width: 220px; }
+.atm-info { display: flex; align-items: flex-start; gap: 10px; background: #e7f4f4; color: #2f5a63; padding: 12px; border-radius: 10px; margin: 14px 0; font-size: 12px; line-height: 1.5; }
+.atm-info p { margin: 0; }
+
+/* Welcome (attract) screen */
+.atm-welcome { min-height: 100%; position: relative; overflow: hidden; color: #fff; background: radial-gradient(circle at 22% 12%, #073a73 0%, transparent 32%), linear-gradient(145deg, #031d43 0%, #010c20 100%); display: flex; flex-direction: column; }
+.atm-ambient { position: absolute; border-radius: 50%; pointer-events: none; }
+.atm-ambient.one { width: 480px; height: 480px; border: 1px solid rgba(190, 240, 230, .12); right: -80px; top: 80px; }
+.atm-ambient.two { width: 680px; height: 680px; border: 1px solid rgba(190, 240, 230, .08); right: -200px; top: -100px; }
+.atm-welcome-header { height: 82px; padding: 0 clamp(24px, 4vw, 60px); display: flex; align-items: center; justify-content: space-between; position: relative; z-index: 5; border-bottom: 1px solid rgba(117, 255, 225, .14); background: rgba(1, 18, 43, .76); backdrop-filter: blur(18px); }
+.atm-welcome-header > .atm-logo { padding: 7px 12px; border-radius: 10px; background: #fff; box-shadow: 0 8px 24px rgba(0, 9, 28, .18); }
+.atm-welcome-tools { display: flex; gap: 8px; }
+.atm-welcome-tools button, .atm-chip { min-height: 48px; border: 1px solid rgba(119, 255, 226, .2); background: rgba(255, 255, 255, .06); color: #eafffb; padding: 0 16px; border-radius: 10px; display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.atm-welcome-main { flex: 1; display: grid; grid-template-columns: minmax(0, 1.48fr) minmax(370px, .72fr); gap: 24px; padding: 24px 4vw 24px; max-width: 1540px; width: 100%; margin: 0 auto; align-items: center; position: relative; z-index: 2; }
+.atm-welcome-footer { display: flex; align-items: center; gap: 20px; padding: 0 4vw 16px; color: #9cc7d6; font-size: 12px; position: relative; z-index: 3; }
+.atm-welcome-footer span { display: flex; align-items: center; gap: 7px; }
+.atm-welcome-footer p { margin: 0 0 0 auto; }
+
+/* Sliding hero campaigns */
+.atm-campaigns { height: min(650px, calc(100vh - 190px)); min-height: 480px; position: relative; overflow: hidden; border-radius: 24px; background: #031d43; border: 1px solid rgba(87, 255, 222, .14); box-shadow: 0 25px 70px rgba(0, 5, 22, .4); isolation: isolate; color: #fff; }
+.atm-slide { position: absolute; inset: 0; opacity: 0; transform: scale(1.035); transition: opacity .8s ease, transform 6.5s ease; pointer-events: none; }
+.atm-slide.active { opacity: 1; transform: scale(1); pointer-events: auto; }
+.atm-slide > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.atm-shade { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(0, 20, 54, .97) 0%, rgba(0, 30, 70, .82) 38%, rgba(0, 39, 69, .18) 72%, rgba(0, 19, 48, .22) 100%), linear-gradient(0deg, rgba(0, 18, 48, .78) 0%, transparent 40%); mix-blend-mode: multiply; }
+.atm-campaign-brand { position: absolute; top: 34px; left: 38px; z-index: 3; border-left: 2px solid var(--lime); padding-left: 12px; }
+.atm-campaign-brand span, .atm-campaign-brand strong { display: block; }
+.atm-campaign-brand span { font-size: 9px; letter-spacing: .15em; text-transform: uppercase; color: #c4d8ce; }
+.atm-campaign-brand strong { font-size: 15px; margin-top: 2px; }
+.atm-campaign-copy { position: absolute; z-index: 2; left: 38px; bottom: 112px; width: min(490px, 60%); }
+.atm-campaign-tag { display: flex; align-items: center; gap: 10px; font-size: 10px; letter-spacing: .19em; font-weight: 800; color: #d9e8df; }
+.atm-campaign-tag i { width: 25px; height: 2px; background: var(--lime); }
+.atm-campaign-copy h1 { font-size: clamp(42px, 4.5vw, 67px); line-height: 1.01; letter-spacing: -.055em; margin: 17px 0 16px; font-weight: 700; }
+.atm-campaign-copy p { max-width: 430px; font-size: 16px; line-height: 1.55; color: #d6e3dc; margin: 0 0 22px; }
+.atm-campaign-copy b { display: flex; align-items: center; gap: 8px; color: var(--lime); font-size: 12px; letter-spacing: .04em; }
+.atm-campaign-controls { position: absolute; z-index: 4; left: 38px; bottom: 32px; display: flex; align-items: center; gap: 13px; }
+.atm-campaign-arrow { width: 44px; height: 44px; border-radius: 50%; border: 1px solid rgba(104, 255, 224, .34); background: rgba(0, 24, 61, .5); color: #fff; display: flex; align-items: center; justify-content: center; backdrop-filter: blur(8px); }
+.atm-campaign-arrow:hover { background: var(--lime); color: var(--deep); }
+.atm-dots { display: flex; align-items: center; gap: 7px; }
+.atm-dots button { height: 36px; width: 32px; border: 0; background: transparent; padding: 0; display: flex; align-items: center; }
+.atm-dots button i { display: block; width: 32px; height: 3px; border-radius: 4px; background: rgba(255, 255, 255, .35); overflow: hidden; position: relative; }
+.atm-dots button.active i { background: #fff; }
+.atm-dots button.active i::after { content: ""; position: absolute; inset: 0; background: var(--lime); transform-origin: left; animation: atm-progress 6.5s linear; }
+.atm-campaign-security { position: absolute; right: 28px; bottom: 37px; z-index: 4; color: #d7f8f0; display: flex; align-items: center; gap: 7px; font-size: 10px; letter-spacing: .04em; }
+.atm-campaigns.compact { height: 150px; min-height: 0; margin-top: 18px; border-radius: 18px; box-shadow: none; }
+.atm-campaigns.compact .atm-campaign-copy { left: 24px; bottom: auto; top: 22px; width: 62%; }
+.atm-campaigns.compact h2 { margin: 8px 0 6px; font-size: 24px; letter-spacing: -.03em; line-height: 1.1; }
+.atm-campaigns.compact .atm-campaign-copy b { font-size: 11px; }
+.atm-campaigns.compact .atm-campaign-controls { left: auto; right: 16px; bottom: 10px; gap: 6px; }
+.atm-campaigns.compact .atm-campaign-arrow { width: 36px; height: 36px; }
+
+/* Start card with the login QR */
+.atm-start-card { background: #fff; color: var(--ink); border-radius: 24px; padding: 22px; max-width: 480px; width: 100%; justify-self: end; box-shadow: 0 28px 70px rgba(0, 8, 27, .42); }
+.atm-start-eyebrow { display: flex; align-items: center; gap: 7px; font-size: 10px; letter-spacing: .12em; color: #087b73; font-weight: 700; margin: 0 2px 14px; text-transform: uppercase; }
+.atm-start-eyebrow span { color: #718195; }
+.atm-start-eyebrow i { width: 6px; height: 6px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 0 4px #dffaf4; }
+.atm-qr-visual { min-height: 250px; border-radius: 17px; background: linear-gradient(145deg, #e7fbf7, #e8eff8); display: grid; place-content: center; justify-items: center; gap: 10px; padding: 16px; }
+.atm-qr-visual img { border-radius: 14px; background: #fff; padding: 8px; box-shadow: 0 12px 28px rgba(0, 30, 70, .16); }
+.atm-qr-visual span { font-size: 9px; letter-spacing: .18em; font-weight: 800; color: #3f6b78; }
+.atm-start-copy { padding: 18px 4px 14px; }
+.atm-start-copy > span { font-size: 9px; letter-spacing: .16em; font-weight: 800; color: #078679; }
+.atm-start-copy h2 { font-size: 26px; letter-spacing: -.03em; margin: 6px 0 7px; }
+.atm-start-copy p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
+.atm-alt-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.atm-alt-actions > * { border: 1px solid var(--line); border-radius: 10px; background: #fff; padding: 12px; display: flex; align-items: center; gap: 8px; color: var(--forest); text-decoration: none; text-align: left; }
+.atm-alt-actions > * > span { flex: 1; }
+.atm-alt-actions b, .atm-alt-actions small { display: block; }
+.atm-alt-actions b { font-size: 12px; }
+.atm-alt-actions small { font-size: 10px; color: var(--muted); margin-top: 2px; }
+
+/* Light screens */
+.atm-screen { min-height: 100%; position: relative; background: var(--cream); display: flex; flex-direction: column; padding-bottom: 42px; }
+.atm-header { height: 84px; flex: none; padding: 0 clamp(24px, 4vw, 70px); display: flex; align-items: center; justify-content: space-between; position: relative; z-index: 5; background: #fff; border-bottom: 1px solid var(--line); }
+.atm-header > .atm-logo { position: absolute; left: 50%; transform: translateX(-50%); }
+.atm-header-side { min-width: 32%; display: flex; align-items: center; gap: 14px; }
+.atm-header-side.end { justify-content: flex-end; }
+.atm-icon-text, .atm-exit { min-height: 48px; border: 0; background: transparent; display: flex; align-items: center; gap: 8px; font-weight: 700; color: #173653; }
+.atm-exit { background: #edf3f7; padding: 0 16px; border-radius: 10px; }
+.atm-chip.dark { background: #edf3f7; color: #173653; border-color: transparent; font-weight: 600; }
+.atm-chip.dark[aria-pressed="true"] { background: #d3f5ec; }
+.atm-secure-label { display: flex; align-items: center; gap: 7px; color: #53768e; font-size: 12px; }
+.atm-security-footer { position: absolute; bottom: 0; left: 0; right: 0; height: 42px; background: #e8eef2; color: #5e7284; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 12px; }
+.atm-center-stage { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 40px; gap: 6px; }
+.atm-center-stage h1 { font-size: 42px; letter-spacing: -.04em; margin: 12px; }
+.atm-center-stage p { color: var(--muted); font-size: 17px; line-height: 1.6; max-width: 560px; margin: 0; }
+.atm-pair { max-width: 520px; margin: 0 auto; }
+.atm-pair input { width: 100%; min-height: 60px; padding: 0 18px; margin: 14px 0; border-radius: 12px; border: 1px solid var(--line); background: #fff; font: inherit; user-select: text; }
+.atm-state-mark, .atm-success-mark { width: 90px; height: 90px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: var(--forest); color: var(--lime); margin-bottom: 20px; }
+.atm-state-mark.warn { background: #fff4df; color: #b36b00; }
+.atm-success-mark.small { width: 72px; height: 72px; }
+.atm-orbit { width: 145px; height: 145px; border-radius: 50%; background: #fff; color: var(--forest); display: flex; align-items: center; justify-content: center; position: relative; box-shadow: 0 15px 50px rgba(0, 30, 70, .13); margin-bottom: 30px; }
+.atm-orbit i { position: absolute; inset: -13px; border: 2px solid #d6e2ea; border-top-color: var(--lime); border-radius: 50%; animation: atm-rot 1.2s linear infinite; }
+
+.atm-two-col, .atm-amount-layout, .atm-success { width: min(1130px, 100%); margin: 0 auto; flex: 1; display: grid; grid-template-columns: 1.08fr .92fr; gap: 70px; align-items: center; padding: 36px 45px; }
+.atm-two-col h1, .atm-title h1, .atm-stage h1, .atm-title-row h1 { font-size: 44px; line-height: 1.1; letter-spacing: -.04em; margin: 13px 0; }
+.atm-two-col > section > p, .atm-title p, .atm-title-row p { color: var(--muted); font-size: 17px; line-height: 1.6; margin: 0; }
+.atm-panel, .atm-custom, .atm-summary, .atm-receipt-card { background: #fff; border: 1px solid #dde7ee; border-radius: 18px; padding: 28px; box-shadow: 0 15px 45px rgba(6, 49, 107, .08); }
+.atm-panel > label, .atm-custom > label { display: block; font-size: 10px; letter-spacing: .16em; font-weight: 800; color: #6a7e90; margin: 4px 0; }
+.atm-display { height: 70px; display: flex; align-items: center; justify-content: center; background: #f0f5f8; border-radius: 10px; margin: 10px 0 15px; font-size: 30px; font-weight: 700; letter-spacing: .08em; }
+.atm-display.mono { font-size: 24px; font-variant-numeric: tabular-nums; }
+.atm-keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 17px; }
+.atm-keypad button { height: 60px; border: 1px solid #d9e4ec; border-radius: 10px; background: #fff; font-size: 20px; font-weight: 700; color: #0f2b46; }
+.atm-keypad button:hover, .atm-keypad button:active { background: #e8f4f3; }
+.atm-keypad .alt { font-size: 13px; font-weight: 600; color: #5e7284; font-family: var(--font-inter), sans-serif; }
+.atm-code-boxes { display: flex; gap: 6px; margin: 10px 0 16px; }
+.atm-code-boxes i { flex: 1; height: 52px; border: 1px solid var(--line); border-radius: 8px; background: #f0f5f8; display: flex; align-items: center; justify-content: center; font-style: normal; font-size: 22px; }
+.atm-code-boxes i.filled { border-color: var(--forest); }
+.atm-phone-visual { height: 250px; position: relative; margin-bottom: 14px; }
+.atm-phone-frame { position: absolute; left: 40px; width: 150px; height: 245px; border: 7px solid #0f2b46; border-radius: 28px; background: #fff; box-shadow: 0 20px 40px rgba(6, 49, 107, .2); display: flex; flex-direction: column; align-items: center; padding: 22px; }
+.atm-fake-qr { width: 84px; height: 84px; margin: 26px 0 14px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.atm-fake-qr i { border: 8px double var(--forest); }
+.atm-phone-frame > small { font-size: 8px; letter-spacing: .15em; }
+
+/* Menu */
+.atm-menu-wrap { width: min(1160px, 100%); margin: 0 auto; padding: 36px 40px; flex: 1; }
+.atm-menu-intro { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; margin-bottom: 28px; }
+.atm-menu-intro h1 { font-size: 34px; letter-spacing: -.035em; margin: 7px 0; }
+.atm-menu-intro p { margin: 0; color: var(--muted); }
+.atm-balance-card { background: var(--deep); color: #fff; border-radius: 14px; padding: 17px 22px; min-width: 300px; }
+.atm-balance-card span { display: flex; justify-content: space-between; align-items: center; font-size: 9px; letter-spacing: .13em; color: #a9d4d6; }
+.atm-balance-card span button { border: 0; background: none; color: #d4efe9; min-width: 40px; min-height: 40px; }
+.atm-balance-card strong { display: block; font-size: 26px; margin: 5px 0; }
+.atm-balance-card small { color: #9fc5cc; }
+.atm-menu-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.atm-menu-grid > button { min-height: 140px; padding: 22px; background: #fff; border: 1px solid #d9e4ec; border-radius: 14px; text-align: left; position: relative; transition: .2s; color: var(--ink); }
+.atm-menu-grid > button:hover { transform: translateY(-3px); box-shadow: 0 12px 25px rgba(6, 49, 107, .1); border-color: #7db3c9; }
+.atm-menu-grid > button > b { display: block; margin-top: 20px; font-size: 16px; font-family: var(--font-jakarta), sans-serif; }
+.atm-menu-grid > button > svg { position: absolute; right: 17px; bottom: 19px; color: #7f95a6; }
+.atm-tile-icon { width: 44px; height: 44px; border-radius: 10px; background: #dff7f1; color: var(--forest); display: flex; align-items: center; justify-content: center; }
+.atm-quick-footer { display: flex; gap: 25px; margin-top: 22px; border-top: 1px solid var(--line); padding-top: 18px; }
+.atm-quick-footer a { color: #46596b; display: flex; align-items: center; gap: 7px; font-size: 13px; text-decoration: none; min-height: 40px; }
+.atm-quick-footer span { margin-left: auto; display: flex; align-items: center; gap: 7px; color: #5e7284; font-size: 12px; }
+
+/* Amount, confirm, success */
+.atm-amount-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 30px; }
+.atm-amount-grid button { height: 88px; border: 1px solid var(--line); background: #fff; border-radius: 12px; font-size: 24px; font-weight: 700; color: var(--forest); }
+.atm-amount-grid button small { display: block; font: 700 9px var(--font-inter), sans-serif; letter-spacing: .1em; color: #7a8da0; }
+.atm-amount-grid button.selected { background: var(--forest); color: #fff; border-color: var(--forest); }
+.atm-amount-grid button.selected small { color: #bcd6ee; }
+.atm-amount-grid button:disabled { opacity: .4; }
+.atm-amount-input { display: flex; align-items: center; background: #f0f5f8; border: 2px solid transparent; border-radius: 10px; margin: 8px 0; padding: 0 16px; }
+.atm-amount-input span { font-weight: 800; color: #4a6073; }
+.atm-amount-input output { width: 100%; padding: 14px; text-align: right; font-size: 28px; font-weight: 700; font-family: var(--font-jakarta), sans-serif; }
+.atm-custom > p { font-size: 12px; color: var(--muted); margin: 0; }
+.atm-limit-row { border-top: 1px solid var(--line); margin: 6px 0 16px; padding-top: 14px; display: flex; justify-content: space-between; font-size: 13px; }
+.atm-cash-illustration { margin-top: 36px; }
+.atm-notes { position: relative; height: 130px; }
+.atm-notes i { position: absolute; width: 200px; height: 95px; border-radius: 8px; background: linear-gradient(135deg, #d9efe9, #a8cfc7); border: 1px solid #8fb8b0; left: 35px; }
+.atm-notes i:nth-child(1) { transform: rotate(-11deg); }
+.atm-notes i:nth-child(2) { transform: rotate(-3deg); left: 52px; }
+.atm-notes i:nth-child(3) { transform: rotate(5deg); left: 67px; }
+.atm-cash-illustration > span { display: flex; align-items: center; gap: 8px; color: #3f6b78; font-size: 10px; letter-spacing: .13em; font-weight: 800; }
+.atm-summary h2 { font-size: 20px; margin: 0 0 16px; }
+.atm-summary > div:not(.total) { display: flex; justify-content: space-between; padding: 13px 0; color: var(--muted); font-size: 13px; }
+.atm-summary > div b { color: var(--ink); text-align: right; }
+.atm-summary > div small { font-weight: 400; color: var(--muted); }
+.atm-summary > div strong { font-size: 19px; color: var(--ink); }
+.atm-summary .total { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; padding: 20px 0; margin: 5px 0 18px; }
+.atm-screen.success { background: linear-gradient(110deg, #eef7f9 0 54%, #001e46 54%); }
+.atm-success { grid-template-columns: 1fr 440px; }
+.atm-success-copy h1 { font-size: 48px; letter-spacing: -.04em; margin: 12px 0; }
+.atm-success-copy p { color: var(--muted); line-height: 1.6; font-size: 17px; margin: 0; }
+.atm-cash-slot { width: 310px; margin-top: 40px; }
+.atm-cash-slot i { display: block; background: #0f2b46; height: 11px; border-radius: 8px; box-shadow: 0 0 0 7px #b8c9d4; }
+.atm-cash-slot span { display: block; text-align: center; margin-top: 16px; font-size: 9px; letter-spacing: .2em; font-weight: 800; }
+.atm-receipt-card { box-shadow: 0 20px 60px rgba(0, 20, 50, .35); }
+.atm-receipt-head { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px dashed #c4d1da; padding-bottom: 18px; }
+.atm-receipt-head > span { font-size: 9px; letter-spacing: .15em; font-weight: 800; color: #078679; background: #dffaf4; padding: 6px 9px; border-radius: 20px; }
+.atm-receipt-amount { text-align: center; padding: 22px 0; border-bottom: 1px dashed #c4d1da; }
+.atm-receipt-amount small { display: block; letter-spacing: .15em; color: var(--muted); }
+.atm-receipt-amount strong { font-size: 30px; display: block; margin-top: 5px; }
+.atm-receipt-card .row { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; padding: 10px 0; }
+.atm-receipt-card .row span { color: var(--muted); }
+.atm-receipt-card .atm-primary { margin-top: 18px; }
+
+/* Balance, statement, deposit */
+.atm-stage { width: min(1100px, 100%); margin: 0 auto; padding: 50px 45px; flex: 1; }
+.atm-stage.wide { width: min(1160px, 100%); }
+.atm-balance-display { background: var(--deep); color: #fff; border-radius: 20px; margin-top: 34px; padding: 38px; display: grid; grid-template-columns: 1.2fr 1fr; gap: 50px; }
+.atm-balance-display > div:first-child > span { font-size: 10px; letter-spacing: .15em; color: #9fd0d4; }
+.atm-balance-display strong { display: block; font-size: 52px; margin: 12px 0; letter-spacing: -.03em; }
+.atm-balance-display p { color: #a2c8cf; margin: 0; }
+.atm-balance-details { border-left: 1px solid rgba(255, 255, 255, .15); padding-left: 45px; display: grid; gap: 18px; align-content: center; }
+.atm-balance-details small, .atm-balance-details b { display: block; }
+.atm-balance-details small { color: #8fbec6; font-size: 9px; letter-spacing: .13em; }
+.atm-balance-details b { margin-top: 5px; }
+.atm-bottom-actions { display: flex; justify-content: space-between; gap: 12px; margin-top: 25px; }
+.atm-bottom-actions.end { justify-content: flex-end; }
+.atm-bottom-actions .atm-primary, .atm-bottom-actions .atm-outline { width: auto; min-width: 220px; }
+.atm-title-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.atm-table { margin-top: 24px; background: #fff; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.atm-trow { display: grid; grid-template-columns: 110px 1fr auto; gap: 14px; padding: 17px 20px; border-bottom: 1px solid #ebf1f4; align-items: center; font-size: 14px; }
+.atm-trow:last-child { border: 0; }
+.atm-trow.head { background: #eef4f7; font-size: 9px; letter-spacing: .13em; font-weight: 800; color: #5e7284; }
+.atm-trow .credit { color: #0b8a63; font-weight: 700; }
+.atm-empty { margin-top: 28px; color: var(--muted); }
+.atm-deposit-machine { margin-top: 36px; width: min(430px, 100%); background: #dbe5ea; padding: 40px; border-radius: 30px 30px 12px 12px; box-shadow: inset 0 2px 2px #fff; }
+.atm-deposit-slot i { display: block; height: 18px; background: #0f2b46; border-radius: 6px; box-shadow: 0 0 0 8px #a9bcc8, 0 0 22px var(--lime); }
+.atm-deposit-slot span { display: block; text-align: center; margin-top: 22px; font-size: 9px; font-weight: 800; letter-spacing: .16em; }
+.atm-accepts { text-align: center; border-top: 1px solid #bccbd4; margin-top: 24px; padding-top: 14px; font-size: 11px; color: #5e7284; }
+.atm-selected-account { background: #f0f5f8; border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: flex; align-items: center; gap: 12px; margin: 9px 0 20px; }
+.atm-selected-account span { flex: 1; }
+.atm-selected-account b, .atm-selected-account small { display: block; }
+.atm-selected-account small { color: var(--muted); }
+.atm-notes-add { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0 16px; }
+.atm-notes-add button { min-height: 64px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--forest); font-weight: 700; }
+.atm-notes-add small { display: block; font-weight: 400; color: var(--muted); font-size: 10px; }
+
+/* Goodbye */
+.atm-goodbye { background: radial-gradient(circle at 50% 30%, #084778, #00152f 70%); color: #fff; }
+.atm-goodbye .atm-logo { padding: 9px 18px; border-radius: 12px; background: #fff; margin-bottom: 30px; }
+.atm-goodbye .atm-center-stage p { color: #c3deea; }
+.atm-goodbye .atm-label { color: var(--lime); }
+.atm-return { position: relative; margin: 10px 0 25px; color: var(--lime); }
+.atm-return i { position: absolute; left: -25px; right: -25px; bottom: -13px; background: #00152f; height: 8px; border-radius: 8px; }
+.atm-goodbye .atm-security-footer { color: #a8d9d2; background: #00132e; }
+
+/* Overlay and receipt */
+.atm-overlay { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; background: rgba(0, 12, 32, .85); text-align: center; }
+.atm-overlay > div { max-width: 460px; padding: 32px; border-radius: 24px; background: #fff; }
+.atm-overlay h2 { margin: 0 0 8px; }
+.atm-overlay p { color: var(--muted); }
 .atm-receipt { display: none; }
-@media (max-width: 820px) { .atm-welcome { grid-template-columns: 1fr; gap: 24px; } .atm-tiles { grid-template-columns: 1fr 1fr; } .atm-top { padding: 12px 16px; } .atm-body { padding: 8px 16px 28px; } .atm-fast { grid-template-columns: 1fr 1fr; } }
+
+@keyframes atm-rot { to { transform: rotate(360deg); } }
+@keyframes atm-progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
+@media (max-width: 900px) {
+  .atm-welcome-main { grid-template-columns: 1fr; padding: 20px 24px; }
+  .atm-campaigns { height: 460px; min-height: 460px; }
+  .atm-campaign-copy { width: 70%; }
+  .atm-start-card { margin: auto; justify-self: center; max-width: 580px; }
+  .atm-two-col, .atm-amount-layout, .atm-success { grid-template-columns: 1fr; gap: 28px; padding: 28px; }
+  .atm-screen.success { background: #eef7f9; }
+  .atm-menu-grid { grid-template-columns: repeat(2, 1fr); }
+  .atm-menu-intro { flex-direction: column; align-items: flex-start; }
+  .atm-header-side { min-width: auto; }
+  .atm-secure-label { display: none; }
+  .atm-balance-display { grid-template-columns: 1fr; }
+  .atm-balance-details { border-left: 0; border-top: 1px solid rgba(255, 255, 255, .15); padding: 22px 0 0; }
+  .atm-welcome-header, .atm-header { padding: 0 20px; }
+}
+@media (max-width: 600px) {
+  .atm-welcome-tools button { font-size: 0; gap: 0; }
+  .atm-campaigns { height: 400px; min-height: 400px; border-radius: 17px; }
+  .atm-campaign-copy { left: 22px; bottom: 92px; width: 85%; }
+  .atm-campaign-copy h1 { font-size: 36px; }
+  .atm-campaign-brand { left: 22px; top: 22px; }
+  .atm-campaign-controls { left: 22px; bottom: 22px; }
+  .atm-campaign-security { display: none; }
+  .atm-header > .atm-logo { transform: translateX(-50%) scale(.75); }
+  .atm-exit { font-size: 0; }
+  .atm-chip.dark { display: none; }
+  .atm-menu-wrap, .atm-stage { padding: 24px 16px; }
+  .atm-menu-grid { grid-template-columns: 1fr 1fr; }
+  .atm-amount-grid { grid-template-columns: repeat(2, 1fr); }
+  .atm-alt-actions { grid-template-columns: 1fr; }
+  .atm-two-col h1, .atm-title h1, .atm-stage h1, .atm-title-row h1 { font-size: 32px; }
+  .atm-welcome-footer p { display: none; }
+}
 @media print {
   .atm > :not(.atm-receipt) { display: none !important; }
   .atm { position: static; color: #000; background: #fff; }
