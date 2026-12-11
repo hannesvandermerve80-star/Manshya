@@ -1,0 +1,45 @@
+# CodeRabbit review settings for the Manshya banking platform.
+language: en-GB
+reviews:
+  profile: assertive
+  request_changes_workflow: true
+  high_level_summary: true
+  review_status: true
+  collapse_walkthrough: false
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - main
+  path_instructions:
+    - path: "src/lib/{ledger,banking-ops,interest,scheduled-transfers,money,commitment,cash-code,atm,card-processor,fx}.ts"
+      instructions: |
+        Financial logic. Check that every money movement is atomic, idempotent and posted to the ledger exactly once;
+        that balances can never go negative unless explicitly allowed; that amounts are integers in the smallest unit
+        with no floating-point arithmetic; that concurrent requests cannot double-spend; and that approvals needing
+        two different staff members cannot be completed by one person. Flag any change that lacks a matching check
+        in tests/integration/security.run.ts.
+    - path: "src/collections/**"
+      instructions: |
+        Payload collections hold customer and financial records. Check that every collection has explicit access
+        rules; that customers can only read their own records; that staff cannot edit balances, transactions or audit
+        history directly; and that server-owned fields have field-level create/update access.
+    - path: "src/app/(frontend)/**/route.ts"
+      instructions: |
+        API routes. Check authentication and authorisation on every operation, server-side validation and allowlisting
+        of input, rate limiting, CSRF/origin checks for state-changing requests, and that errors never leak internal
+        details, secrets or other customers' data. Local API calls on behalf of users must use overrideAccess: false.
+    - path: "src/lib/{app-auth,app-lock,otp,request-security,push,notify}.ts"
+      instructions: |
+        Authentication and security helpers. Check for timing-safe comparisons, secure randomness, expiry and
+        single-use of codes, and that no secret or personal data is logged.
+    - path: ".github/workflows/**"
+      instructions: |
+        Security gates. Flag any change that disables, skips, weakens or makes optional a security check or test.
+  tools:
+    gitleaks:
+      enabled: true
+    eslint:
+      enabled: true
+chat:
+  auto_reply: true

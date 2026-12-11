@@ -1,0 +1,70 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-and-security-integration:
+    name: Unit and banking security tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          lfs: true
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      # next-env.d.ts (image and route types) is generated, not committed.
+      - name: Generate Next.js types
+        env:
+          NODE_OPTIONS: --no-deprecation
+        run: |
+          export PAYLOAD_SECRET="ci-test-$(openssl rand -hex 24)"
+          pnpm exec next typegen
+
+      - name: Type check
+        run: pnpm exec tsc --noEmit -p .
+
+      - name: Unit tests
+        run: pnpm test
+
+      # Authentication, authorisation, account isolation, transaction integrity,
+      # duplicate transactions and race conditions, ledger consistency.
+      # Runs on a throwaway SQLite database with generated test data only.
+      - name: Banking security integration tests
+        env:
+          BANKING_LIVE: 'true'
+          DATABASE_URL: file:${{ runner.temp }}/security-test.db
+          NODE_OPTIONS: --no-deprecation
+        run: |
+          export PAYLOAD_SECRET="ci-test-$(openssl rand -hex 24)"
+          pnpm exec payload run tests/integration/security.run.ts
+
+      # Unauthenticated callers: every private collection and banking action must answer with
+      # its exact anonymous response. Server errors or other controls never count as a pass.
+      - name: API security probe (unauthenticated)
+        env:
+          DATABASE_URL: file:${{ runner.temp }}/security-test.db
+          NODE_OPTIONS: --no-deprecation
+        run: |
+          export PAYLOAD_SECRET="ci-test-$(openssl rand -hex 24)"
+          pnpm exec next dev --port 3000 > "$RUNNER_TEMP/next.log" 2>&1 &
+          BASE_URL=http://localhost:3000 node tests/integration/api-probe.mjs
+
+      - name: Server log (on failure)
+        if: failure()
+        run: tail -n 200 "$RUNNER_TEMP/next.log" || true

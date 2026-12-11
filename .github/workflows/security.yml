@@ -1,0 +1,120 @@
+name: Security scans
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 3 * * 1' # Mondays 03:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  semgrep:
+    name: Semgrep
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    env:
+      SEMGREP_VERSION: '1.189.0' # pinned: a scanner upgrade is a reviewed change
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install Semgrep (pinned version)
+        run: |
+          pipx install "semgrep==${SEMGREP_VERSION}"
+          semgrep --version
+      # Rules come from a pinned commit of semgrep/semgrep-rules, so the verdict for a given revision of
+      # this repository only changes through a reviewed change to this file.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: semgrep/semgrep-rules
+          ref: 8eb1ac1eaf0926a8b0434a68552f74edcda40db4
+          path: .semgrep-rules
+          persist-credentials: false
+      - name: Blocking scan (error-severity findings fail the check)
+        run: >-
+          semgrep scan --metrics=off --exclude .semgrep-rules
+          --config .semgrep-rules/javascript --config .semgrep-rules/typescript
+          --config .semgrep-rules/generic/secrets --config .semgrep-rules/yaml/github-actions
+          --severity ERROR --error
+      # The report is produced and published even when the blocking scan fails,
+      # and a publishing failure cannot hide the blocking verdict above.
+      - name: Full scan (report to code scanning)
+        if: always()
+        run: >-
+          semgrep scan --metrics=off --exclude .semgrep-rules
+          --config .semgrep-rules/javascript --config .semgrep-rules/typescript
+          --config .semgrep-rules/generic/secrets --config .semgrep-rules/yaml/github-actions
+          --sarif --output semgrep.sarif || true
+      - uses: github/codeql-action/upload-sarif@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3
+        if: always()
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep
+
+  codeql:
+    name: CodeQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: github/codeql-action/init@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3
+        with:
+          languages: javascript-typescript
+          queries: security-extended
+      - uses: github/codeql-action/analyze@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3
+        with:
+          category: codeql
+
+  trivy:
+    name: Trivy
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Blocking scan (critical vulnerabilities with a fix fail the check)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scanners: vuln
+          format: table
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+      - name: Blocking secret scan (any secret, at any severity, fails the check)
+        if: always()
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scanners: secret
+          format: table
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+          exit-code: '1'
+      # The report is produced and published even when a blocking scan fails,
+      # and a publishing failure cannot hide the blocking verdicts above.
+      - name: Full scan (report to code scanning)
+        if: always()
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scanners: vuln,secret,misconfig
+          format: sarif
+          output: trivy.sarif
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+          exit-code: '0'
+      - uses: github/codeql-action/upload-sarif@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3
+        if: always()
+        with:
+          sarif_file: trivy.sarif
+          category: trivy

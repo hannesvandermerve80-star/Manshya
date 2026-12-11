@@ -1,0 +1,133 @@
+// Unauthenticated API probe. Every check asserts the exact anonymous response, so a server error,
+// a missing route or a different control (such as the origin check) can never count as a pass.
+// Run against a server started with a throwaway database:  BASE_URL=http://localhost:3000 node tests/integration/api-probe.mjs
+import { readdirSync, readFileSync } from 'node:fs'
+
+const base = (process.env.BASE_URL || 'http://localhost:3000').replace(/\/$/, '')
+const origin = new URL(base).origin
+
+// Collections that hold customer, staff or operational data. Anonymous reads must be refused.
+// Public by design, and so not listed: media (site images) and leaders (published leadership profiles).
+const privateCollections = [
+  'accounts', 'transactions', 'users', 'withdrawal-requests', 'beneficiaries', 'adjustments', 'admins',
+  'applications', 'application-documents', 'loan-applications', 'cards', 'notifications', 'bill-payments',
+  'scheduled-transfers', 'deposits', 'atm-sessions', 'atm-transactions', 'atms', 'cash-out-codes',
+  'commitment-fees', 'otp-challenges', 'risk-flags', 'whatsapp-sessions', 'push-subscriptions',
+  'job-applications', 'job-application-documents', 'support-requests', 'careers-audit', 'vacancies',
+  'folders', 'tags',
+]
+// Public by design: site images and published leadership profiles.
+const publicCollections = ['media', 'leaders']
+
+// Banking router inventory. Every operation the router accepts must be listed below as protected or public.
+// GET read routes answer anonymous callers with 200 and an empty, data-free body (the "anonymous contract").
+const anonymousContractReads = ['identity', 'session', 'accounts', 'statement', 'beneficiaries', 'cards', 'notifications', 'bills', 'schedules', 'loans', 'profile-info', 'confirmation-letter', 'cashouts']
+const refusedReads = ['security'] // 401
+// POST actions that must be refused by the sign-in check (401) when the origin is valid.
+const protectedPosts = ['profile', 'change-password', 'logout-all', 'lookup', 'transfer', 'withdraw', 'otp-send', 'otp-verify', 'save', 'submit', 'upload',
+  'open-savings', 'savings-update', 'savings-lock', 'beneficiary-save', 'beneficiary-delete', 'bill-pay', 'loan-apply', 'schedule-create', 'schedule-cancel',
+  'card-request', 'card-action', 'notifications-read', 'prefs-save', 'address-save', 'contact-change-send', 'contact-change-verify', 'commitment-accept',
+  'cashout-request', 'atm-lookup', 'atm-approve', 'cashout-cancel', 'loan-repay', 'proof-of-payment', 'account-open']
+// Public by design: account sign-up and sign-in, sign-out, the contact form, and password reset.
+const publicPosts = ['signup', 'login', 'logout', 'support', 'reset-request', 'reset-confirm']
+
+// Drift check: read the operations the router and banking-ops actually accept from the source.
+function literalList(file, pattern) {
+  const m = readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8').match(pattern)
+  if (!m) throw new Error(`Could not find the operation list in ${file}`)
+  return [...m[1].matchAll(/'([a-z-]+)'/g)].map(x => x[1])
+}
+const opsFile = 'src/lib/banking-ops.ts', routeFile = 'src/app/(frontend)/banking/[operation]/route.ts'
+const sourceReads = [...literalList(routeFile, /if \(!\[([^\]]*)\.\.\.readOperations\]\.includes\(operation\)\)/), ...literalList(opsFile, /export const readOperations = \[([^\]]*)\]/)]
+const sourcePosts = [...literalList(routeFile, /if \(!\[([^\]]*)\.\.\.postOperations\]\.includes\(operation\)\)/), ...literalList(opsFile, /export const postOperations = \[([^\]]*)\]/)]
+
+async function waitForServer() {
+  for (let i = 0; i < 120; i++) {
+    try { const r = await fetch(`${base}/`); if (r.ok) return } catch { /* not up yet */ }
+    await new Promise(r => setTimeout(r, 2000))
+  }
+  throw new Error(`Server at ${base} did not become ready in 4 minutes`)
+}
+
+async function call(path, init) {
+  const res = await fetch(`${base}${path}`, { redirect: 'manual', ...init })
+  const text = await res.text()
+  let body = null
+  try { body = JSON.parse(text) } catch { /* not JSON */ }
+  return { status: res.status, body, text }
+}
+
+const results = []
+async function check(name, fn) {
+  try { await fn(); results.push([name, true]) } catch (e) { results.push([name, false, e instanceof Error ? e.message : String(e)]) }
+}
+function expect(cond, msg) { if (!cond) throw new Error(msg) }
+
+await waitForServer()
+
+for (const c of privateCollections) {
+  await check(`GET /api/${c} is refused without login`, async () => {
+    const r = await call(`/api/${c}?limit=1`)
+    expect(r.status === 401 || r.status === 403, `expected 401 or 403, got ${r.status}: ${r.text.slice(0, 160)}`)
+    expect(r.body && !('docs' in r.body), 'response contains documents')
+  })
+}
+
+// Drift check for collections: every collection defined in src/collections must be listed as private or public.
+await check('every Payload collection is classified as private or public', async () => {
+  const dir = new URL('../../src/collections/', import.meta.url)
+  const slugs = readdirSync(dir).filter(f => f.endsWith('.ts')).flatMap(f => [...readFileSync(new URL(f, dir), 'utf8').matchAll(/\bslug:\s*['\"]([a-z0-9-]+)['\"]/g)].map(m => m[1]))
+  expect(slugs.length > 10, `found only ${slugs.length} collection slugs; the drift check cannot read src/collections`)
+  const known = [...privateCollections, ...publicCollections]
+  const unclassified = slugs.filter(c => !known.includes(c)), stale = known.filter(c => !slugs.includes(c))
+  expect(unclassified.length === 0, `new collections must be added to this probe as private or public: ${unclassified.join(', ')}`)
+  expect(stale.length === 0, `collections listed here no longer exist: ${stale.join(', ')}`)
+})
+
+await check('every banking operation in the router is classified as protected or public', async () => {
+  const knownReads = [...anonymousContractReads, ...refusedReads], knownPosts = [...protectedPosts, ...publicPosts]
+  const unclassified = [...sourceReads.filter(o => !knownReads.includes(o)).map(o => `GET ${o}`), ...sourcePosts.filter(o => !knownPosts.includes(o)).map(o => `POST ${o}`)]
+  const stale = [...knownReads.filter(o => !sourceReads.includes(o)).map(o => `GET ${o}`), ...knownPosts.filter(o => !sourcePosts.includes(o)).map(o => `POST ${o}`)]
+  expect(unclassified.length === 0, `new operations must be added to this probe as protected or public: ${unclassified.join(', ')}`)
+  expect(stale.length === 0, `operations listed here no longer exist in the router: ${stale.join(', ')}`)
+})
+
+for (const op of anonymousContractReads) {
+  await check(`GET /banking/${op} returns no data without login`, async () => {
+    const r = await call(`/banking/${op}`)
+    expect(r.status === 200, `expected 200 (anonymous contract), got ${r.status}: ${r.text.slice(0, 160)}`)
+    const b = r.body
+    expect(b && b.user === null && b.application === null, 'expected user and application to be null')
+    expect(Array.isArray(b.documents) && b.documents.length === 0 && Array.isArray(b.requests) && b.requests.length === 0, 'expected empty documents and requests')
+    const extra = Object.keys(b).filter(k => !['user', 'application', 'documents', 'requests'].includes(k))
+    expect(extra.length === 0, `unexpected fields in anonymous response: ${extra.join(', ')}`)
+  })
+}
+
+for (const op of refusedReads) {
+  await check(`GET /banking/${op} is refused without login`, async () => {
+    const r = await call(`/banking/${op}`)
+    expect(r.status === 401, `expected 401, got ${r.status}: ${r.text.slice(0, 160)}`)
+  })
+}
+
+// With a valid origin each request passes the origin check and must be refused by the sign-in check.
+for (const op of protectedPosts) {
+  await check(`POST /banking/${op} is refused by the sign-in check`, async () => {
+    const r = await call(`/banking/${op}`, { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: '{}' })
+    expect(r.status === 401, `expected 401, got ${r.status}: ${r.text.slice(0, 160)}`)
+    expect(r.body && /sign in/i.test(r.body.error ?? ''), `expected a sign-in error, got: ${r.text.slice(0, 160)}`)
+  })
+}
+
+// Without an origin the cross-site request check must refuse it first.
+await check('POST /banking/transfer without an origin is refused by the origin check', async () => {
+  const r = await call('/banking/transfer', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+  expect(r.status === 403, `expected 403, got ${r.status}`)
+  expect(r.body && /origin/i.test(r.body.error ?? ''), `expected an origin error, got: ${r.text.slice(0, 160)}`)
+})
+
+let failed = 0
+for (const [name, ok, msg] of results) { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : `\n      ${msg}`}`); if (!ok) failed++ }
+console.log(`\n${results.length - failed}/${results.length} passed`)
+process.exit(failed ? 1 : 0)
