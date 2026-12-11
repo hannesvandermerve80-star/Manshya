@@ -19,7 +19,7 @@ Against the brief, however, the platform is **far from a complete commercial ban
 
 1. **The ledger is single-entry (F1).** Customer balances are correct and auditable, but there is no general ledger, no chart of accounts and no contra entries. The bank cannot produce a trial balance, a balance sheet or a reconciliation of customer deposits against cash and bank holdings. Every later phase (finance, ATM and card settlement, merchant settlement, regulatory reporting) depends on this, so it is the right first implementation phase.
 2. **Double-spend protection depends on a single server process (F2).** The ledger lock is held in memory. It is correct only while exactly one instance runs on one SQLite file. High availability, which the brief requires, would silently remove the protection.
-3. **Public claims and internal documents disagree (F3).** The website states a Bank of Zambia licence and shows Visa, Mastercard and American Express marks; the code connects to no card processor, supports only Visa and Mastercard as networks, and `SECURITY-AND-OPERATIONS.md` contains both "not a production banking system" and "licensed operation" sections.
+3. **Launch claims and internal documents disagree (F3).** The owner has confirmed the site stays private until launch and these describe arrangements in progress; they must be true before it goes public. The website states a Bank of Zambia licence and shows Visa, Mastercard and American Express marks; the code connects to no card processor, supports only Visa and Mastercard as networks, and `SECURITY-AND-OPERATIONS.md` contains both "not a production banking system" and "licensed operation" sections.
 
 Of the 24 modules in the brief: **1 is built, 12 are partial and 11 are not built**, and **8 of them are blocked in part by outside parties** no code can replace (licences, scheme membership, processors, HSMs, ATM hardware, national switch membership).
 
@@ -109,7 +109,7 @@ Of the 24 modules in the brief: **1 is built, 12 are partial and 11 are not buil
 |---|---|---|---|---|
 | F1 | Critical | **Single-entry ledger.** Balances and postings exist only per customer account. Deposits, withdrawals, fees, interest and loans have no contra entry, and there is no chart of accounts. | A bank must show where every kwacha sits: customer deposits are a liability matched by cash, bank balances and loans. Without double entry there is no trial balance, no balance sheet, no ATM, card or merchant reconciliation and no regulatory reporting. | Phase 3: add a general ledger beside the existing postings (section 6). |
 | F2 | High | **In-memory ledger and cassette locks; single SQLite file.** | Running two instances (for availability or during a rolling deploy that overlaps) lets two requests spend the same balance. SQLite on one volume also limits recovery options. | Phase 3: enforce no-overdraw in the database (conditional balance update), keep the lock as a second line. Phase 14: move to a managed PostgreSQL with point-in-time recovery. |
-| F3 | High | **Public claims and internal documents disagree.** The site states a Bank of Zambia licence (no number shown) and shows Visa, Mastercard and American Express marks. No card processor is connected and Amex is not a supported network. `SECURITY-AND-OPERATIONS.md` has both "not a production banking system" and "licensed operation" sections. | Customers and the regulator rely on what the site says. Card-scheme marks are licensed and normally require an agreement with the scheme. | Owner and counsel: confirm the licence and publish its number; show card marks only where an agreement exists; reconcile the operations document. |
+| F3 | Medium (pre-launch) | **Public claims and internal documents disagree.** The site states a Bank of Zambia licence (no number shown) and shows Visa, Mastercard and American Express marks. No card processor is connected and Amex is not a supported network. `SECURITY-AND-OPERATIONS.md` has both "not a production banking system" and "licensed operation" sections. | Customers and the regulator rely on what the site says. Card-scheme marks are licensed and normally require an agreement with the scheme. | The owner confirmed (11 December 2026) that the site is not public and these claims describe arrangements in progress. Before launch: publish the licence number, show card marks only where an agreement exists, and reconcile the operations document. |
 | F4 | High | **Staff sign-in is password-only; customer OTP can be switched off** (`OTP_VERIFICATION=off`). | Staff accounts approve and release payments. Password-only access is the most common route to fraud in bank back offices. | Phase 11: MFA (passkeys or TOTP) for every admin role; alert when OTP is off in production. |
 | F5 | Medium | **Rate limiting is in memory per instance.** | Limits reset on restart and do not hold across instances. | Phase 11: shared store (database or Redis). |
 | F6 | Medium | **No interbank or mobile-money rails.** Inbound money is recorded by staff; outbound is released by staff. | Customers cannot pay or be paid from other banks or mobile wallets without manual staff work. | Phase 10, after F1: integration layer with sandbox adapters; 🔒 needs clearing or aggregator agreements. |
@@ -135,7 +135,7 @@ Sandbox credentials for these will be supplied later. Until then, every adapter 
 
 ---
 
-## 6. Proposed Phase 3: double-entry general ledger (awaiting approval)
+## 6. Phase 3: double-entry general ledger (approved; in review in PR #5)
 
 **Goal:** every financial event produces a balanced journal in the same database transaction as today's posting, so the bank can produce a trial balance and reconcile customer balances to the general ledger at any time.
 
@@ -174,7 +174,7 @@ Sandbox credentials for these will be supplied later. Until then, every adapter 
 |---|---|---|
 | 1 | Inspect the existing software and document the architecture | ✅ This document |
 | 2 | Identify missing modules and technical problems | ✅ Sections 3 and 4 |
-| 3 | Database and core banking engine: general ledger, database overdraw guard, holds | ⏳ Designed (section 6), awaiting owner approval |
+| 3 | Database and core banking engine: general ledger, database overdraw guard, holds | 🟡 General ledger, cut-over and overdraw guard in review (PR #5); holds next |
 | 4 | Financial ledger and transaction processing: reversals linked to originals, exception queue, period close | ❌ |
 | 5 | Customer banking: joint accounts, standing and debit orders, account closure, dormancy | ❌ |
 | 6 | ATM software and management: replenishment, balancing, ATM GL, simulator test suite | 🟡 Cardless ATM exists |
