@@ -1245,7 +1245,7 @@ export interface Atm {
     notes100?: number | null;
   };
   /**
-   * Write only. Paste a new random key (at least 32 characters) to connect or re-key this terminal. It is hashed and then discarded, so keep a copy for the terminal.
+   * Required when creating a terminal. Write only. Paste a new random key (at least 32 characters) to connect or re-key this terminal. It is hashed and then discarded, so keep a copy for the terminal.
    */
   newTerminalKey?: string | null;
   keyHash?: string | null;

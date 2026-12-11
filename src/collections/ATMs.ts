@@ -1,5 +1,5 @@
 import { APIError, type CollectionConfig } from 'payload'
-import { hasRole, noField } from './banking-access'
+import { hasRole, hasRoleField, noField } from './banking-access'
 import { atmHash } from '../lib/atm'
 
 /**
@@ -11,14 +11,14 @@ export const ATMs: CollectionConfig = {
   admin: { group: 'ATM network', useAsTitle: 'terminalId', defaultColumns: ['terminalId', 'displayName', 'status', 'connection', 'cashLevel', 'cashTotal'] },
   access: { create: hasRole('operations'), read: hasRole('operations', 'teller', 'compliance', 'support'), update: hasRole('operations', 'teller'), delete: () => false },
   hooks: {
-    beforeChange: [({ data, originalDoc, req }) => {
+    beforeChange: [({ data, operation, req }) => {
       const key = typeof data.newTerminalKey === 'string' ? data.newTerminalKey.trim() : ''
       delete data.newTerminalKey
       if (key) {
         if (key.length < 32) throw new APIError('The terminal key must be at least 32 characters. Generate one with: openssl rand -hex 24', 400)
         data.keyHash = atmHash(req.payload, 'key', key)
       }
-      if (!originalDoc && !data.keyHash) throw new APIError('Set a terminal key (at least 32 characters) so this terminal can connect.', 400)
+      if (operation === 'create' && !data.keyHash) throw new APIError('Set a terminal key (at least 32 characters) so this terminal can connect.', 400)
       return data
     }],
   },
@@ -36,7 +36,7 @@ export const ATMs: CollectionConfig = {
       { name: 'notes50', type: 'number', defaultValue: 0, min: 0, label: 'K50 notes' },
       { name: 'notes100', type: 'number', defaultValue: 0, min: 0, label: 'K100 notes' },
     ] },
-    { name: 'newTerminalKey', type: 'text', virtual: true, admin: { description: 'Write only. Paste a new random key (at least 32 characters) to connect or re-key this terminal. It is hashed and then discarded, so keep a copy for the terminal.' } },
+    { name: 'newTerminalKey', label: 'Terminal key (set or replace)', type: 'text', virtual: true, access: { create: hasRoleField('operations'), update: hasRoleField('operations') }, admin: { readOnly: false,  description: 'Required when creating a terminal. Write only. Paste a new random key (at least 32 characters) to connect or re-key this terminal. It is hashed and then discarded, so keep a copy for the terminal.' } },
     { name: 'keyHash', type: 'text', index: true, access: { read: noField, create: noField, update: noField }, admin: { hidden: true } },
     { name: 'cashTotal', type: 'text', virtual: true, admin: { readOnly: true, position: 'sidebar', description: 'Value of the notes loaded.' }, hooks: { afterRead: [({ siblingData }) => { const c = siblingData?.cash ?? {}; return `K${(((c.notes20 ?? 0) * 20) + ((c.notes50 ?? 0) * 50) + ((c.notes100 ?? 0) * 100)).toLocaleString('en-GB')}` }] } },
     { name: 'cashLevel', type: 'text', virtual: true, admin: { readOnly: true, position: 'sidebar', description: 'Low means under K2,000 or fewer than 20 notes of any kind. Reload the machine.' }, hooks: { afterRead: [({ siblingData }) => { const c = siblingData?.cash ?? {}, n = [c.notes20 ?? 0, c.notes50 ?? 0, c.notes100 ?? 0], total = n[0] * 20 + n[1] * 50 + n[2] * 100; return total === 0 ? 'Empty' : total < 2000 || Math.min(...n) < 20 ? 'Low' : 'OK' }] } },

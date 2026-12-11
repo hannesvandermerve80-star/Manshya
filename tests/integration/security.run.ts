@@ -249,6 +249,7 @@ await check('ledger is balanced: balances equal the sum of postings', async () =
   const resolve = (user: object, id: number, data: object) => payload.update({ collection: 'atm-transactions', id, ...as(user), data: data as never })
   const t1 = await unconfirmed(`ATMT1${run}`), t2 = await unconfirmed(`ATMT2${run}`)
   await check('a terminal key is stored hashed, never as typed', async () => { const t = await payload.findByID({ collection: 'atms', id: term.id, overrideAccess: true }); assert.ok(t.keyHash && !t.keyHash.includes(`k${run}`)); assert.equal((t as never as Record<string, unknown>).newTerminalKey, undefined) })
+  await check('a terminal cannot be created with no key at all', () => denied(payload.create({ collection: 'atms', overrideAccess: true, data: { terminalId: `N${run}`, displayName: 'x', location: { address: 'a', city: 'b' } } as never })))
   await check('a terminal cannot be created without a long key', () => denied(payload.create({ collection: 'atms', overrideAccess: true, data: { terminalId: `S${run}`, displayName: 'x', location: { address: 'a', city: 'b' }, newTerminalKey: 'short' } as never })))
   await check('tellers cannot settle an ATM payout', () => denied(resolve({ ...teller, collection: 'admins' }, t1.id as number, { resolution: 'cash-not-paid', resolutionNote: 'Cash count was over by K500' })))
   await check('settling needs a written note', () => denied(resolve({ ...ops1, collection: 'admins' }, t1.id as number, { resolution: 'cash-not-paid', resolutionNote: 'ok' })))
