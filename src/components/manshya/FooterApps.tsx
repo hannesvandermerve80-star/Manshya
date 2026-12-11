@@ -8,6 +8,10 @@ export function MastercardMark() {
   return <svg viewBox="0 0 40 26" width="46" height="30" role="img" aria-label="Mastercard"><circle cx="14" cy="13" r="12" fill="#EB001B" /><circle cx="26" cy="13" r="12" fill="#F79E1B" /><path d="M20 3.6a12 12 0 0 1 0 18.8 12 12 0 0 1 0-18.8z" fill="#FF5F00" /></svg>
 }
 
+export function AmexMark() {
+  return <img src="/amex-logo.png" alt="American Express" width={256} height={256} className="h-10 w-10 rounded-[3px]" />
+}
+
 /** The top of the footer: logo, card networks and app install on one row, so the footer stays short. The process sits behind a disclosure. */
 export default function FooterTop({ brand, onInstall }: { brand: ReactNode; onInstall: () => void }) {
       return (
@@ -15,7 +19,7 @@ export default function FooterTop({ brand, onInstall }: { brand: ReactNode; onIn
       <div>{brand}<p className="mt-3 text-base text-[var(--muted)]">Banking that begins with you.</p></div>
       <div className="flex flex-col items-center md:px-4">
         <div className="flex w-full items-center gap-3 text-xs font-medium text-[var(--muted)]"><span aria-hidden="true" className="h-px flex-1 bg-[var(--line)]" />Cards<span aria-hidden="true" className="h-px flex-1 bg-[var(--line)]" /></div>
-        <div className="mt-4 flex items-center justify-center gap-6 text-[var(--text)]"><VisaMark /><span aria-hidden="true" className="h-8 w-px bg-[var(--line)]" /><MastercardMark /></div>
+        <div className="mt-4 flex items-center justify-center gap-6 text-[var(--text)]"><VisaMark /><span aria-hidden="true" className="h-8 w-px bg-[var(--line)]" /><MastercardMark /><span aria-hidden="true" className="h-8 w-px bg-[var(--line)]" /><AmexMark /></div>
       </div>
       <div>
         <p className="text-sm font-semibold">Get the app</p>
