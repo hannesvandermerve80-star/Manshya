@@ -51,7 +51,8 @@ const dirname = path.dirname(filename)
  * The project runs in two modes:
  *  - Figma Make hosting: the platform injects FIGMA_* variables and supplies the
  *    database, storage and admin sign-in.
- *  - Standalone (local, Docker, any Node host): a SQLite file (or any libSQL URL)
+ *  - Standalone (local, Docker, any Node host): a local SQLite file (DATABASE_URL=file:...). A remote libSQL URL is not
+ *    supported for money services: ledger postings need a transaction on one connection, so they refuse (503) there
  *    plus PAYLOAD_SECRET. Admin signs in with email and password.
  */
 const onFigma = Boolean(

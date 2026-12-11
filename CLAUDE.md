@@ -37,6 +37,10 @@ New financial behaviour needs a new check in `tests/integration/security.run.ts`
 - Journals and the chart of accounts are immutable. Corrections are new journals.
 - Any schema migration must pass the cut-over check: build a database with the base branch, upgrade it, then run `tests/integration/gl-cutover.run.ts` (CI job "Migration and ledger cut-over on existing data").
 - Finance staff view the trial balance and reconciliation at `/staff/reports/ledger`. A failing reconciliation is an incident.
+- Release prerequisites for the general ledger:
+  - `DATABASE_URL` must be a local SQLite file (`file:...`) on a persistent volume. Remote libSQL is not supported for money services: postings refuse (503) there.
+  - Before deploying the cut-over, resolve every ATM transaction marked "unconfirmed" (cash paid or not paid) and complete or reverse every loan that was paid out but is still "approved".
+  - After the first start, open `/staff/reports/ledger` and confirm every reconciliation check passes before re-enabling money services (`BANKING_LIVE=true`).
 
 ## Deployment rules
 

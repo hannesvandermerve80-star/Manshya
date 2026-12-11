@@ -429,18 +429,66 @@ await check('a loan payout that posted but was not saved as paid out completes o
   const l = await payload.create({ collection: 'loan-applications', overrideAccess: true, data: { reference: `LNR-${run}`, owner: alice.id, account: a.id, amount: 50_000, termMonths: 6, purpose: 'business', employment: 'Shop', monthlyIncome: 500_000 } as never })
   await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops1, collection: 'admins' }), data: { status: 'approved', staffNote: 'Approved' } as never })
   const before = await balance(a.id as number)
+  // At 0% over 6 months the payout screen calculates ceil(50000 / 6) x 6 = 50,004 ngwee repayable.
   // The posting commits, then (simulated) saving the loan as disbursed fails: the loan is still "approved".
-  await postLoanDisbursement(payload, undefined, { accountId: a.id, amount: 50_000, loanReference: `LNR-${run}`, totalRepayable: 52_000 })
+  await postLoanDisbursement(payload, undefined, { accountId: a.id, amount: 50_000, loanReference: `LNR-${run}`, totalRepayable: 50_004 })
   assert.equal(await balance(a.id as number), before + 50_000)
-  assert.equal(!(await reconcile(payload)).ok, true, 'reconciliation must flag the stranded payout until the loan is completed')
-  // Retry by a second staff member completes the loan and does not pay again.
+  assert.equal((await reconcile(payload)).ok, false, 'reconciliation must flag the stranded payout until the loan is completed')
   await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'disbursed', interestRatePct: 0, agreementSigned: true } as never })
   assert.equal(await balance(a.id as number), before + 50_000, 'the loan was paid twice')
   assert.equal((await payload.count({ collection: 'transactions', overrideAccess: true, where: { reference: { equals: `LOAN-LNR-${run}` } } })).totalDocs, 1)
   const done = await payload.findByID({ collection: 'loan-applications', id: l.id, overrideAccess: true, depth: 0 })
-  assert.equal(done.status, 'disbursed')
+  assert.equal(done.status, 'disbursed'); assert.equal(done.totalRepayable, 50_004)
+  const tx = (await payload.find({ collection: 'transactions', overrideAccess: true, depth: 0, limit: 1, where: { reference: { equals: `LOAN-LNR-${run}` } } })).docs[0]
+  const j = (await payload.find({ collection: 'journal-entries', overrideAccess: true, depth: 0, limit: 5, where: { transaction: { equals: tx.id } } })).docs
+  assert.equal(j.length, 1)
+  const sum = (code: string, side: 'debit' | 'credit') => (j[0].lines ?? []).filter(x => x.code === code).reduce((t, x) => t + (x[side] ?? 0), 0)
+  assert.equal(sum('1200', 'debit'), 50_004); assert.equal(sum('2010', 'credit'), 50_000); assert.equal(sum('2300', 'credit'), 4)
+  const rec = await reconcile(payload)
+  assert.ok(rec.ok, rec.checks.filter(c => !c.ok).map(c => `${c.name}: expected ${c.expected}, got ${c.actual}`).join('; '))
   // A retry with a different amount is refused rather than silently accepted.
   await assert.rejects(postLoanDisbursement(payload, undefined, { accountId: a.id, amount: 60_000, loanReference: `LNR-${run}` }), /already paid out with a different amount/)
+})
+
+await check('a payout retry with different terms than the receivable already booked is refused', async () => {
+  const l = await payload.create({ collection: 'loan-applications', overrideAccess: true, data: { reference: `LNM-${run}`, owner: alice.id, account: a.id, amount: 30_000, termMonths: 6, purpose: 'business', employment: 'Shop', monthlyIncome: 500_000 } as never })
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops1, collection: 'admins' }), data: { status: 'approved', staffNote: 'Approved' } as never })
+  const before = await balance(a.id as number)
+  // Same formula as the payout screen: reducing balance, instalment rounded up.
+  const totalAt = (ratePct: number) => { const r = ratePct / 100 / 12; return Math.ceil(r === 0 ? 30_000 / 6 : (30_000 * r) / (1 - (1 + r) ** -6)) * 6 }
+  await postLoanDisbursement(payload, undefined, { accountId: a.id, amount: 30_000, loanReference: `LNM-${run}`, totalRepayable: totalAt(24) })
+  // Completing at 0% gives a different total than the receivable booked at 24%: refused, nothing moves.
+  await denied(payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'disbursed', interestRatePct: 0, agreementSigned: true } as never }))
+  assert.equal(await balance(a.id as number), before + 30_000)
+  assert.equal((await payload.findByID({ collection: 'loan-applications', id: l.id, overrideAccess: true, depth: 0 })).status, 'approved')
+  // Completing with the original terms is accepted, pays nothing more, and the ledgers reconcile.
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'disbursed', interestRatePct: 24, agreementSigned: true } as never })
+  assert.equal(await balance(a.id as number), before + 30_000)
+  assert.equal((await payload.findByID({ collection: 'loan-applications', id: l.id, overrideAccess: true, depth: 0 })).totalRepayable, totalAt(24))
+  const rec = await reconcile(payload)
+  assert.ok(rec.ok, rec.checks.filter(c => !c.ok).map(c => `${c.name}: expected ${c.expected}, got ${c.actual}`).join('; '))
+})
+
+await check('a payout made before general-ledger cut-over books only its receivable when the loan is completed', async () => {
+  const l = await payload.create({ collection: 'loan-applications', overrideAccess: true, data: { reference: `LNL-${run}`, owner: alice.id, account: a.id, amount: 20_000, termMonths: 4, purpose: 'business', employment: 'Shop', monthlyIncome: 500_000 } as never })
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops1, collection: 'admins' }), data: { status: 'approved', staffNote: 'Approved' } as never })
+  // Simulate the old ledger: the customer was credited and a transaction row written, with no journal; the credit
+  // is inside the account's opening balance, which cut-over booked against migration suspense.
+  const before = await balance(a.id as number)
+  await inLedgerTransaction(payload, undefined, async req => {
+    assert.ok(await compareAndSetBalance(payload, req, a.id, before, before + 20_000))
+    await payload.create({ collection: 'transactions', req, overrideAccess: true, context: { ledger: true }, depth: 0, data: { reference: `LOAN-LNL-${run}`, account: a.id, owner: alice.id, type: 'loan-disbursement', direction: 'credit', amount: 20_000, balanceAfter: before + 20_000, narrative: 'legacy payout', groupId: `legacy-${run}`, status: 'posted' } as never })
+    await writeJournal(payload, req, { reference: `OPEN-LEGACY-${run}`, groupId: 'gl-cutover', source: 'opening-balance', narrative: 'legacy opening', lines: [{ code: '2010', side: 'credit', amount: 20_000, customerAccount: a.id }, { code: '1990', side: 'debit', amount: 20_000 }] })
+  })
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'disbursed', interestRatePct: 0, agreementSigned: true } as never })
+  assert.equal(await balance(a.id as number), before + 20_000, 'the legacy loan was paid again')
+  const tx = (await payload.find({ collection: 'transactions', overrideAccess: true, depth: 0, limit: 1, where: { reference: { equals: `LOAN-LNL-${run}` } } })).docs[0]
+  const j = (await payload.find({ collection: 'journal-entries', overrideAccess: true, depth: 0, limit: 5, where: { transaction: { equals: tx.id } } })).docs
+  assert.equal(j.length, 1); assert.equal(j[0].source, 'loan-disbursement-legacy')
+  assert.equal((j[0].lines ?? []).filter(x => x.code === '1200').reduce((t, x) => t + (x.debit ?? 0), 0), 20_000)
+  assert.equal((j[0].lines ?? []).some(x => x.code === '2010'), false, 'the customer must not be credited again')
+  const rec = await reconcile(payload)
+  assert.ok(rec.ok, rec.checks.filter(c => !c.ok).map(c => `${c.name}: expected ${c.expected}, got ${c.actual}`).join('; '))
 })
 
 await check('a cash code paid at an ATM is booked to ATM cash, one paid at the counter to the vault', async () => {

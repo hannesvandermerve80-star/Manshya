@@ -250,8 +250,22 @@ export async function postLoanDisbursement(payload: Payload, req: Partial<Payloa
     // disbursed then failed), return that posting so a retry completes the loan without paying it again.
     const existing = await payload.find({ collection: 'transactions', req: request as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: `LOAN-${input.loanReference}` } } })
     if (existing.docs[0]) {
-      if (existing.docs[0].amount !== input.amount) throw new APIError(`Loan ${input.loanReference} was already paid out with a different amount. Check it before trying again.`, 409)
-      return existing.docs[0]
+      const paid = existing.docs[0]
+      if (paid.amount !== input.amount) throw new APIError(`Loan ${input.loanReference} was already paid out with a different amount. Check it before trying again.`, 409)
+      const total = input.totalRepayable ?? input.amount
+      const journal = await payload.find({ collection: 'journal-entries', req: request as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { transaction: { equals: paid.id } } })
+      if (journal.docs[0]) {
+        // The retry must carry the same terms as the receivable already booked.
+        const booked = (journal.docs[0].lines ?? []).filter(l => l.code === '1200').reduce((t, l) => t + (l.debit ?? 0), 0)
+        if (booked !== total) throw new APIError(`Loan ${input.loanReference} was already paid out with a total repayable of ${formatMoney(booked)}, not ${formatMoney(total)}. Use the same rate and term.`, 409)
+        return paid
+      }
+      // Paid out by the ledger before general-ledger cut-over, with the loan never saved as disbursed: the customer
+      // credit is already inside the opening balance (against migration suspense), so book only the receivable.
+      await writeJournal(payload, request, { reference: `JE-${paid.id}`, groupId: paid.groupId ?? randomUUID(), source: 'loan-disbursement-legacy', transaction: paid.id,
+        narrative: `Receivable for loan ${input.loanReference}, paid out before general-ledger cut-over`,
+        lines: [{ code: '1200', side: 'debit', amount: total }, { code: '1990', side: 'credit', amount: input.amount }, ...(total > input.amount ? [{ code: '2300' as GlCode, side: 'credit' as const, amount: total - input.amount }] : [])] })
+      return paid
     }
     return post(payload, request, { accountId: input.accountId, direction: 'credit', amount: input.amount, type: 'loan-disbursement', contra: '1200', extraLines, narrative: `Loan ${input.loanReference} paid out`, groupId: randomUUID(), reference: `LOAN-${input.loanReference}` })
   })
