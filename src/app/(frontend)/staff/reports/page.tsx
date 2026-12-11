@@ -45,6 +45,7 @@ export default async function Reports() {
     <div className="mt-4 grid gap-4 sm:grid-cols-4">{founding.map(([k, v]) => <div key={k} className="rounded-2xl border border-[var(--line)] p-5"><p className="text-xl font-semibold">{v}</p><p className="mt-1 text-sm text-[var(--muted)]">{k}</p></div>)}</div>
     <h2 className="mt-10 text-xl font-semibold">Accounts by status</h2>
     <ul className="mt-4 grid gap-2 sm:grid-cols-3">{Object.entries(byStatus).map(([k, v]) => <li key={k} className="rounded-xl border border-[var(--line)] px-4 py-3 text-sm"><b>{v}</b> {k}</li>)}{!accounts.docs.length && <li className="text-sm text-[var(--muted)]">No accounts yet.</li>}</ul>
+    {role !== 'teller' && <p className="mt-10 rounded-2xl border border-[var(--line)] p-5 text-sm"><b>General ledger:</b> trial balance and reconciliation against customer balances. <a className="font-semibold underline" href="/staff/reports/ledger">Open the general ledger</a></p>}
     <h2 className="mt-10 text-xl font-semibold">Download</h2>
     <p className="mt-2 text-sm text-[var(--muted)]">All ledger entries in a date range, as CSV.</p>
     <form action="/staff/reports/transactions" className="mt-4 flex flex-wrap items-end gap-4"><label className="text-sm">From<input name="from" type="date" defaultValue={today10} className="field mt-1" /></label><label className="text-sm">To<input name="to" type="date" defaultValue={today10} className="field mt-1" /></label><button className="min-h-12 rounded-xl bg-[#14C38E] px-5 text-sm font-semibold text-[#0B1F3A]">Download CSV</button></form>

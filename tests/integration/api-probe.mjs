@@ -14,7 +14,7 @@ const privateCollections = [
   'scheduled-transfers', 'deposits', 'atm-sessions', 'atm-transactions', 'atms', 'cash-out-codes',
   'commitment-fees', 'otp-challenges', 'risk-flags', 'whatsapp-sessions', 'push-subscriptions',
   'job-applications', 'job-application-documents', 'support-requests', 'careers-audit', 'vacancies',
-  'folders', 'tags',
+  'folders', 'tags', 'gl-accounts', 'journal-entries',
 ]
 // Public by design: site images and published leadership profiles.
 const publicCollections = ['media', 'leaders']
@@ -119,6 +119,14 @@ for (const op of protectedPosts) {
     expect(r.body && /sign in/i.test(r.body.error ?? ''), `expected a sign-in error, got: ${r.text.slice(0, 160)}`)
   })
 }
+
+// Staff pages must not show figures to anonymous visitors.
+await check('GET /staff/reports/ledger shows no ledger data without login', async () => {
+  const r = await call('/staff/reports/ledger')
+  expect(r.status === 200, `expected 200 with a sign-in message, got ${r.status}`)
+  expect(/Sign in to the/.test(r.text), 'expected the sign-in message')
+  expect(!/Trial balance|Reconciliation|Migration suspense/.test(r.text), 'ledger figures shown to an anonymous visitor')
+})
 
 // Without an origin the cross-site request check must refuse it first.
 await check('POST /banking/transfer without an origin is refused by the origin check', async () => {

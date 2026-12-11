@@ -2,6 +2,9 @@ import { randomInt, randomUUID } from 'node:crypto'
 import { APIError, type Payload, type PayloadRequest } from 'payload'
 import { formatMoney, isValidAccountNumber, luhnCheckDigit, maskName } from './money'
 import { addNotification, ownerId as idOf } from './alerts'
+import { inSqliteTransaction } from './db-transactions'
+import { compareAndSetBalance, depositAccountFor, ensureChart, settlementAccountFor, writeJournal, type GlCode, type JournalLine } from './gl'
+export { cashAccountOfPosting } from './gl'
 export { maskName }
 
 /**
@@ -24,6 +27,29 @@ export const isBankingLive = () => process.env.BANKING_LIVE === 'true'
 export function requireBankingLive() {
   if (!isBankingLive()) throw new APIError('Money services are not available on your account yet.', 403)
 }
+/**
+ * Maintenance switch for releases: while PAYOUTS_PAUSED=true, nothing new leaves the bank (withdrawals at ATMs and
+ * counters, cash codes, staff payouts, bill payments, new loan payouts). Deposits, transfers between Manshya
+ * accounts, ATM cash confirmations and reversals still work, so in-flight items can be drained.
+ */
+export const payoutsPaused = () => process.env.PAYOUTS_PAUSED === 'true'
+export function requirePayoutsOpen() {
+  if (payoutsPaused()) throw new APIError('Payouts are paused for maintenance. Please try again later.', 503)
+}
+
+/**
+ * What has been recovered from a payout: only reversals (kind reversal, a debit) on the same account that refer to
+ * that payout's reference count. Fees, other accounts and other kinds of posting do not.
+ */
+export async function payoutRecovery(payload: Payload, req: Partial<PayloadRequest> | undefined, payoutReference: string) {
+  const payout = (await payload.find({ collection: 'transactions', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: payoutReference } } })).docs[0]
+  if (!payout) return { payout: null, recovered: 0, any: false, full: false }
+  const account = typeof payout.account === 'object' && payout.account ? payout.account.id : payout.account
+  const rows = await payload.find({ collection: 'transactions', req: req as PayloadRequest, depth: 0, limit: 100, pagination: false, overrideAccess: true, where: { and: [{ relatedReference: { equals: payoutReference } }, { type: { equals: 'reversal' } }, { direction: { equals: 'debit' } }, { account: { equals: account } }] } })
+  const recovered = rows.docs.reduce((t, r) => t + r.amount, 0)
+  return { payout, recovered, any: recovered > 0, full: recovered >= payout.amount }
+}
+
 export const limits = () => ({
   perTransfer: Math.round(Number(process.env.TRANSFER_LIMIT_ZMW || 20000) * 100),
   perDay: Math.round(Number(process.env.TRANSFER_DAILY_LIMIT_ZMW || 50000) * 100),
@@ -53,6 +79,10 @@ type Entry = {
   counterpartyName?: string
   /** Deposits may fund an approved account and activate it; everything else needs an active account. */
   allowApproved?: boolean
+  /** The general ledger account on the other side of the customer's deposit account. */
+  contra: GlCode
+  /** Further balanced lines for the same journal (for example loan interest). Must net to zero on their own. */
+  extraLines?: JournalLine[]
 }
 
 async function post(payload: Payload, req: Partial<PayloadRequest>, entry: Entry) {
@@ -66,11 +96,14 @@ async function post(payload: Payload, req: Partial<PayloadRequest>, entry: Entry
   if (next < 0) throw new APIError('Insufficient funds.', 409)
   if (!Number.isSafeInteger(next)) throw new APIError('Amount is too large.', 400)
   const activating = account.status === 'approved'
-  await payload.update({
-    collection: 'accounts', id: account.id, req, depth: 0, overrideAccess: true, context: { ledger: true },
-    data: { balance: next, ...(activating ? { status: 'active', activatedAt: new Date().toISOString() } : {}) },
-  })
+  // Database-level guard: only write if the balance is still the one read above.
+  if (!(await compareAndSetBalance(payload, req, account.id, balance, next))) throw new APIError('This account changed while we were processing your request. Please try again.', 409)
+  if (activating) {
+    await payload.update({ collection: 'accounts', id: account.id, req, depth: 0, overrideAccess: true, context: { ledger: true }, data: { status: 'active', activatedAt: new Date().toISOString() } })
+  }
   const owner = typeof account.owner === 'object' ? account.owner.id : account.owner
+  const customerSide: JournalLine = { code: depositAccountFor(account.type), side: entry.direction, amount: entry.amount, customerAccount: account.id }
+  const contraSide: JournalLine = { code: entry.contra, side: entry.direction === 'credit' ? 'debit' : 'credit', amount: entry.amount }
   return payload.create({
     collection: 'transactions', req, depth: 0, overrideAccess: true, context: { ledger: true },
     data: {
@@ -79,6 +112,7 @@ async function post(payload: Payload, req: Partial<PayloadRequest>, entry: Entry
       counterpartyAccount: entry.counterpartyAccount, counterpartyName: entry.counterpartyName, relatedReference: entry.relatedReference,
     },
   }).then(async row => {
+    await writeJournal(payload, req, { reference: `JE-${row.id}`, groupId: entry.groupId, narrative: entry.narrative, source: entry.type, transaction: row.id, lines: [customerSide, contraSide, ...(entry.extraLines ?? [])] })
     const title = titles[entry.type]
     await addNotification(payload, req as PayloadRequest, owner, title, `${entry.direction === 'credit' ? '+' : '−'}${formatMoney(entry.amount)}. ${entry.narrative}. New balance ${formatMoney(next)}.`, 'money')
     if (entry.direction === 'debit') {
@@ -91,12 +125,25 @@ async function post(payload: Payload, req: Partial<PayloadRequest>, entry: Entry
 }
 const titles: Record<Entry['type'], string> = { deposit: 'Deposit received', withdrawal: 'Withdrawal paid', 'transfer-in': 'Money received', 'transfer-out': 'Money sent', 'own-transfer-in': 'Transfer between your accounts', 'own-transfer-out': 'Transfer between your accounts', payment: 'Payment made', fee: 'Bank charge', refund: 'Refund received', reversal: 'Reversal', adjustment: 'Account adjustment', interest: 'Interest paid', 'loan-disbursement': 'Loan paid out', 'loan-repayment': 'Loan repayment' }
 
-/** Run `fn` under the ledger lock inside one database transaction (or the caller's, when given). */
+/**
+ * Run `fn` under the ledger lock inside one database transaction (or the caller's, when given). A posting writes the
+ * balance, the transaction row and the journal; without a database transaction a failure part-way would leave them
+ * out of step, so money never moves on a database that cannot roll back.
+ */
 export async function inLedgerTransaction<T>(payload: Payload, existing: Partial<PayloadRequest> | undefined, fn: (req: Partial<PayloadRequest>) => Promise<T>): Promise<T> {
   return exclusive(async () => {
     if (existing?.transactionID) return fn(existing)
+    if (payload.db.name === 'sqlite') {
+      try {
+        // One transaction on the shared connection; statements made with this empty request run inside it.
+        return await inSqliteTransaction(payload, () => fn({}))
+      } catch (error) {
+        if (error instanceof Error && error.message === 'Ledger transactions are not available on this database.') throw new APIError('Money services need a database that supports transactions. They are unavailable on this deployment.', 503)
+        throw error
+      }
+    }
     const transactionID = await payload.db.beginTransaction()
-    if (!transactionID) return fn({})
+    if (!transactionID) throw new APIError('Money services need a database that supports transactions. They are unavailable on this deployment.', 503)
     const req = { transactionID } as Partial<PayloadRequest>
     try { const result = await fn(req); await payload.db.commitTransaction(transactionID); return result }
     catch (error) { await payload.db.rollbackTransaction(transactionID); throw error }
@@ -107,7 +154,7 @@ export async function inLedgerTransaction<T>(payload: Payload, existing: Partial
 export async function postDeposit(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; method: string; externalReference: string }) {
   requireBankingLive()
   return inLedgerTransaction(payload, req, request => post(payload, request, {
-    accountId: input.accountId, direction: 'credit', amount: input.amount, type: 'deposit', allowApproved: true,
+    accountId: input.accountId, direction: 'credit', amount: input.amount, type: 'deposit', allowApproved: true, contra: settlementAccountFor(input.method),
     narrative: `Deposit (${input.method.replace('-', ' ')}) ref ${input.externalReference}`, groupId: randomUUID(), reference: `DEP-${input.externalReference}`,
   }))
 }
@@ -115,8 +162,9 @@ export async function postDeposit(payload: Payload, req: Partial<PayloadRequest>
 /** Staff-paid withdrawal. The debit is only posted when staff mark the request as paid. */
 export async function postWithdrawal(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; reference: string; payout: string }) {
   requireBankingLive()
+  requirePayoutsOpen()
   return inLedgerTransaction(payload, req, request => post(payload, request, {
-    accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'withdrawal',
+    accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'withdrawal', contra: settlementAccountFor(input.payout),
     narrative: `Withdrawal ${input.reference} to ${input.payout}`, groupId: randomUUID(), reference: `WDR-${input.reference}`,
   }))
 }
@@ -124,16 +172,68 @@ export async function postWithdrawal(payload: Payload, req: Partial<PayloadReque
 /** Staff-paid bill. The debit is only posted when staff mark the payment as paid. */
 export async function postPayment(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; reference: string; narrative: string }) {
   requireBankingLive()
-  return inLedgerTransaction(payload, req, request => post(payload, request, { accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'payment', narrative: input.narrative, groupId: randomUUID(), reference: `PAY-${input.reference}` }))
+  requirePayoutsOpen()
+  return inLedgerTransaction(payload, req, request => post(payload, request, { accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'payment', contra: '1030', narrative: input.narrative, groupId: randomUUID(), reference: `PAY-${input.reference}` }))
 }
 
 /** Bank charges, refunds, reversals and corrections posted by staff. Always a new entry; history is never edited. */
-export async function postAdjustment(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; kind: 'fee' | 'refund' | 'reversal' | 'adjustment'; direction: 'credit' | 'debit'; amount: number; reason: string; relatedReference?: string }) {
+export async function postAdjustment(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; kind: 'fee' | 'refund' | 'reversal' | 'adjustment'; direction: 'credit' | 'debit'; amount: number; reason: string; relatedReference?: string; contra?: GlCode }) {
   requireBankingLive()
-  return inLedgerTransaction(payload, req, request => post(payload, request, {
-    accountId: input.accountId, direction: input.direction, amount: input.amount, type: input.kind, relatedReference: input.relatedReference,
-    narrative: `${input.kind[0].toUpperCase()}${input.kind.slice(1)}: ${input.reason}`, groupId: randomUUID(), reference: `ADJ-${randomUUID()}`,
-  }))
+  return inLedgerTransaction(payload, req, async request => {
+    // Fees and fee refunds go to fee income; other reversals and corrections go to suspense unless the caller knows the source.
+    let contra: GlCode = input.contra ?? (input.kind === 'fee' || input.kind === 'refund' ? '4100' : '1900')
+    let extraLines: JournalLine[] = []
+    // A full reversal of a specific posting mirrors that posting's journal, so every account (cash, loans receivable,
+    // unearned interest...) returns to where it was, not only the customer's balance.
+    // A loan payout can only be reversed in full, on its own account: that reversal mirrors the payout's journal and
+    // so also unwinds loans receivable and unearned interest. Partial or misdirected reversals would strand them.
+    if (input.kind === 'reversal' && input.relatedReference?.startsWith('LOAN-')) {
+      const payout = (await payload.find({ collection: 'transactions', req: request as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: input.relatedReference } } })).docs[0]
+      if (payout && payout.type === 'loan-disbursement') {
+        const payoutAccount = typeof payout.account === 'object' && payout.account ? payout.account.id : payout.account
+        if (String(payoutAccount) !== String(input.accountId)) throw new APIError('A loan payout can only be reversed on the account it was paid into.', 409)
+        if (input.direction !== 'debit' || input.amount !== payout.amount) throw new APIError(`A loan payout can only be reversed in full: ${formatMoney(payout.amount)}.`, 409)
+        if ((await payoutRecovery(payload, request, payout.reference)).any) throw new APIError('This loan payout has already been reversed.', 409)
+      }
+    }
+    if (input.relatedReference && (input.kind === 'reversal' || input.kind === 'adjustment')) {
+      const target = (await payload.find({ collection: 'transactions', req: request as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: input.relatedReference } } })).docs[0]
+      // Loan repayments are corrected through loan servicing, not by mirroring them: a mirrored repayment would restore
+      // the receivable while the loan record still shows it paid.
+      if (target?.type === 'loan-repayment') throw new APIError('Loan repayments cannot be reversed with an adjustment yet. Record it with the loans team.', 409)
+      // A recovery of a loan payout cannot be cancelled: the loan was declined on the strength of it.
+      if (target?.type === 'reversal' && target.relatedReference?.startsWith('LOAN-')) throw new APIError('This reversal recovered a loan payout and cannot be cancelled.', 409)
+    }
+    if (input.kind === 'reversal' && !input.contra && input.relatedReference) {
+      const mirror = await mirrorOfPosting(payload, request, input.relatedReference, input.accountId, input.direction, input.amount)
+      if (mirror) { contra = mirror.contra; extraLines = mirror.extraLines }
+    }
+    return post(payload, request, {
+      accountId: input.accountId, direction: input.direction, amount: input.amount, type: input.kind, relatedReference: input.relatedReference, contra, extraLines,
+      narrative: `${input.kind[0].toUpperCase()}${input.kind.slice(1)}: ${input.reason}`, groupId: randomUUID(), reference: `ADJ-${randomUUID()}`,
+    })
+  })
+}
+
+/**
+ * The journal that undoes a posting: same accounts, sides swapped. Only for a full reversal of a posting on the same
+ * account in the opposite direction, whose journal exists (postings from before cut-over have none: those reversals
+ * go to suspense for operations to clear).
+ */
+async function mirrorOfPosting(payload: Payload, req: Partial<PayloadRequest>, reference: string, accountId: number | string, direction: 'credit' | 'debit', amount: number): Promise<{ contra: GlCode; extraLines: JournalLine[] } | null> {
+  const tx = (await payload.find({ collection: 'transactions', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: reference } } })).docs[0]
+  if (!tx || tx.amount !== amount || tx.direction === direction) return null
+  const txAccount = typeof tx.account === 'object' && tx.account ? tx.account.id : tx.account
+  if (String(txAccount) !== String(accountId)) return null
+  const journal = (await payload.find({ collection: 'journal-entries', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { transaction: { equals: tx.id } } })).docs[0]
+  if (!journal) return null
+  const lines = (journal.lines ?? []).map(l => ({ code: l.code as GlCode, debit: l.debit ?? 0, credit: l.credit ?? 0, customer: Boolean(l.customerAccount) }))
+  const customerIndex = lines.findIndex(l => l.customer)
+  // The main contra line: the first bank-side line for the full amount, on the side opposite the customer line.
+  const contraIndex = lines.findIndex((l, i) => i !== customerIndex && !l.customer && (tx.direction === 'credit' ? l.debit : l.credit) === amount)
+  if (customerIndex < 0 || contraIndex < 0) return null
+  const extraLines: JournalLine[] = lines.filter((_, i) => i !== customerIndex && i !== contraIndex).map(l => l.debit > 0 ? { code: l.code, side: 'credit' as const, amount: l.debit } : { code: l.code, side: 'debit' as const, amount: l.credit })
+  return { contra: lines[contraIndex].code, extraLines }
 }
 
 /** Open a flag for staff when activity looks unusual. Never blocks the customer by itself. */
@@ -173,8 +273,8 @@ export async function postTransfer(payload: Payload, input: { fromAccountNumber:
     const clean = narrative.trim().slice(0, 80)
     const label = (a: typeof from) => a.nickname || `${a.type} ${a.accountNumber}`
     if (own) {
-      const out = await post(payload, req, { accountId: from.id, direction: 'debit', amount, type: 'own-transfer-out', groupId, reference: `OWN-${idempotencyKey}-OUT`, narrative: `To your ${label(to)}${clean ? `: ${clean}` : ''}`, counterpartyAccount: to.accountNumber, counterpartyName: 'You' })
-      await post(payload, req, { accountId: to.id, direction: 'credit', amount, type: 'own-transfer-in', groupId, reference: `OWN-${idempotencyKey}-IN`, narrative: `From your ${label(from)}${clean ? `: ${clean}` : ''}`, counterpartyAccount: from.accountNumber, counterpartyName: 'You' })
+      const out = await post(payload, req, { accountId: from.id, direction: 'debit', amount, type: 'own-transfer-out', contra: '1950', groupId, reference: `OWN-${idempotencyKey}-OUT`, narrative: `To your ${label(to)}${clean ? `: ${clean}` : ''}`, counterpartyAccount: to.accountNumber, counterpartyName: 'You' })
+      await post(payload, req, { accountId: to.id, direction: 'credit', amount, type: 'own-transfer-in', contra: '1950', groupId, reference: `OWN-${idempotencyKey}-IN`, narrative: `From your ${label(from)}${clean ? `: ${clean}` : ''}`, counterpartyAccount: from.accountNumber, counterpartyName: 'You' })
       return { transaction: out, repeated: false, own: true, counterparty: { ownerId: Number(ownerId), accountNumber: to.accountNumber } }
     }
     if (from.type === 'Savings') throw new APIError('Money in a savings account can only be moved to your own accounts. Move it to your everyday account first.', 409)
@@ -192,8 +292,8 @@ export async function postTransfer(payload: Payload, input: { fromAccountNumber:
         if (!saved.docs[0]) throw new APIError(`For your protection, the first payment to a new recipient is limited to ${formatMoney(cool.newRecipientLimit)}. To send more, save them as a beneficiary and wait ${cool.hours} hours, or send a smaller amount first.`, 409)
       }
     }
-    const out = await post(payload, req, { accountId: from.id, direction: 'debit', amount, type: 'transfer-out', groupId, reference: `TRF-${idempotencyKey}-OUT`, narrative: clean ? `Transfer to ${to.accountNumber}: ${clean}` : `Transfer to ${to.accountNumber}`, counterpartyAccount: to.accountNumber, counterpartyName: maskName(toOwner?.name) })
-    await post(payload, req, { accountId: to.id, direction: 'credit', amount, type: 'transfer-in', groupId, reference: `TRF-${idempotencyKey}-IN`, narrative: clean ? `Transfer from ${from.accountNumber}: ${clean}` : `Transfer from ${from.accountNumber}`, counterpartyAccount: from.accountNumber, counterpartyName: maskName(fromOwner?.name) })
+    const out = await post(payload, req, { accountId: from.id, direction: 'debit', amount, type: 'transfer-out', contra: '1950', groupId, reference: `TRF-${idempotencyKey}-OUT`, narrative: clean ? `Transfer to ${to.accountNumber}: ${clean}` : `Transfer to ${to.accountNumber}`, counterpartyAccount: to.accountNumber, counterpartyName: maskName(toOwner?.name) })
+    await post(payload, req, { accountId: to.id, direction: 'credit', amount, type: 'transfer-in', contra: '1950', groupId, reference: `TRF-${idempotencyKey}-IN`, narrative: clean ? `Transfer from ${from.accountNumber}: ${clean}` : `Transfer from ${from.accountNumber}`, counterpartyAccount: from.accountNumber, counterpartyName: maskName(fromOwner?.name) })
     const risk = riskLimits()
     if (amount >= risk.largeAmount) await raiseFlag(payload, req, from.id, 'large-transfer', `${formatMoney(amount)} sent to ${to.accountNumber}`, out.reference)
     if (today.docs.length + 1 >= risk.burstCount) await raiseFlag(payload, req, from.id, 'rapid-transfers', `${today.docs.length + 1} transfers sent today from ${from.accountNumber}`, out.reference)
@@ -209,14 +309,58 @@ export async function postInterest(payload: Payload, req: Partial<PayloadRequest
     const reference = `INT-${input.accountNumber}-${input.period}`
     const exists = await payload.count({ collection: 'transactions', req: request as PayloadRequest, overrideAccess: true, where: { reference: { equals: reference } } })
     if (exists.totalDocs) return null
-    return post(payload, request, { accountId: input.accountId, direction: 'credit', amount: input.amount, type: 'interest', narrative: `Interest for ${input.period} at ${input.ratePct}% a year`, groupId: randomUUID(), reference })
+    return post(payload, request, { accountId: input.accountId, direction: 'credit', amount: input.amount, type: 'interest', contra: '5100', narrative: `Interest for ${input.period} at ${input.ratePct}% a year`, groupId: randomUUID(), reference })
   })
 }
 
 /** Loan money paid into the customer's account. Called from the loan record's own hook, inside its database transaction. */
-export async function postLoanDisbursement(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; loanReference: string }) {
+export type LoanCompletion = { id: number | string; interestRatePct: number; monthlyInstalment: number; disbursedBy: number | string }
+
+/**
+ * Pay out a loan. When `loan` is given, the loan record is saved as disbursed inside the same database transaction
+ * as the payout posting, so a payout can never commit without its loan being marked paid out (or the reverse).
+ * Idempotent on LOAN-<reference>: a payout that already exists is returned instead of paying again.
+ */
+export async function postLoanDisbursement(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; loanReference: string; totalRepayable?: number; loan?: LoanCompletion }) {
   requireBankingLive()
-  return inLedgerTransaction(payload, req, request => post(payload, request, { accountId: input.accountId, direction: 'credit', amount: input.amount, type: 'loan-disbursement', narrative: `Loan ${input.loanReference} paid out`, groupId: randomUUID(), reference: `LOAN-${input.loanReference}` }))
+  // The receivable is booked at the full amount agreed; the interest part waits in unearned interest until it is earned.
+  const total = input.totalRepayable ?? input.amount
+  const interest = Math.max(0, total - input.amount)
+  const extraLines: JournalLine[] = interest > 0 ? [{ code: '1200', side: 'debit', amount: interest }, { code: '2300', side: 'credit', amount: interest }] : []
+  return inLedgerTransaction(payload, req, async request => {
+    const completeLoan = async (transactionId: number | string) => {
+      if (!input.loan) return
+      await payload.update({ collection: 'loan-applications', id: input.loan.id, req: request as PayloadRequest, depth: 0, overrideAccess: true, context: { loanRepayment: true },
+        data: { status: 'disbursed', interestRatePct: input.loan.interestRatePct, monthlyInstalment: input.loan.monthlyInstalment, totalRepayable: total, outstanding: total, disbursedBy: input.loan.disbursedBy as number, disbursedAt: new Date().toISOString(), disbursementTransaction: transactionId as number } })
+    }
+    const existing = await payload.find({ collection: 'transactions', req: request as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: `LOAN-${input.loanReference}` } } })
+    if (existing.docs[0]) {
+      const paid = existing.docs[0]
+      // A payout that was (even partly) recovered by a reversal is not proof of payment.
+      const recovery = await payoutRecovery(payload, request, paid.reference)
+      if (recovery.full) throw new APIError(`The payout for loan ${input.loanReference} was reversed. It cannot be completed from that payout; decline the loan and record a new decision instead.`, 409)
+      if (recovery.any) throw new APIError(`The payout for loan ${input.loanReference} was partly reversed (${formatMoney(recovery.recovered)} of ${formatMoney(paid.amount)}). Reverse the rest, then decline the loan.`, 409)
+      if (paid.amount !== input.amount) throw new APIError(`Loan ${input.loanReference} was already paid out with a different amount. Check it before trying again.`, 409)
+      const journal = await payload.find({ collection: 'journal-entries', req: request as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { transaction: { equals: paid.id } } })
+      if (journal.docs[0]) {
+        // The retry must carry the same terms as the receivable already booked.
+        const booked = (journal.docs[0].lines ?? []).filter(l => l.code === '1200').reduce((t, l) => t + (l.debit ?? 0), 0)
+        if (booked !== total) throw new APIError(`Loan ${input.loanReference} was already paid out with a total repayable of ${formatMoney(booked)}, not ${formatMoney(total)}. Use the same rate and term.`, 409)
+      } else {
+        // Paid out by the ledger before general-ledger cut-over, with the loan never saved as disbursed: the customer
+        // credit is already inside the opening balance (against migration suspense), so book only the receivable.
+        await writeJournal(payload, request, { reference: `JE-${paid.id}`, groupId: paid.groupId ?? randomUUID(), source: 'loan-disbursement-legacy', transaction: paid.id,
+          narrative: `Receivable for loan ${input.loanReference}, paid out before general-ledger cut-over`,
+          lines: [{ code: '1200', side: 'debit', amount: total }, { code: '1990', side: 'credit', amount: input.amount }, ...(interest > 0 ? [{ code: '2300' as GlCode, side: 'credit' as const, amount: interest }] : [])] })
+      }
+      await completeLoan(paid.id)
+      return paid
+    }
+    requirePayoutsOpen() // a new payout; completing an existing one above still works while paused
+    const row = await post(payload, request, { accountId: input.accountId, direction: 'credit', amount: input.amount, type: 'loan-disbursement', contra: '1200', extraLines, narrative: `Loan ${input.loanReference} paid out`, groupId: randomUUID(), reference: `LOAN-${input.loanReference}` })
+    await completeLoan(row.id)
+    return row
+  })
 }
 
 /** What is still owed on a loan: the total agreed minus every repayment posted against it. */
@@ -240,6 +384,52 @@ export async function postLoanRepayment(payload: Payload, req: Partial<PayloadRe
     if (dup.totalDocs) return null
     const owed = await loanOutstanding(payload, request, input.loanReference, input.totalRepayable)
     if (input.amount > owed) throw new APIError(`You owe ${formatMoney(owed)} on this loan.`, 409)
-    return post(payload, request, { accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'loan-repayment', relatedReference: input.loanReference, narrative: `Repayment of loan ${input.loanReference}`, groupId: randomUUID(), reference })
+    return post(payload, request, { accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'loan-repayment', contra: '1200', relatedReference: input.loanReference, narrative: `Repayment of loan ${input.loanReference}`, groupId: randomUUID(), reference })
+  })
+}
+
+
+/**
+ * Create the chart of accounts, then run the one-time cut-over: every account with a balance and every loan with an
+ * amount still owed gets an opening journal against migration suspense (1990), so the general ledger starts equal to
+ * the customer ledger. A marker journal (GL-CUTOVER) makes this run exactly once, under the ledger lock, in one
+ * database transaction. Postings made after cut-over write their own journals.
+ */
+export async function ensureGeneralLedger(payload: Payload) {
+  await inLedgerTransaction(payload, undefined, async req => {
+    await ensureChart(payload, req)
+    const done = await payload.count({ collection: 'journal-entries', req, overrideAccess: true, where: { reference: { equals: 'GL-CUTOVER' } } })
+    if (done.totalDocs) return
+    let opened = 0, page = 1
+    for (;;) {
+      const res = await payload.find({ collection: 'accounts', req, depth: 0, limit: 200, page, overrideAccess: true, where: { balance: { not_equals: 0 } } })
+      for (const a of res.docs) {
+        const bal = a.balance ?? 0
+        if (bal <= 0) continue
+        await writeJournal(payload, req, { reference: `OPEN-${a.accountNumber}`, groupId: 'gl-cutover', source: 'opening-balance', narrative: `Opening balance of account ${a.accountNumber} at general ledger cut-over`,
+          lines: [{ code: depositAccountFor(a.type), side: 'credit', amount: bal, customerAccount: a.id }, { code: '1990', side: 'debit', amount: bal }] })
+        opened++
+      }
+      if (!res.hasNextPage) break
+      page++
+    }
+    page = 1
+    for (;;) {
+      const res = await payload.find({ collection: 'loan-applications', req, depth: 0, limit: 200, page, overrideAccess: true, where: { status: { equals: 'disbursed' } } })
+      for (const l of res.docs) {
+        if (!l.reference) continue
+        const owed = await loanOutstanding(payload, req, l.reference, l.totalRepayable ?? 0)
+        if (owed <= 0) continue
+        await writeJournal(payload, req, { reference: `OPEN-LOAN-${l.reference}`, groupId: 'gl-cutover', source: 'opening-balance', narrative: `Amount owed on loan ${l.reference} at general ledger cut-over`,
+          lines: [{ code: '1200', side: 'debit', amount: owed }, { code: '1990', side: 'credit', amount: owed }] })
+        opened++
+      }
+      if (!res.hasNextPage) break
+      page++
+    }
+    // The marker is a zero-effect journal on migration suspense so it is visible in the journal list.
+    await writeJournal(payload, req, { reference: 'GL-CUTOVER', groupId: 'gl-cutover', source: 'cut-over', narrative: `General ledger cut-over: ${opened} opening journals`,
+      lines: [{ code: '1990', side: 'debit', amount: 1 }, { code: '1990', side: 'credit', amount: 1 }] })
+    payload.logger.info(`[gl] cut-over complete: ${opened} opening journals`)
   })
 }

@@ -1,6 +1,6 @@
 import { APIError, type CollectionConfig } from 'payload'
 import { hasRole, hasRoleField, noField, ownerOrStaff, roleOf, staffField } from './banking-access'
-import { postLoanDisbursement } from '../lib/ledger'
+import { postLoanDisbursement, payoutRecovery } from '../lib/ledger'
 import { addNotification, emailAlert, ownerId } from '../lib/alerts'
 
 /**
@@ -18,6 +18,15 @@ export const LoanApplications: CollectionConfig = {
       if (context?.loanRepayment) return data
       if (!originalDoc || data.status === undefined || data.status === originalDoc.status) return data
       if (['declined', 'disbursed', 'repaid'].includes(originalDoc.status)) throw new APIError('This application is closed.', 409)
+      if (originalDoc.status === 'approved' && data.status === 'declined') {
+        // An approved loan can be declined only after its payout was reversed: a new decision, with a note.
+        // Only a verified, full recovery of this loan's own payout, on the same account, allows a new decision.
+        const recovery = await payoutRecovery(req.payload, req, `LOAN-${originalDoc.reference}`)
+        if (!recovery.payout || !recovery.full) throw new APIError(recovery.payout ? `This loan's payout is not fully reversed (${(recovery.recovered / 100).toFixed(2)} of ${(recovery.payout.amount / 100).toFixed(2)} recovered). Reverse the rest first.` : 'This application has already been decided. Approved loans can only be paid out, unless the payout was reversed.', 409)
+        if (!String(data.staffNote ?? '').trim() || String(data.staffNote).trim() === String(originalDoc.staffNote ?? '').trim()) throw new APIError('Add a new note explaining why the loan is declined after its payout was reversed.', 400)
+        data.decidedBy = req.user?.id; data.decidedAt = new Date().toISOString()
+        return data
+      }
       if (originalDoc.status === 'approved' && data.status !== 'disbursed') throw new APIError('This application has already been decided. Approved loans can only be paid out.', 409)
       if (['approved', 'declined'].includes(data.status)) {
         if (!String(data.staffNote ?? originalDoc.staffNote ?? '').trim()) throw new APIError('Add a note for the customer explaining the decision, including next steps.', 400)
@@ -36,8 +45,12 @@ export const LoanApplications: CollectionConfig = {
         const principal = Number(originalDoc.amount), n = Number(originalDoc.termMonths), r = rate / 100 / 12
         const instalment = Math.ceil(r === 0 ? principal / n : (principal * r) / (1 - (1 + r) ** -n))
         const accountId = typeof originalDoc.account === 'object' ? originalDoc.account.id : originalDoc.account
-        const entry = await postLoanDisbursement(req.payload, req, { accountId, amount: principal, loanReference: originalDoc.reference })
-        Object.assign(data, { interestRatePct: rate, monthlyInstalment: instalment, totalRepayable: instalment * n, outstanding: instalment * n, disbursedBy: req.user.id, disbursedAt: new Date().toISOString(), disbursementTransaction: entry.id })
+        // The loan is saved as disbursed inside the payout's own database transaction; the fields below repeat it here.
+        const entry = await postLoanDisbursement(req.payload, req, { accountId, amount: principal, loanReference: originalDoc.reference, totalRepayable: instalment * n, loan: { id: originalDoc.id, interestRatePct: rate, monthlyInstalment: instalment, disbursedBy: req.user.id } })
+        // Save exactly what the payout transaction stored (fresh from the database), so this save can never overwrite
+        // a repayment recorded after the payout committed.
+        const fresh = await req.payload.findByID({ collection: 'loan-applications', id: originalDoc.id, depth: 0, overrideAccess: true })
+        Object.assign(data, { status: fresh.status, interestRatePct: fresh.interestRatePct, monthlyInstalment: fresh.monthlyInstalment, totalRepayable: fresh.totalRepayable, outstanding: fresh.outstanding, disbursedBy: fresh.disbursedBy, disbursedAt: fresh.disbursedAt, disbursementTransaction: fresh.disbursementTransaction ?? entry.id })
       }
       return data
     }],

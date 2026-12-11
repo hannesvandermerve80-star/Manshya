@@ -30,6 +30,27 @@ Run and pass before asking for a merge:
 
 New financial behaviour needs a new check in `tests/integration/security.run.ts`.
 
+## General ledger
+
+- Every balance change goes through `post()` in `src/lib/ledger.ts`, which writes a balanced double-entry journal in the same database transaction (`src/lib/gl.ts`). Never change a balance any other way.
+- A new posting type must name its contra general ledger account and get a test that its journal balances and lands on the right accounts.
+- Journals and the chart of accounts are immutable. Corrections are new journals.
+- Any schema migration must pass the cut-over check: build a database with the base branch, upgrade it, then run `tests/integration/gl-cutover.run.ts` (CI job "Migration and ledger cut-over on existing data").
+- Finance staff view the trial balance and reconciliation at `/staff/reports/ledger`. A failing reconciliation is an incident.
+- Release prerequisites for the general ledger:
+  - `DATABASE_URL` must be a local SQLite file (`file:...`) on a persistent volume. Remote libSQL is not supported for money services: postings refuse (503) there.
+  - Release sequence for the cut-over.
+    - Before deploying (old release, money services on):
+      1. Stop new payouts. `PAYOUTS_PAUSED=true` enforces this only on releases that include it (this release onwards). For the first upgrade to this release the old release ignores it, so: set every ATM to maintenance, stop staff releasing withdrawals, bill payments, cash codes and loan payouts, and do not accept new deposits at the counter.
+      2. Wait for requests already in progress to finish, then resolve every ATM transaction marked "authorized" or "unconfirmed": cash paid, or cash not paid (which returns the money). On the old release an ATM in maintenance cannot report its result: staff record the cash outcome on the ATM transaction.
+      3. For each loan paid out but still "approved", establish the cash position only. Do not run the payout again and do not try to close the application: that is done after the upgrade.
+      4. Switch money services off (remove `BANKING_LIVE`), wait until the old release has finished every request it accepted (stop it), and only then start the new release, which takes the opening-balance snapshot. Checking the queues alone is not enough: nothing may still be posting when the new release starts.
+    - After the first start (new release):
+      5. Open `/staff/reports/ledger` and confirm every check passes, including "General ledger cut-over committed" and "Chart of accounts complete".
+      6. Switch money services back on (`BANKING_LIVE=true`) with payouts still paused, and resolve each stranded loan: complete it (only its receivable is booked, no second credit), or reverse the payout in full and then decline the loan with a new note.
+      7. Re-check the ledger page, then remove `PAYOUTS_PAUSED`.
+  - Reversals: a loan payout can only be reversed in full, once, on the account it was paid into. A full reversal of a posting (an Adjustment of kind reversal quoting the posting's reference) mirrors its journal, so cash, loans receivable and unearned interest are all unwound. A posting from before the cut-over has no journal to mirror: its reversal goes to suspense (1900), the original accounts are not unwound, and operations must clear the suspense entry.
+
 ## Deployment rules
 
 - Never deploy when a critical security check fails.

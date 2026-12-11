@@ -3,7 +3,10 @@ import { getPayload } from 'payload'
 import config from '../../src/payload.config'
 import assert from 'node:assert/strict'
 import { luhnCheckDigit } from '../../src/lib/money'
-import { loanOutstanding, postDeposit, postLoanRepayment, postTransfer, postWithdrawal } from '../../src/lib/ledger'
+import { ensureGeneralLedger, inLedgerTransaction, loanOutstanding, postAdjustment, postDeposit, postLoanDisbursement, postLoanRepayment, postPayment, postTransfer, postWithdrawal } from '../../src/lib/ledger'
+import { compareAndSetBalance, depositAccountFor, reconcile, settlementAccountFor, trialBalance, writeJournal } from '../../src/lib/gl'
+import { hashCashCode } from '../../src/lib/cash-code'
+import { isFenced, rollbackOrFence, resetFenceForTests } from '../../src/lib/db-transactions'
 import { monthlyInterest, runInterest } from '../../src/lib/interest'
 import { runDueSchedules } from '../../src/lib/scheduled-transfers'
 
@@ -281,6 +284,368 @@ await check('ledger is balanced: balances equal the sum of postings', async () =
     assert.equal(await balance(acc.id as number), before); assert.equal((await payload.findByID({ collection: 'atm-transactions', id: t2.id, overrideAccess: true })).status, 'completed')
   })
 }
+
+// ---- General ledger (double entry) ----
+type JLine = { code: string; debit?: number | null; credit?: number | null }
+const allJournals = async () => {
+  const out: { reference: string; source: string; transaction?: unknown; lines: JLine[] }[] = []
+  let page = 1
+  for (;;) {
+    const r = await payload.find({ collection: 'journal-entries', overrideAccess: true, depth: 0, limit: 500, page })
+    out.push(...(r.docs as never[]))
+    if (!r.hasNextPage) break
+    page++
+  }
+  return out
+}
+const sumSide = (lines: JLine[], side: 'debit' | 'credit') => lines.reduce((t, l) => t + (l[side] ?? 0), 0)
+
+await check('every ledger posting has exactly one balanced journal', async () => {
+  const txCount = (await payload.count({ collection: 'transactions', overrideAccess: true })).totalDocs
+  const journals = (await allJournals()).filter(j => j.transaction)
+  assert.equal(journals.length, txCount, `transactions ${txCount}, journals linked to a transaction ${journals.length}`)
+  const ids = new Set(journals.map(j => String(j.transaction)))
+  assert.equal(ids.size, journals.length, 'a transaction has more than one journal')
+  for (const j of journals) assert.equal(sumSide(j.lines, 'debit'), sumSide(j.lines, 'credit'), `journal ${j.reference} is not balanced`)
+})
+
+await check('journals exist for every posting type used in this run', async () => {
+  const sources = new Set((await allJournals()).map(j => j.source))
+  for (const t of ['deposit', 'withdrawal', 'transfer-out', 'transfer-in', 'payment', 'fee', 'refund', 'reversal', 'interest', 'loan-disbursement', 'loan-repayment']) assert.ok(sources.has(t), `no journal for ${t}`)
+})
+
+await check('trial balance balances and the general ledger reconciles with customer balances', async () => {
+  const tb = await trialBalance(payload)
+  assert.equal(tb.totalDebits, tb.totalCredits)
+  const rec = await reconcile(payload)
+  assert.ok(rec.ok, rec.checks.filter(c => !c.ok).map(c => `${c.name}: expected ${c.expected}, got ${c.actual}`).join('; '))
+})
+
+await check('money goes to the right general ledger accounts', async () => {
+  assert.equal(settlementAccountFor('cash'), '1010'); assert.equal(settlementAccountFor('atm'), '1020'); assert.equal(settlementAccountFor('ATM T-001'), '1020')
+  assert.equal(settlementAccountFor('bank-transfer'), '1030'); assert.equal(settlementAccountFor('mobile-money'), '1040'); assert.equal(settlementAccountFor('cash code'), '1010')
+  assert.equal(depositAccountFor('Everyday'), '2010'); assert.equal(depositAccountFor('Savings'), '2020'); assert.equal(depositAccountFor('Business'), '2030')
+  assert.throws(() => settlementAccountFor('carrier pigeon'), /No general ledger account is set up for the "carrier pigeon" channel/)
+  const depTx = (await payload.find({ collection: 'transactions', overrideAccess: true, depth: 0, limit: 1, where: { reference: { equals: `DEP-seed-a-${run}` } } })).docs[0]
+  const dep = (await allJournals()).find(j => String(j.transaction) === String(depTx?.id))
+  assert.ok(dep, 'seed deposit journal missing')
+  assert.deepEqual(dep!.lines.map(l => [l.code, l.debit ?? 0, l.credit ?? 0]).sort(), [['1010', 100_000, 0], ['2010', 0, 100_000]].sort())
+  // Exact loan allocation: customer credited the principal; receivable booked at the full amount agreed; the difference in unearned interest.
+  const loan = (await payload.find({ collection: 'loan-applications', overrideAccess: true, depth: 0, limit: 1, where: { reference: { equals: `LNP-${run}` } } })).docs[0]
+  assert.ok(loan?.disbursementTransaction, 'test loan was not paid out')
+  const dt = loan.disbursementTransaction
+  const lj = (await allJournals()).find(j => String(j.transaction) === String(typeof dt === 'object' && dt ? dt.id : dt))
+  assert.ok(lj, 'loan payout journal missing')
+  const byCode = (code: string, side: 'debit' | 'credit') => lj!.lines.filter(l => l.code === code).reduce((t, l) => t + (l[side] ?? 0), 0)
+  const principal = loan.amount!, total = loan.totalRepayable!
+  assert.ok(total > principal, 'test loan should carry interest')
+  assert.equal(byCode('2010', 'credit'), principal)
+  assert.equal(byCode('1200', 'debit'), total)
+  assert.equal(byCode('2300', 'credit'), total - principal)
+})
+
+await check('an unbalanced journal is refused and nothing is written', async () => {
+  const before = (await payload.count({ collection: 'journal-entries', overrideAccess: true })).totalDocs
+  await assert.rejects(inLedgerTransaction(payload, undefined, req => writeJournal(payload, req, { reference: `BAD-${run}`, groupId: 'x', source: 'test', narrative: 'unbalanced', lines: [{ code: '1010', side: 'debit', amount: 100 }, { code: '2010', side: 'credit', amount: 99 }] })), /Journal is not balanced: debits 100, credits 99/)
+  await assert.rejects(payload.create({ collection: 'journal-entries', overrideAccess: true, context: { ledger: true }, data: { reference: `BAD2-${run}`, source: 'test', lines: [{ account: 1, code: '1010', debit: 100, credit: 0 }, { account: 2, code: '2010', debit: 0, credit: 50 }] } as never }), /Journal is not balanced: debits 100, credits 50/)
+  assert.equal((await payload.count({ collection: 'journal-entries', overrideAccess: true })).totalDocs, before)
+})
+
+await check('journals and the chart of accounts cannot be edited, deleted or created by staff', async () => {
+  const root = (await payload.find({ collection: 'admins', overrideAccess: true, limit: 1, where: { role: { equals: 'super-admin' } } })).docs[0]
+  const su = { ...root, collection: 'admins' }
+  const anyJ = await payload.find({ collection: 'journal-entries', overrideAccess: true, limit: 1 })
+  await denied(payload.update({ collection: 'journal-entries', id: anyJ.docs[0].id, ...as(su), data: { narrative: 'edited' } }))
+  await denied(payload.delete({ collection: 'journal-entries', id: anyJ.docs[0].id, ...as(su) }))
+  await denied(payload.create({ collection: 'journal-entries', ...as(su), data: { reference: `STAFF-${run}`, source: 'manual', lines: [] } as never }))
+  const gl = await payload.find({ collection: 'gl-accounts', overrideAccess: true, limit: 1 })
+  await denied(payload.update({ collection: 'gl-accounts', id: gl.docs[0].id, ...as(su), data: { name: 'renamed' } }))
+  await denied(payload.delete({ collection: 'gl-accounts', id: gl.docs[0].id, ...as(su) }))
+  await denied(payload.create({ collection: 'gl-accounts', ...as(su), data: { code: '9999', name: 'x', type: 'asset' } as never }))
+})
+
+await check('customers cannot read the general ledger', async () => {
+  await denied(payload.find({ collection: 'journal-entries', ...as({ ...alice, collection: 'users' }), limit: 5 }))
+  await denied(payload.find({ collection: 'gl-accounts', ...as({ ...alice, collection: 'users' }), limit: 5 }))
+})
+
+await check('the database balance guard refuses a stale write, even without the ledger lock', async () => {
+  const before = await balance(a.id as number)
+  const tx = await payload.db.beginTransaction()
+  const req = tx ? { transactionID: tx } : {}
+  const stale = await compareAndSetBalance(payload, req as never, a.id, before - 1, before + 999)
+  if (tx) await payload.db.commitTransaction(tx)
+  assert.equal(stale, false, 'a write based on a stale balance was accepted')
+  assert.equal(await balance(a.id as number), before)
+  const negative = await compareAndSetBalance(payload, {} as never, a.id, before, -1)
+  assert.equal(negative, false, 'a negative balance was accepted')
+  assert.equal(await balance(a.id as number), before)
+})
+
+await check('a reversal from an ATM returns money to cash in ATMs, other reversals go to suspense', async () => {
+  await postAdjustment(payload, undefined, { accountId: a.id, kind: 'reversal', direction: 'credit', amount: 500, reason: 'test ATM', contra: '1020' })
+  await postAdjustment(payload, undefined, { accountId: a.id, kind: 'reversal', direction: 'credit', amount: 300, reason: 'test other' })
+  const recent = await payload.find({ collection: 'journal-entries', overrideAccess: true, depth: 0, limit: 2, sort: '-createdAt', where: { source: { equals: 'reversal' } } })
+  const codes = recent.docs.flatMap(j => (j.lines ?? []).filter(l => (l.debit ?? 0) > 0).map(l => l.code)).sort()
+  assert.deepEqual(codes, ['1020', '1900'])
+  assert.ok((await reconcile(payload)).ok)
+})
+
+await check('a failure after the balance is written rolls the whole posting back', async () => {
+  const before = await balance(a.id as number)
+  const txBefore = (await payload.count({ collection: 'transactions', overrideAccess: true })).totalDocs
+  const jBefore = (await payload.count({ collection: 'journal-entries', overrideAccess: true })).totalDocs
+  // An unknown contra account makes the journal fail after the balance and transaction row are written.
+  await assert.rejects(postAdjustment(payload, undefined, { accountId: a.id, kind: 'adjustment', direction: 'credit', amount: 777, reason: 'rollback test', contra: '9999' as never }), /Unknown general ledger account 9999/)
+  assert.equal(await balance(a.id as number), before, 'the balance change was not rolled back')
+  assert.equal((await payload.count({ collection: 'transactions', overrideAccess: true })).totalDocs, txBefore, 'the transaction row was not rolled back')
+  assert.equal((await payload.count({ collection: 'journal-entries', overrideAccess: true })).totalDocs, jBefore)
+  assert.ok((await reconcile(payload)).ok)
+})
+
+await check('other writes made while a posting is open are kept when that posting rolls back', async () => {
+  const before = await balance(a.id as number)
+  const marker = `iso-${run}`
+  const failing = assert.rejects(postAdjustment(payload, undefined, { accountId: a.id, kind: 'adjustment', direction: 'credit', amount: 555, reason: 'isolation test', contra: '9999' as never }), /Unknown general ledger account 9999/)
+  // Twenty unrelated writes started at the same time as the failing posting.
+  const others = Promise.all(Array.from({ length: 20 }, (_, i) => payload.create({ collection: 'notifications', overrideAccess: true, depth: 0, data: { owner: alice.id, title: `${marker}-${i}`, body: 'isolation test', kind: 'account' } as never })))
+  await Promise.all([failing, others])
+  assert.equal((await payload.count({ collection: 'notifications', overrideAccess: true, where: { title: { like: marker } } })).totalDocs, 20, 'a write from another request was undone by the rollback')
+  assert.equal(await balance(a.id as number), before)
+  assert.ok((await reconcile(payload)).ok)
+})
+
+await check('a deposit with a 114-character reference posts with one bounded journal', async () => {
+  const ext = `LONG-${run}-`.padEnd(114, 'X')
+  assert.equal(ext.length, 114)
+  const row = await postDeposit(payload, undefined, { accountId: a.id, amount: 1_234, method: 'bank-transfer', externalReference: ext })
+  const journals = await payload.find({ collection: 'journal-entries', overrideAccess: true, depth: 0, limit: 5, where: { transaction: { equals: row.id } } })
+  assert.equal(journals.totalDocs, 1, 'expected exactly one journal for the deposit')
+  assert.equal(journals.docs[0].reference, `JE-${row.id}`, 'journal reference must be bounded and based on the transaction id')
+  assert.ok((await reconcile(payload)).ok)
+})
+
+await check('a loan payout that posted but was not saved as paid out completes on retry without paying twice', async () => {
+  const l = await payload.create({ collection: 'loan-applications', overrideAccess: true, data: { reference: `LNR-${run}`, owner: alice.id, account: a.id, amount: 50_000, termMonths: 6, purpose: 'business', employment: 'Shop', monthlyIncome: 500_000 } as never })
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops1, collection: 'admins' }), data: { status: 'approved', staffNote: 'Approved' } as never })
+  const before = await balance(a.id as number)
+  // At 0% over 6 months the payout screen calculates ceil(50000 / 6) x 6 = 50,004 ngwee repayable.
+  // The posting commits, then (simulated) saving the loan as disbursed fails: the loan is still "approved".
+  await postLoanDisbursement(payload, undefined, { accountId: a.id, amount: 50_000, loanReference: `LNR-${run}`, totalRepayable: 50_004 })
+  assert.equal(await balance(a.id as number), before + 50_000)
+  assert.equal((await reconcile(payload)).ok, false, 'reconciliation must flag the stranded payout until the loan is completed')
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'disbursed', interestRatePct: 0, agreementSigned: true } as never })
+  assert.equal(await balance(a.id as number), before + 50_000, 'the loan was paid twice')
+  assert.equal((await payload.count({ collection: 'transactions', overrideAccess: true, where: { reference: { equals: `LOAN-LNR-${run}` } } })).totalDocs, 1)
+  const done = await payload.findByID({ collection: 'loan-applications', id: l.id, overrideAccess: true, depth: 0 })
+  assert.equal(done.status, 'disbursed'); assert.equal(done.totalRepayable, 50_004)
+  const tx = (await payload.find({ collection: 'transactions', overrideAccess: true, depth: 0, limit: 1, where: { reference: { equals: `LOAN-LNR-${run}` } } })).docs[0]
+  const j = (await payload.find({ collection: 'journal-entries', overrideAccess: true, depth: 0, limit: 5, where: { transaction: { equals: tx.id } } })).docs
+  assert.equal(j.length, 1)
+  const sum = (code: string, side: 'debit' | 'credit') => (j[0].lines ?? []).filter(x => x.code === code).reduce((t, x) => t + (x[side] ?? 0), 0)
+  assert.equal(sum('1200', 'debit'), 50_004); assert.equal(sum('2010', 'credit'), 50_000); assert.equal(sum('2300', 'credit'), 4)
+  const rec = await reconcile(payload)
+  assert.ok(rec.ok, rec.checks.filter(c => !c.ok).map(c => `${c.name}: expected ${c.expected}, got ${c.actual}`).join('; '))
+  // A retry with a different amount is refused rather than silently accepted.
+  await assert.rejects(postLoanDisbursement(payload, undefined, { accountId: a.id, amount: 60_000, loanReference: `LNR-${run}` }), /already paid out with a different amount/)
+})
+
+await check('a payout retry with different terms than the receivable already booked is refused', async () => {
+  const l = await payload.create({ collection: 'loan-applications', overrideAccess: true, data: { reference: `LNM-${run}`, owner: alice.id, account: a.id, amount: 30_000, termMonths: 6, purpose: 'business', employment: 'Shop', monthlyIncome: 500_000 } as never })
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops1, collection: 'admins' }), data: { status: 'approved', staffNote: 'Approved' } as never })
+  const before = await balance(a.id as number)
+  // Same formula as the payout screen: reducing balance, instalment rounded up.
+  const totalAt = (ratePct: number) => { const r = ratePct / 100 / 12; return Math.ceil(r === 0 ? 30_000 / 6 : (30_000 * r) / (1 - (1 + r) ** -6)) * 6 }
+  await postLoanDisbursement(payload, undefined, { accountId: a.id, amount: 30_000, loanReference: `LNM-${run}`, totalRepayable: totalAt(24) })
+  // Completing at 0% gives a different total than the receivable booked at 24%: refused, nothing moves.
+  await denied(payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'disbursed', interestRatePct: 0, agreementSigned: true } as never }))
+  assert.equal(await balance(a.id as number), before + 30_000)
+  assert.equal((await payload.findByID({ collection: 'loan-applications', id: l.id, overrideAccess: true, depth: 0 })).status, 'approved')
+  // Completing with the original terms is accepted, pays nothing more, and the ledgers reconcile.
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'disbursed', interestRatePct: 24, agreementSigned: true } as never })
+  assert.equal(await balance(a.id as number), before + 30_000)
+  assert.equal((await payload.findByID({ collection: 'loan-applications', id: l.id, overrideAccess: true, depth: 0 })).totalRepayable, totalAt(24))
+  const rec = await reconcile(payload)
+  assert.ok(rec.ok, rec.checks.filter(c => !c.ok).map(c => `${c.name}: expected ${c.expected}, got ${c.actual}`).join('; '))
+})
+
+await check('a loan whose payout was reversed cannot be completed from that payout', async () => {
+  const l = await payload.create({ collection: 'loan-applications', overrideAccess: true, data: { reference: `LNV-${run}`, owner: alice.id, account: a.id, amount: 12_000, termMonths: 6, purpose: 'business', employment: 'Shop', monthlyIncome: 500_000 } as never })
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops1, collection: 'admins' }), data: { status: 'approved', staffNote: 'Approved' } as never })
+  const before = await balance(a.id as number)
+  await postLoanDisbursement(payload, undefined, { accountId: a.id, amount: 12_000, loanReference: `LNV-${run}`, totalRepayable: 12_600 })
+  // Operations recovers the stranded payout the way staff do (an Adjustment reversal, no account chosen):
+  // it mirrors the payout's journal, so loans receivable and unearned interest are unwound too.
+  await postAdjustment(payload, undefined, { accountId: a.id, kind: 'reversal', direction: 'debit', amount: 12_000, reason: 'stranded payout recovered', relatedReference: `LOAN-LNV-${run}` })
+  const revTx = (await payload.find({ collection: 'transactions', overrideAccess: true, depth: 0, limit: 1, sort: '-createdAt', where: { relatedReference: { equals: `LOAN-LNV-${run}` } } })).docs[0]
+  const revJ = (await payload.find({ collection: 'journal-entries', overrideAccess: true, depth: 0, limit: 1, where: { transaction: { equals: revTx.id } } })).docs[0]
+  const rl = (code: string, side: 'debit' | 'credit') => (revJ.lines ?? []).filter(x => x.code === code).reduce((t, x) => t + (x[side] ?? 0), 0)
+  assert.equal(rl('2010', 'debit'), 12_000); assert.equal(rl('1200', 'credit'), 12_600); assert.equal(rl('2300', 'debit'), 600)
+  assert.equal(await balance(a.id as number), before)
+  await denied(payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'disbursed', interestRatePct: 0, agreementSigned: true } as never }))
+  assert.equal((await payload.findByID({ collection: 'loan-applications', id: l.id, overrideAccess: true, depth: 0 })).status, 'approved')
+  assert.equal(await balance(a.id as number), before)
+  // A new decision: the reversed loan can be declined, with a new note, and is then closed.
+  await denied(payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'declined' } as never }))
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'declined', staffNote: 'Payout reversed; please reapply' } as never })
+  assert.equal((await payload.findByID({ collection: 'loan-applications', id: l.id, overrideAccess: true, depth: 0 })).status, 'declined')
+  await denied(payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops1, collection: 'admins' }), data: { status: 'disbursed', interestRatePct: 0, agreementSigned: true } as never }))
+  const rec = await reconcile(payload)
+  assert.ok(rec.ok, rec.checks.filter(c => !c.ok).map(c => `${c.name}: expected ${c.expected}, got ${c.actual}`).join('; '))
+})
+
+await check('a loan payout can only be reversed in full, once, on its own account', async () => {
+  const l = await payload.create({ collection: 'loan-applications', overrideAccess: true, data: { reference: `LNP2-${run}`, owner: alice.id, account: a.id, amount: 16_000, termMonths: 6, purpose: 'business', employment: 'Shop', monthlyIncome: 500_000 } as never })
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops1, collection: 'admins' }), data: { status: 'approved', staffNote: 'Approved' } as never })
+  await postLoanDisbursement(payload, undefined, { accountId: a.id, amount: 16_000, loanReference: `LNP2-${run}`, totalRepayable: 16_002 })
+  const rev = (accountId: number | string, amount: number) => postAdjustment(payload, undefined, { accountId, kind: 'reversal', direction: 'debit', amount, reason: 'recovery', relatedReference: `LOAN-LNP2-${run}` })
+  await assert.rejects(rev(b.id, 16_000), /only be reversed on the account it was paid into/)
+  await assert.rejects(rev(a.id, 6_000), /only be reversed in full/)
+  await denied(payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'declined', staffNote: 'Not recovered yet' } as never }))
+  await rev(a.id, 16_000)
+  await assert.rejects(rev(a.id, 16_000), /already been reversed/)
+  // The recovery itself cannot be cancelled afterwards.
+  const recoveryRow = (await payload.find({ collection: 'transactions', overrideAccess: true, depth: 0, limit: 1, where: { and: [{ relatedReference: { equals: `LOAN-LNP2-${run}` } }, { type: { equals: 'reversal' } }] } })).docs[0]
+  await assert.rejects(postAdjustment(payload, undefined, { accountId: a.id, kind: 'reversal', direction: 'credit', amount: 16_000, reason: 'cancel recovery', relatedReference: recoveryRow.reference }), /recovered a loan payout and cannot be cancelled/)
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'declined', staffNote: 'Payout fully recovered' } as never })
+  assert.equal((await payload.findByID({ collection: 'loan-applications', id: l.id, overrideAccess: true, depth: 0 })).status, 'declined')
+  const rec = await reconcile(payload)
+  assert.ok(rec.ok, rec.checks.filter(c => !c.ok).map(c => `${c.name}: expected ${c.expected}, got ${c.actual}`).join('; '))
+})
+
+await check('while payouts are paused nothing new leaves the bank, but deposits, transfers and recoveries still work', async () => {
+  const before = await balance(a.id as number)
+  process.env.PAYOUTS_PAUSED = 'true'
+  try {
+    await assert.rejects(postWithdrawal(payload, undefined, { accountId: a.id, amount: 1_000, reference: `PZW-${run}`, payout: 'ATM T-1' }), /Payouts are paused/)
+    await assert.rejects(postPayment(payload, undefined, { accountId: a.id, amount: 1_000, reference: `PZP-${run}`, narrative: 'bill' }), /Payouts are paused/)
+    await assert.rejects(postLoanDisbursement(payload, undefined, { accountId: a.id, amount: 1_000, loanReference: `PZL-${run}`, totalRepayable: 1_000 }), /Payouts are paused/)
+    assert.equal(await balance(a.id as number), before)
+    await postDeposit(payload, undefined, { accountId: a.id, amount: 2_000, method: 'cash', externalReference: `PZD-${run}` })
+    await postTransfer(payload, { fromAccountNumber: a.accountNumber, toAccountNumber: b.accountNumber, amount: 500, narrative: 'during pause', idempotencyKey: `pz-${run}`, ownerId: alice.id as number })
+    await postAdjustment(payload, undefined, { accountId: a.id, kind: 'reversal', direction: 'credit', amount: 300, reason: 'ATM cash not paid', contra: '1020' })
+    assert.equal(await balance(a.id as number), before + 2_000 - 500 + 300)
+  } finally { delete process.env.PAYOUTS_PAUSED }
+  assert.ok((await reconcile(payload)).ok)
+})
+
+await check('a late payout save cannot reopen a loan that has been repaid', async () => {
+  const l = await payload.create({ collection: 'loan-applications', overrideAccess: true, data: { reference: `LNZ-${run}`, owner: alice.id, account: a.id, amount: 6_000, termMonths: 6, purpose: 'business', employment: 'Shop', monthlyIncome: 500_000 } as never })
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops1, collection: 'admins' }), data: { status: 'approved', staffNote: 'Approved' } as never })
+  await postLoanDisbursement(payload, undefined, { accountId: a.id, amount: 6_000, loanReference: `LNZ-${run}`, totalRepayable: 6_000, loan: { id: l.id, interestRatePct: 0, monthlyInstalment: 1_000, disbursedBy: ops2.id } })
+  await postLoanRepayment(payload, undefined, { accountId: a.id, amount: 6_000, loanReference: `LNZ-${run}`, totalRepayable: 6_000, idempotencyKey: `lnz-${run}` })
+  await payload.update({ collection: 'loan-applications', id: l.id, overrideAccess: true, depth: 0, context: { loanRepayment: true }, data: { outstanding: 0, status: 'repaid' } as never })
+  // The staff save that started the payout arrives late: it must not turn the repaid loan back into an open one.
+  await denied(payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'disbursed', interestRatePct: 0, agreementSigned: true } as never }))
+  const after = await payload.findByID({ collection: 'loan-applications', id: l.id, overrideAccess: true, depth: 0 })
+  assert.equal(after.status, 'repaid'); assert.equal(after.outstanding, 0)
+  // A repayment cannot be reversed with an adjustment (it would restore debt the loan record shows as paid).
+  await assert.rejects(postAdjustment(payload, undefined, { accountId: a.id, kind: 'reversal', direction: 'credit', amount: 6_000, reason: 'undo repayment', relatedReference: `LRP-lnz-${run}` }), /Loan repayments cannot be reversed with an adjustment yet/)
+  assert.ok((await reconcile(payload)).ok)
+})
+
+await check('an approved loan without a reversed payout cannot be declined', async () => {
+  const l = await payload.create({ collection: 'loan-applications', overrideAccess: true, data: { reference: `LND-${run}`, owner: alice.id, account: a.id, amount: 10_000, termMonths: 6, purpose: 'business', employment: 'Shop', monthlyIncome: 500_000 } as never })
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops1, collection: 'admins' }), data: { status: 'approved', staffNote: 'Approved' } as never })
+  await denied(payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'declined', staffNote: 'Changed mind' } as never }))
+})
+
+await check('a fee that refers to a payout does not block completing its loan', async () => {
+  const l = await payload.create({ collection: 'loan-applications', overrideAccess: true, data: { reference: `LNF-${run}`, owner: alice.id, account: a.id, amount: 18_000, termMonths: 6, purpose: 'business', employment: 'Shop', monthlyIncome: 500_000 } as never })
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops1, collection: 'admins' }), data: { status: 'approved', staffNote: 'Approved' } as never })
+  await postLoanDisbursement(payload, undefined, { accountId: a.id, amount: 18_000, loanReference: `LNF-${run}`, totalRepayable: 18_000 })
+  await postAdjustment(payload, undefined, { accountId: a.id, kind: 'fee', direction: 'debit', amount: 100, reason: 'loan arrangement fee', relatedReference: `LOAN-LNF-${run}` })
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'disbursed', interestRatePct: 0, agreementSigned: true } as never })
+  assert.equal((await payload.findByID({ collection: 'loan-applications', id: l.id, overrideAccess: true, depth: 0 })).status, 'disbursed')
+  const rec = await reconcile(payload)
+  assert.ok(rec.ok, rec.checks.filter(c => !c.ok).map(c => `${c.name}: expected ${c.expected}, got ${c.actual}`).join('; '))
+})
+
+await check('a payout saves its loan as disbursed in the same database transaction', async () => {
+  const l = await payload.create({ collection: 'loan-applications', overrideAccess: true, data: { reference: `LNA-${run}`, owner: alice.id, account: a.id, amount: 15_000, termMonths: 6, purpose: 'business', employment: 'Shop', monthlyIncome: 500_000 } as never })
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops1, collection: 'admins' }), data: { status: 'approved', staffNote: 'Approved' } as never })
+  // Called directly, with no outer save of the loan afterwards: the loan must already be saved as disbursed.
+  const row = await postLoanDisbursement(payload, undefined, { accountId: a.id, amount: 15_000, loanReference: `LNA-${run}`, totalRepayable: 15_000, loan: { id: l.id, interestRatePct: 0, monthlyInstalment: 2_500, disbursedBy: ops2.id } })
+  const saved = await payload.findByID({ collection: 'loan-applications', id: l.id, overrideAccess: true, depth: 0 })
+  assert.equal(saved.status, 'disbursed'); assert.equal(saved.totalRepayable, 15_000)
+  assert.equal(String(typeof saved.disbursementTransaction === 'object' && saved.disbursementTransaction ? saved.disbursementTransaction.id : saved.disbursementTransaction), String(row.id))
+  const rec = await reconcile(payload)
+  assert.ok(rec.ok, rec.checks.filter(c => !c.ok).map(c => `${c.name}: expected ${c.expected}, got ${c.actual}`).join('; '))
+})
+
+await check('the ledger report is not "ready" without a committed cut-over and a complete chart', async () => {
+  const rec = await reconcile(payload)
+  const cut = rec.checks.find(c => c.name.startsWith('General ledger cut-over committed')), chart = rec.checks.find(c => c.name === 'Chart of accounts complete')
+  assert.ok(cut?.ok && chart?.ok, 'cut-over and chart checks must be present and passing')
+})
+
+await check('a payout made before general-ledger cut-over books only its receivable when the loan is completed', async () => {
+  const l = await payload.create({ collection: 'loan-applications', overrideAccess: true, data: { reference: `LNL-${run}`, owner: alice.id, account: a.id, amount: 20_000, termMonths: 4, purpose: 'business', employment: 'Shop', monthlyIncome: 500_000 } as never })
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops1, collection: 'admins' }), data: { status: 'approved', staffNote: 'Approved' } as never })
+  // Simulate the old ledger: the customer was credited and a transaction row written, with no journal; the credit
+  // is inside the account's opening balance, which cut-over booked against migration suspense.
+  const before = await balance(a.id as number)
+  await inLedgerTransaction(payload, undefined, async req => {
+    assert.ok(await compareAndSetBalance(payload, req, a.id, before, before + 20_000))
+    await payload.create({ collection: 'transactions', req, overrideAccess: true, context: { ledger: true }, depth: 0, data: { reference: `LOAN-LNL-${run}`, account: a.id, owner: alice.id, type: 'loan-disbursement', direction: 'credit', amount: 20_000, balanceAfter: before + 20_000, narrative: 'legacy payout', groupId: `legacy-${run}`, status: 'posted' } as never })
+    await writeJournal(payload, req, { reference: `OPEN-LEGACY-${run}`, groupId: 'gl-cutover', source: 'opening-balance', narrative: 'legacy opening', lines: [{ code: '2010', side: 'credit', amount: 20_000, customerAccount: a.id }, { code: '1990', side: 'debit', amount: 20_000 }] })
+  })
+  await payload.update({ collection: 'loan-applications', id: l.id, ...as({ ...ops2, collection: 'admins' }), data: { status: 'disbursed', interestRatePct: 24, agreementSigned: true } as never })
+  assert.equal(await balance(a.id as number), before + 20_000, 'the legacy loan was paid again')
+  const r24 = 0.24 / 12, total24 = Math.ceil((20_000 * r24) / (1 - (1 + r24) ** -4)) * 4
+  assert.equal((await payload.findByID({ collection: 'loan-applications', id: l.id, overrideAccess: true, depth: 0 })).totalRepayable, total24)
+  const tx = (await payload.find({ collection: 'transactions', overrideAccess: true, depth: 0, limit: 1, where: { reference: { equals: `LOAN-LNL-${run}` } } })).docs[0]
+  const j = (await payload.find({ collection: 'journal-entries', overrideAccess: true, depth: 0, limit: 5, where: { transaction: { equals: tx.id } } })).docs
+  assert.equal(j.length, 1); assert.equal(j[0].source, 'loan-disbursement-legacy')
+  const line = (code: string, side: 'debit' | 'credit') => (j[0].lines ?? []).filter(x => x.code === code).reduce((t, x) => t + (x[side] ?? 0), 0)
+  assert.ok(total24 > 20_000)
+  assert.equal(line('1200', 'debit'), total24); assert.equal(line('1990', 'credit'), 20_000); assert.equal(line('2300', 'credit'), total24 - 20_000)
+  assert.equal((j[0].lines ?? []).some(x => x.code === '2010'), false, 'the customer must not be credited again')
+  const rec = await reconcile(payload)
+  assert.ok(rec.ok, rec.checks.filter(c => !c.ok).map(c => `${c.name}: expected ${c.expected}, got ${c.actual}`).join('; '))
+})
+
+await check('a cash code paid at an ATM is booked to ATM cash, one paid at the counter to the vault', async () => {
+  const mk = async (ref: string) => payload.create({ collection: 'cash-out-codes', overrideAccess: true, depth: 0, data: { reference: ref, account: a.id, owner: alice.id, amount: 1_000, codeHash: hashCashCode(payload, ref, '12345678'), expiresAt: new Date(Date.now() + 3_600_000).toISOString(), status: 'ready' } as never })
+  const atmCode = await mk(`CCA-${run}`), counterCode = await mk(`CCB-${run}`)
+  await payload.update({ collection: 'cash-out-codes', id: atmCode.id, overrideAccess: true, depth: 0, context: { payoutLocation: 'ATM T-TEST' }, data: { status: 'collected', presentedCode: '12345678' } as never })
+  await payload.update({ collection: 'cash-out-codes', id: counterCode.id, overrideAccess: true, depth: 0, data: { status: 'collected', presentedCode: '12345678' } as never })
+  const contraOf = async (ref: string) => {
+    const tx = (await payload.find({ collection: 'transactions', overrideAccess: true, depth: 0, limit: 1, where: { reference: { equals: `WDR-${ref}` } } })).docs[0]
+    const j = (await allJournals()).find(x => String(x.transaction) === String(tx?.id))
+    return j?.lines.find(l => (l.credit ?? 0) > 0)?.code
+  }
+  assert.equal(await contraOf(`CCA-${run}`), '1020')
+  assert.equal(await contraOf(`CCB-${run}`), '1010')
+})
+
+await check('a cash-not-paid reversal returns cash to the account the original payout used', async () => {
+  const { cashAccountOfPosting } = await import('../../src/lib/ledger')
+  assert.equal(await cashAccountOfPosting(payload, undefined, `WDR-CCA-${run}`), '1020')
+  assert.equal(await cashAccountOfPosting(payload, undefined, `WDR-CCB-${run}`), '1010')
+  assert.equal(await cashAccountOfPosting(payload, undefined, 'WDR-does-not-exist'), '1900', 'a posting without a journal (before cut-over) must go to suspense')
+  assert.equal(await cashAccountOfPosting(payload, undefined, null), '1900')
+})
+
+await check('the general ledger cut-over runs once only', async () => {
+  const before = (await payload.count({ collection: 'journal-entries', overrideAccess: true })).totalDocs
+  await ensureGeneralLedger(payload); await ensureGeneralLedger(payload)
+  assert.equal((await payload.count({ collection: 'journal-entries', overrideAccess: true })).totalDocs, before)
+  assert.equal((await payload.count({ collection: 'journal-entries', overrideAccess: true, where: { reference: { equals: 'GL-CUTOVER' } } })).totalDocs, 1)
+})
+
+// Last: it fences the shared connection on purpose, then resets it.
+await check('a rollback that cannot be confirmed fences the database instead of letting work run inside it', async () => {
+  const ok = { execute: async (q: unknown) => { if (q === 'BEGIN') return; return } }
+  await rollbackOrFence(payload, ok as never)
+  assert.equal(isFenced(), false, 'a confirmed rollback must not fence')
+  const stuck = { execute: async (q: unknown) => { if (q === 'BEGIN') throw new Error('cannot start a transaction within a transaction'); return } }
+  await rollbackOrFence(payload, stuck as never)
+  assert.equal(isFenced(), true)
+  await assert.rejects(payload.count({ collection: 'accounts', overrideAccess: true }), (e: unknown) => /Database connection unavailable/.test(String((e as { cause?: { message?: string } })?.cause?.message ?? (e as Error)?.message)))
+  resetFenceForTests()
+  assert.ok((await payload.count({ collection: 'accounts', overrideAccess: true })).totalDocs > 0)
+})
 
 let failed = 0
 for (const [name, ok, msg] of results) { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : `\n      ${msg}`}`); if (!ok) failed++ }

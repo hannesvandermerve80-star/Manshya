@@ -190,6 +190,8 @@ export interface Config {
     'risk-flags': RiskFlag;
     'scheduled-transfers': ScheduledTransfer;
     'loan-applications': LoanApplication;
+    'gl-accounts': GlAccount;
+    'journal-entries': JournalEntry;
     'payload-kv': PayloadKv;
     'payload-locked-documents': PayloadLockedDocument;
     'payload-preferences': PayloadPreference;
@@ -231,6 +233,8 @@ export interface Config {
     'risk-flags': RiskFlagsSelect<false> | RiskFlagsSelect<true>;
     'scheduled-transfers': ScheduledTransfersSelect<false> | ScheduledTransfersSelect<true>;
     'loan-applications': LoanApplicationsSelect<false> | LoanApplicationsSelect<true>;
+    'gl-accounts': GlAccountsSelect<false> | GlAccountsSelect<true>;
+    'journal-entries': JournalEntriesSelect<false> | JournalEntriesSelect<true>;
     'payload-kv': PayloadKvSelect<false> | PayloadKvSelect<true>;
     'payload-locked-documents': PayloadLockedDocumentsSelect<false> | PayloadLockedDocumentsSelect<true>;
     'payload-preferences': PayloadPreferencesSelect<false> | PayloadPreferencesSelect<true>;
@@ -2107,6 +2111,88 @@ export interface LoanApplication {
   createdAt: string;
 }
 /**
+ * The bank's general ledger accounts. Balances are on Staff reports > General ledger.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "gl-accounts".
+ */
+export interface GlAccount {
+  id: number;
+  code: string;
+  name: string;
+  type: 'asset' | 'liability' | 'equity' | 'income' | 'expense';
+  description?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "journal-entries".
+ */
+export interface JournalEntry {
+  id: number;
+  reference: string;
+  groupId?: string | null;
+  /**
+   * The posting type that created this journal.
+   */
+  source: string;
+  narrative?: string | null;
+  transaction?: (number | null) | Transaction;
+  lines: {
+    account: number | GlAccount;
+    code: string;
+    /**
+     * Ngwee
+     */
+    debit?: number | null;
+    /**
+     * Ngwee
+     */
+    credit?: number | null;
+    customerAccount?: (number | null) | Account;
+    id?: string | null;
+  }[];
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
  * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-kv".
  */
@@ -2261,6 +2347,14 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'loan-applications';
         value: number | LoanApplication;
+      } | null)
+    | ({
+        relationTo: 'gl-accounts';
+        value: number | GlAccount;
+      } | null)
+    | ({
+        relationTo: 'journal-entries';
+        value: number | JournalEntry;
       } | null);
   globalSlug?: string | null;
   user:
@@ -3225,6 +3319,45 @@ export interface LoanApplicationsSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "gl-accounts_select".
+ */
+export interface GlAccountsSelect<T extends boolean = true> {
+  code?: T;
+  name?: T;
+  type?: T;
+  description?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "journal-entries_select".
+ */
+export interface JournalEntriesSelect<T extends boolean = true> {
+  reference?: T;
+  groupId?: T;
+  source?: T;
+  narrative?: T;
+  transaction?: T;
+  lines?:
+    | T
+    | {
+        account?: T;
+        code?: T;
+        debit?: T;
+        credit?: T;
+        customerAccount?: T;
+        id?: T;
+      };
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-kv_select".
  */
 export interface PayloadKvSelect<T extends boolean = true> {
@@ -3336,7 +3469,9 @@ export interface CollectionQueryWidget {
       | 'adjustments'
       | 'risk-flags'
       | 'scheduled-transfers'
-      | 'loan-applications';
+      | 'loan-applications'
+      | 'gl-accounts'
+      | 'journal-entries';
     where?:
       | {
           [k: string]: unknown;
@@ -3390,6 +3525,8 @@ export interface ActivityWidget {
           | 'risk-flags'
           | 'scheduled-transfers'
           | 'loan-applications'
+          | 'gl-accounts'
+          | 'journal-entries'
         )[]
       | null;
   };
