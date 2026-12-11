@@ -58,11 +58,12 @@ export type JournalLine = { code: GlCode; side: 'debit' | 'credit'; amount: numb
 /** Throws unless the lines are positive whole ngwee and debits equal credits. */
 export function assertBalanced(lines: JournalLine[]) {
   if (lines.length < 2) throw new APIError('A journal needs at least two lines.', 500)
-  let debits = 0, credits = 0
+  // BigInt totals: each line is a safe integer, but a sum of several might not be, and must never lose a ngwee.
+  let debits = 0n, credits = 0n
   for (const l of lines) {
     if (!(l.code in CHART)) throw new APIError(`Unknown general ledger account ${l.code}.`, 500)
     if (!Number.isSafeInteger(l.amount) || l.amount <= 0) throw new APIError('Journal amounts must be positive whole ngwee.', 500)
-    if (l.side === 'debit') debits += l.amount; else credits += l.amount
+    if (l.side === 'debit') debits += BigInt(l.amount); else credits += BigInt(l.amount)
   }
   if (debits !== credits) throw new APIError(`Journal is not balanced: debits ${debits}, credits ${credits}.`, 500)
 }
@@ -85,6 +86,20 @@ export async function ensureChart(payload: Payload, req?: Partial<PayloadRequest
     if (have.has(code)) continue
     await payload.create({ collection: 'gl-accounts', req, depth: 0, overrideAccess: true, context: { ledger: true }, data: { code, name: a.name, type: a.type, description: a.description } })
   }
+}
+
+/**
+ * The bank-side cash account an earlier posting used (for example 1010 vault or 1020 ATM for a withdrawal), read from
+ * that posting's own journal, so a reversal puts the cash back where it was taken from. Postings made before the
+ * general ledger cut-over have no journal: their reversals go to suspense (1900) for operations to clear.
+ */
+export async function cashAccountOfPosting(payload: Payload, req: Partial<PayloadRequest> | undefined, ledgerReference: string | null | undefined): Promise<GlCode> {
+  if (!ledgerReference) return '1900'
+  const tx = await payload.find({ collection: 'transactions', req, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: ledgerReference } } })
+  if (!tx.docs[0]) return '1900'
+  const j = await payload.find({ collection: 'journal-entries', req, depth: 0, limit: 1, overrideAccess: true, where: { transaction: { equals: tx.docs[0].id } } })
+  const contra = (j.docs[0]?.lines ?? []).find(l => !l.customerAccount && (l.credit ?? 0) > 0)
+  return contra && contra.code in CHART ? (contra.code as GlCode) : '1900'
 }
 
 /** Write one balanced journal. Call only inside a ledger transaction. */
@@ -165,8 +180,27 @@ export async function reconcile(payload: Payload, req?: Partial<PayloadRequest>)
     if (!res.hasNextPage) break
     page++
   }
+  let owed = 0
+  page = 1
+  for (;;) {
+    const res = await payload.find({ collection: 'loan-applications', req, depth: 0, limit: 200, page, overrideAccess: true, where: { status: { in: ['disbursed', 'repaid'] } } })
+    for (const l of res.docs) {
+      if (!l.reference) continue
+      let paid = 0, p2 = 1
+      for (;;) {
+        const rows = await payload.find({ collection: 'transactions', req, depth: 0, limit: 200, page: p2, overrideAccess: true, where: { and: [{ type: { equals: 'loan-repayment' } }, { relatedReference: { equals: l.reference } }] } })
+        for (const t of rows.docs) paid += t.amount
+        if (!rows.hasNextPage) break
+        p2++
+      }
+      owed += Math.max(0, (l.totalRepayable ?? 0) - paid)
+    }
+    if (!res.hasNextPage) break
+    page++
+  }
   const checks = [
     { name: 'Trial balance: total debits equal total credits', expected: tb.totalDebits, actual: tb.totalCredits },
+    { name: 'Loans receivable (1200) equals the amounts owed on loans', expected: owed, actual: glBal('1200') },
     { name: 'Everyday balances equal GL 2010', expected: sums.Everyday, actual: glBal('2010') },
     { name: 'Savings balances equal GL 2020', expected: sums.Savings, actual: glBal('2020') },
     { name: 'Business balances equal GL 2030', expected: sums.Business, actual: glBal('2030') },

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { luhnCheckDigit } from '../../src/lib/money'
 import { ensureGeneralLedger, inLedgerTransaction, loanOutstanding, postAdjustment, postDeposit, postLoanRepayment, postTransfer, postWithdrawal } from '../../src/lib/ledger'
 import { compareAndSetBalance, depositAccountFor, reconcile, settlementAccountFor, trialBalance, writeJournal } from '../../src/lib/gl'
+import { hashCashCode } from '../../src/lib/cash-code'
 import { monthlyInterest, runInterest } from '../../src/lib/interest'
 import { runDueSchedules } from '../../src/lib/scheduled-transfers'
 
@@ -324,11 +325,22 @@ await check('money goes to the right general ledger accounts', async () => {
   assert.equal(settlementAccountFor('bank-transfer'), '1030'); assert.equal(settlementAccountFor('mobile-money'), '1040'); assert.equal(settlementAccountFor('cash code'), '1010')
   assert.equal(depositAccountFor('Everyday'), '2010'); assert.equal(depositAccountFor('Savings'), '2020'); assert.equal(depositAccountFor('Business'), '2030')
   assert.throws(() => settlementAccountFor('carrier pigeon'), /No general ledger account is set up for the "carrier pigeon" channel/)
-  const dep = (await allJournals()).find(j => j.reference === `JE-DEP-seed-a-${run}`)
+  const depTx = (await payload.find({ collection: 'transactions', overrideAccess: true, depth: 0, limit: 1, where: { reference: { equals: `DEP-seed-a-${run}` } } })).docs[0]
+  const dep = (await allJournals()).find(j => String(j.transaction) === String(depTx?.id))
   assert.ok(dep, 'seed deposit journal missing')
   assert.deepEqual(dep!.lines.map(l => [l.code, l.debit ?? 0, l.credit ?? 0]).sort(), [['1010', 100_000, 0], ['2010', 0, 100_000]].sort())
-  const loans = (await allJournals()).filter(j => j.source === 'loan-disbursement')
-  assert.ok(loans.some(j => j.lines.some(l => l.code === '2300' && (l.credit ?? 0) > 0)), 'loan interest was not booked to unearned interest')
+  // Exact loan allocation: customer credited the principal; receivable booked at the full amount agreed; the difference in unearned interest.
+  const loan = (await payload.find({ collection: 'loan-applications', overrideAccess: true, depth: 0, limit: 1, where: { reference: { equals: `LNP-${run}` } } })).docs[0]
+  assert.ok(loan?.disbursementTransaction, 'test loan was not paid out')
+  const dt = loan.disbursementTransaction
+  const lj = (await allJournals()).find(j => String(j.transaction) === String(typeof dt === 'object' && dt ? dt.id : dt))
+  assert.ok(lj, 'loan payout journal missing')
+  const byCode = (code: string, side: 'debit' | 'credit') => lj!.lines.filter(l => l.code === code).reduce((t, l) => t + (l[side] ?? 0), 0)
+  const principal = loan.amount!, total = loan.totalRepayable!
+  assert.ok(total > principal, 'test loan should carry interest')
+  assert.equal(byCode('2010', 'credit'), principal)
+  assert.equal(byCode('1200', 'debit'), total)
+  assert.equal(byCode('2300', 'credit'), total - principal)
 })
 
 await check('an unbalanced journal is refused and nothing is written', async () => {
@@ -352,9 +364,8 @@ await check('journals and the chart of accounts cannot be edited, deleted or cre
 })
 
 await check('customers cannot read the general ledger', async () => {
-  const seenJ = await payload.find({ collection: 'journal-entries', ...as({ ...alice, collection: 'users' }), limit: 5 }).catch(() => ({ docs: [] }))
-  const seenG = await payload.find({ collection: 'gl-accounts', ...as({ ...alice, collection: 'users' }), limit: 5 }).catch(() => ({ docs: [] }))
-  assert.equal(seenJ.docs.length, 0); assert.equal(seenG.docs.length, 0)
+  await denied(payload.find({ collection: 'journal-entries', ...as({ ...alice, collection: 'users' }), limit: 5 }))
+  await denied(payload.find({ collection: 'gl-accounts', ...as({ ...alice, collection: 'users' }), limit: 5 }))
 })
 
 await check('the database balance guard refuses a stale write, even without the ledger lock', async () => {
@@ -377,6 +388,52 @@ await check('a reversal from an ATM returns money to cash in ATMs, other reversa
   const codes = recent.docs.flatMap(j => (j.lines ?? []).filter(l => (l.debit ?? 0) > 0).map(l => l.code)).sort()
   assert.deepEqual(codes, ['1020', '1900'])
   assert.ok((await reconcile(payload)).ok)
+})
+
+await check('a failure after the balance is written rolls the whole posting back', async () => {
+  const before = await balance(a.id as number)
+  const txBefore = (await payload.count({ collection: 'transactions', overrideAccess: true })).totalDocs
+  const jBefore = (await payload.count({ collection: 'journal-entries', overrideAccess: true })).totalDocs
+  // An unknown contra account makes the journal fail after the balance and transaction row are written.
+  await assert.rejects(postAdjustment(payload, undefined, { accountId: a.id, kind: 'adjustment', direction: 'credit', amount: 777, reason: 'rollback test', contra: '9999' as never }), /Unknown general ledger account 9999/)
+  assert.equal(await balance(a.id as number), before, 'the balance change was not rolled back')
+  assert.equal((await payload.count({ collection: 'transactions', overrideAccess: true })).totalDocs, txBefore, 'the transaction row was not rolled back')
+  assert.equal((await payload.count({ collection: 'journal-entries', overrideAccess: true })).totalDocs, jBefore)
+  assert.ok((await reconcile(payload)).ok)
+})
+
+await check('other writes made while a posting is open are kept when that posting rolls back', async () => {
+  const before = await balance(a.id as number)
+  const marker = `iso-${run}`
+  const failing = assert.rejects(postAdjustment(payload, undefined, { accountId: a.id, kind: 'adjustment', direction: 'credit', amount: 555, reason: 'isolation test', contra: '9999' as never }), /Unknown general ledger account 9999/)
+  // Twenty unrelated writes started at the same time as the failing posting.
+  const others = Promise.all(Array.from({ length: 20 }, (_, i) => payload.create({ collection: 'notifications', overrideAccess: true, depth: 0, data: { owner: alice.id, title: `${marker}-${i}`, body: 'isolation test', kind: 'account' } as never })))
+  await Promise.all([failing, others])
+  assert.equal((await payload.count({ collection: 'notifications', overrideAccess: true, where: { title: { like: marker } } })).totalDocs, 20, 'a write from another request was undone by the rollback')
+  assert.equal(await balance(a.id as number), before)
+  assert.ok((await reconcile(payload)).ok)
+})
+
+await check('a cash code paid at an ATM is booked to ATM cash, one paid at the counter to the vault', async () => {
+  const mk = async (ref: string) => payload.create({ collection: 'cash-out-codes', overrideAccess: true, depth: 0, data: { reference: ref, account: a.id, owner: alice.id, amount: 1_000, codeHash: hashCashCode(payload, ref, '12345678'), expiresAt: new Date(Date.now() + 3_600_000).toISOString(), status: 'ready' } as never })
+  const atmCode = await mk(`CCA-${run}`), counterCode = await mk(`CCB-${run}`)
+  await payload.update({ collection: 'cash-out-codes', id: atmCode.id, overrideAccess: true, depth: 0, context: { payoutLocation: 'ATM T-TEST' }, data: { status: 'collected', presentedCode: '12345678' } as never })
+  await payload.update({ collection: 'cash-out-codes', id: counterCode.id, overrideAccess: true, depth: 0, data: { status: 'collected', presentedCode: '12345678' } as never })
+  const contraOf = async (ref: string) => {
+    const tx = (await payload.find({ collection: 'transactions', overrideAccess: true, depth: 0, limit: 1, where: { reference: { equals: `WDR-${ref}` } } })).docs[0]
+    const j = (await allJournals()).find(x => String(x.transaction) === String(tx?.id))
+    return j?.lines.find(l => (l.credit ?? 0) > 0)?.code
+  }
+  assert.equal(await contraOf(`CCA-${run}`), '1020')
+  assert.equal(await contraOf(`CCB-${run}`), '1010')
+})
+
+await check('a cash-not-paid reversal returns cash to the account the original payout used', async () => {
+  const { cashAccountOfPosting } = await import('../../src/lib/ledger')
+  assert.equal(await cashAccountOfPosting(payload, undefined, `WDR-CCA-${run}`), '1020')
+  assert.equal(await cashAccountOfPosting(payload, undefined, `WDR-CCB-${run}`), '1010')
+  assert.equal(await cashAccountOfPosting(payload, undefined, 'WDR-does-not-exist'), '1900', 'a posting without a journal (before cut-over) must go to suspense')
+  assert.equal(await cashAccountOfPosting(payload, undefined, null), '1900')
 })
 
 await check('the general ledger cut-over runs once only', async () => {

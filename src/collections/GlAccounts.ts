@@ -1,5 +1,9 @@
 import type { CollectionConfig } from 'payload'
-import { hasRole } from './banking-access'
+import type { FieldAccess } from 'payload'
+import { hasRole, noField } from './banking-access'
+
+/** Only the system (the ledger seeding the chart) may set these fields; nobody may change them. */
+const systemOnly = { create: (({ req }) => req.context?.ledger === true) as FieldAccess, update: noField }
 
 /** Chart of accounts for the general ledger. Created by the system at start-up; nobody can add, edit or delete entries. */
 export const GlAccounts: CollectionConfig = {
@@ -13,9 +17,9 @@ export const GlAccounts: CollectionConfig = {
     delete: () => false,
   },
   fields: [
-    { name: 'code', type: 'text', required: true, unique: true, index: true, maxLength: 8 },
-    { name: 'name', type: 'text', required: true, maxLength: 80 },
-    { name: 'type', type: 'select', required: true, options: ['asset', 'liability', 'equity', 'income', 'expense'] },
-    { name: 'description', type: 'textarea', maxLength: 300 },
+    { name: 'code', type: 'text', required: true, unique: true, index: true, maxLength: 8, access: systemOnly },
+    { name: 'name', type: 'text', required: true, maxLength: 80, access: systemOnly },
+    { name: 'type', type: 'select', required: true, options: ['asset', 'liability', 'equity', 'income', 'expense'], access: systemOnly },
+    { name: 'description', type: 'textarea', maxLength: 300, access: systemOnly },
   ],
 }

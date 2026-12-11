@@ -1,5 +1,8 @@
-import { APIError, type CollectionConfig } from 'payload'
-import { hasRole } from './banking-access'
+import { APIError, type CollectionConfig, type FieldAccess } from 'payload'
+import { hasRole, noField } from './banking-access'
+
+/** Only the ledger may set these fields, and only when the journal is created; nobody may change them. */
+const ledgerOnly = { create: (({ req }) => req.context?.ledger === true) as FieldAccess, update: noField }
 import { assertBalanced, CHART, type GlCode } from '../lib/gl'
 
 /**
@@ -30,19 +33,19 @@ export const JournalEntries: CollectionConfig = {
     }],
   },
   fields: [
-    { name: 'reference', type: 'text', required: true, unique: true, index: true, maxLength: 120 },
-    { name: 'groupId', type: 'text', index: true, maxLength: 64 },
-    { name: 'source', type: 'text', required: true, index: true, maxLength: 40, admin: { description: 'The posting type that created this journal.' } },
-    { name: 'narrative', type: 'text', maxLength: 200 },
-    { name: 'transaction', type: 'relationship', relationTo: 'transactions', index: true },
+    { access: ledgerOnly, name: 'reference', type: 'text', required: true, unique: true, index: true, maxLength: 120 },
+    { access: ledgerOnly, name: 'groupId', type: 'text', index: true, maxLength: 64 },
+    { access: ledgerOnly, name: 'source', type: 'text', required: true, index: true, maxLength: 40, admin: { description: 'The posting type that created this journal.' } },
+    { access: ledgerOnly, name: 'narrative', type: 'text', maxLength: 200 },
+    { access: ledgerOnly, name: 'transaction', type: 'relationship', relationTo: 'transactions', index: true },
     {
       name: 'lines', type: 'array', required: true, minRows: 2,
       fields: [
-        { name: 'account', type: 'relationship', relationTo: 'gl-accounts', required: true },
-        { name: 'code', type: 'text', required: true, index: true, maxLength: 8 },
-        { name: 'debit', type: 'number', min: 0, defaultValue: 0, admin: { description: 'Ngwee' } },
-        { name: 'credit', type: 'number', min: 0, defaultValue: 0, admin: { description: 'Ngwee' } },
-        { name: 'customerAccount', type: 'relationship', relationTo: 'accounts' },
+        { access: ledgerOnly, name: 'account', type: 'relationship', relationTo: 'gl-accounts', required: true },
+        { access: ledgerOnly, name: 'code', type: 'text', required: true, index: true, maxLength: 8 },
+        { access: ledgerOnly, name: 'debit', type: 'number', min: 0, defaultValue: 0, admin: { description: 'Ngwee' } },
+        { access: ledgerOnly, name: 'credit', type: 'number', min: 0, defaultValue: 0, admin: { description: 'Ngwee' } },
+        { access: ledgerOnly, name: 'customerAccount', type: 'relationship', relationTo: 'accounts' },
       ],
     },
   ],

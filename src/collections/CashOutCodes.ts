@@ -25,7 +25,9 @@ export const CashOutCodes: CollectionConfig = {
         if (new Date(originalDoc.expiresAt).getTime() < Date.now()) throw new APIError('This cash code has expired. Cancel it and ask the customer for a new one.', 409)
         if (!/^\d{8}$/.test(presented.replace(/\s/g, '')) || !cashCodeMatches(req.payload, originalDoc.reference, presented, originalDoc.codeHash)) throw new APIError('Enter the 8-digit code the customer reads out. It does not match.', 400)
         const accountId = typeof originalDoc.account === 'object' ? originalDoc.account.id : originalDoc.account
-        const entry = await postWithdrawal(req.payload, req, { accountId, amount: originalDoc.amount, reference: originalDoc.reference, payout: 'cash code' })
+        // Paid at an ATM when the terminal redeems it (the ATM route passes its location); otherwise over the counter from the vault.
+        const payoutLocation = typeof req.context?.payoutLocation === 'string' && req.context.payoutLocation.startsWith('ATM ') ? req.context.payoutLocation : 'cash code'
+        const entry = await postWithdrawal(req.payload, req, { accountId, amount: originalDoc.amount, reference: originalDoc.reference, payout: payoutLocation })
         data.transaction = entry.id
         data.collectedAt = new Date().toISOString()
       } else if (data.status !== 'cancelled') throw new APIError('Staff can mark a code collected or cancelled.', 400)

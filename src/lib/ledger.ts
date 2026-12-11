@@ -2,7 +2,9 @@ import { randomInt, randomUUID } from 'node:crypto'
 import { APIError, type Payload, type PayloadRequest } from 'payload'
 import { formatMoney, isValidAccountNumber, luhnCheckDigit, maskName } from './money'
 import { addNotification, ownerId as idOf } from './alerts'
+import { inSqliteTransaction } from './db-transactions'
 import { compareAndSetBalance, depositAccountFor, ensureChart, settlementAccountFor, writeJournal, type GlCode, type JournalLine } from './gl'
+export { cashAccountOfPosting } from './gl'
 export { maskName }
 
 /**
@@ -87,7 +89,7 @@ async function post(payload: Payload, req: Partial<PayloadRequest>, entry: Entry
       counterpartyAccount: entry.counterpartyAccount, counterpartyName: entry.counterpartyName, relatedReference: entry.relatedReference,
     },
   }).then(async row => {
-    await writeJournal(payload, req, { reference: `JE-${entry.reference}`, groupId: entry.groupId, narrative: entry.narrative, source: entry.type, transaction: row.id, lines: [customerSide, contraSide, ...(entry.extraLines ?? [])] })
+    await writeJournal(payload, req, { reference: `JE-${row.id}`, groupId: entry.groupId, narrative: entry.narrative, source: entry.type, transaction: row.id, lines: [customerSide, contraSide, ...(entry.extraLines ?? [])] })
     const title = titles[entry.type]
     await addNotification(payload, req as PayloadRequest, owner, title, `${entry.direction === 'credit' ? '+' : '−'}${formatMoney(entry.amount)}. ${entry.narrative}. New balance ${formatMoney(next)}.`, 'money')
     if (entry.direction === 'debit') {
@@ -100,12 +102,25 @@ async function post(payload: Payload, req: Partial<PayloadRequest>, entry: Entry
 }
 const titles: Record<Entry['type'], string> = { deposit: 'Deposit received', withdrawal: 'Withdrawal paid', 'transfer-in': 'Money received', 'transfer-out': 'Money sent', 'own-transfer-in': 'Transfer between your accounts', 'own-transfer-out': 'Transfer between your accounts', payment: 'Payment made', fee: 'Bank charge', refund: 'Refund received', reversal: 'Reversal', adjustment: 'Account adjustment', interest: 'Interest paid', 'loan-disbursement': 'Loan paid out', 'loan-repayment': 'Loan repayment' }
 
-/** Run `fn` under the ledger lock inside one database transaction (or the caller's, when given). */
+/**
+ * Run `fn` under the ledger lock inside one database transaction (or the caller's, when given). A posting writes the
+ * balance, the transaction row and the journal; without a database transaction a failure part-way would leave them
+ * out of step, so money never moves on a database that cannot roll back.
+ */
 export async function inLedgerTransaction<T>(payload: Payload, existing: Partial<PayloadRequest> | undefined, fn: (req: Partial<PayloadRequest>) => Promise<T>): Promise<T> {
   return exclusive(async () => {
     if (existing?.transactionID) return fn(existing)
+    if (payload.db.name === 'sqlite') {
+      try {
+        // One transaction on the shared connection; statements made with this empty request run inside it.
+        return await inSqliteTransaction(payload, () => fn({}))
+      } catch (error) {
+        if (error instanceof Error && error.message === 'Ledger transactions are not available on this database.') throw new APIError('Money services need a database that supports transactions. They are unavailable on this deployment.', 503)
+        throw error
+      }
+    }
     const transactionID = await payload.db.beginTransaction()
-    if (!transactionID) return fn({})
+    if (!transactionID) throw new APIError('Money services need a database that supports transactions. They are unavailable on this deployment.', 503)
     const req = { transactionID } as Partial<PayloadRequest>
     try { const result = await fn(req); await payload.db.commitTransaction(transactionID); return result }
     catch (error) { await payload.db.rollbackTransaction(transactionID); throw error }

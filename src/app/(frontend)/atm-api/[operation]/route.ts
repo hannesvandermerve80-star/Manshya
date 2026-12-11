@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import type { Atm, Account } from '@/payload-types'
 import { atmHash, atmLimits, newSecret, notesValue, planNotes, returnNotes, safeEqual, startOfLusakaDay, withCassetteLock } from '@/lib/atm'
 import { cashCodeMatches } from '@/lib/cash-code'
-import { isBankingLive, maskName, postAdjustment, postDeposit, postTransfer, postWithdrawal, requireBankingLive } from '@/lib/ledger'
+import { isBankingLive, maskName, postAdjustment, postDeposit, postTransfer, postWithdrawal, requireBankingLive, cashAccountOfPosting } from '@/lib/ledger'
 import { formatMoney, isValidAccountNumber, parseKwacha } from '@/lib/money'
 import { rateLimit, readJsonObject } from '@/lib/request-security'
 
@@ -123,7 +123,7 @@ export async function POST(request: Request, context: { params: Promise<{ operat
       if (!plan) return bad('This machine cannot pay that exact amount right now. Try another ATM. Your code is still valid.', 409)
       const accountId = typeof hit.account === 'object' ? hit.account.id : hit.account, ownerId = typeof hit.owner === 'object' ? hit.owner.id : hit.owner
       const reference = ref()
-      try { await payload.update({ collection: 'cash-out-codes', id: hit.id, overrideAccess: true, depth: 0, data: { status: 'collected', presentedCode: code } }) }
+      try { await payload.update({ collection: 'cash-out-codes', id: hit.id, overrideAccess: true, depth: 0, context: { payoutLocation: `ATM ${atm.terminalId}` }, data: { status: 'collected', presentedCode: code } }) }
       catch (e) { await addNotes(payload, atm.id, plan); return bad(e instanceof Error ? e.message : 'We could not use this code.', 409) }
       await payload.create({ collection: 'atm-transactions', overrideAccess: true, depth: 0, data: { reference, terminal: atm.id, type: 'cash-code', status: 'authorized', account: accountId, owner: ownerId, amount: hit.amount, notes: toNotes(plan), ledgerReference: `WDR-${hit.reference}`, note: `Cash code ${hit.reference}` } })
       return json({ reference, amount: hit.amount, notes: toNotes(plan) })
@@ -141,7 +141,7 @@ export async function POST(request: Request, context: { params: Promise<{ operat
       // The machine did not pay out: put the money back and return the notes to the cassette count.
       const accountId = typeof tx.account === 'object' ? tx.account!.id : tx.account!
       try {
-        await postAdjustment(payload, undefined, { accountId, kind: 'reversal', direction: 'credit', contra: '1020', amount: tx.amount!, reason: `ATM ${atm.terminalId} did not pay out cash (${tx.reference})`, relatedReference: tx.ledgerReference ?? undefined })
+        await postAdjustment(payload, undefined, { accountId, kind: 'reversal', direction: 'credit', contra: await cashAccountOfPosting(payload, undefined, tx.ledgerReference), amount: tx.amount!, reason: `ATM ${atm.terminalId} did not pay out cash (${tx.reference})`, relatedReference: tx.ledgerReference ?? undefined })
         await addNotes(payload, atm.id, plan)
         await payload.update({ collection: 'atm-transactions', id: tx.id, overrideAccess: true, depth: 0, data: { status: 'reversed', note: 'Machine reported that no cash was paid out. Money returned.' } })
         return json({ ok: true, reversed: true })

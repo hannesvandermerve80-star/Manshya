@@ -191,16 +191,17 @@ export async function up({ db, payload, req }: MigrateUpArgs): Promise<void> {
 }
 
 export async function down({ db, payload, req }: MigrateDownArgs): Promise<void> {
-  await db.run(sql`DROP TABLE \`gl_accounts\`;`)
-  await db.run(sql`DROP TABLE \`gl_accounts_rels\`;`)
-  await db.run(sql`DROP TABLE \`_gl_accounts_v\`;`)
-  await db.run(sql`DROP TABLE \`_gl_accounts_v_rels\`;`)
+  // Children first: journal lines reference the chart of accounts with NOT NULL keys, so the chart is dropped last.
+  await db.run(sql`DROP TABLE \`journal_entries_rels\`;`)
   await db.run(sql`DROP TABLE \`journal_entries_lines\`;`)
   await db.run(sql`DROP TABLE \`journal_entries\`;`)
-  await db.run(sql`DROP TABLE \`journal_entries_rels\`;`)
+  await db.run(sql`DROP TABLE \`_journal_entries_v_rels\`;`)
   await db.run(sql`DROP TABLE \`_journal_entries_v_version_lines\`;`)
   await db.run(sql`DROP TABLE \`_journal_entries_v\`;`)
-  await db.run(sql`DROP TABLE \`_journal_entries_v_rels\`;`)
+  await db.run(sql`DROP TABLE \`gl_accounts_rels\`;`)
+  await db.run(sql`DROP TABLE \`_gl_accounts_v_rels\`;`)
+  await db.run(sql`DROP TABLE \`_gl_accounts_v\`;`)
+  await db.run(sql`DROP TABLE \`gl_accounts\`;`)
   await db.run(sql`PRAGMA foreign_keys=OFF;`)
   await db.run(sql`CREATE TABLE \`__new_payload_locked_documents_rels\` (
   	\`id\` integer PRIMARY KEY NOT NULL,
