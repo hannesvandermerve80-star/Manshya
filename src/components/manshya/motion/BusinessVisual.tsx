@@ -33,7 +33,7 @@ export default function BusinessVisual() {
         <path data-chart-out className="mx-morph-d" d={pathFor(r.out)} fill="none" stroke="#0B1F3A" strokeOpacity=".55" strokeWidth="2" strokeDasharray="6 6" strokeLinecap="round" vectorEffect="non-scaling-stroke" /></svg></div>
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted)]"><span className="flex items-center gap-3"><span className="flex items-center gap-1.5"><i className="h-2 w-4 rounded bg-[#14C38E]" /> Money in</span><span className="flex items-center gap-1.5"><i className="h-0.5 w-4 border-t-2 border-dashed border-[#0B1F3A]/60" /> Money out</span></span><span>{range} · illustration</span></div>
     </div>
-    <ul className="mt-7 grid gap-3 sm:grid-cols-2">{cards.map(c => <li key={c.t}><div data-tilt className="mx-tilt h-full rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 transition hover:border-[#14C38E]"><p className="text-sm font-semibold">{c.t}</p><p className="mt-1 text-xs leading-5 text-[var(--muted)]">{c.d}</p></div></li>)}</ul>
+    <ul className="mt-5 grid grid-cols-2 gap-3">{cards.map(c => <li key={c.t}><div data-tilt className="mx-tilt h-full rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 transition hover:border-[#14C38E]"><p className="text-sm font-semibold">{c.t}</p><p className="mt-1 text-xs leading-5 text-[var(--muted)]">{c.d}</p></div></li>)}</ul>
     <p className="mt-3 text-xs text-[var(--muted)]">Business accounts open once our team approves your application.</p>
   </div>
 }

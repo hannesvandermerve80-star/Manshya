@@ -39,8 +39,8 @@
 @utility section {
   max-width: 1280px;
   margin-inline: auto;
-  padding: 72px 32px;
-  @media (max-width: 640px) { padding: 48px 24px; }
+  padding: 64px 32px;
+  @media (max-width: 640px) { padding: 44px 20px; }
 }
 @utility eyebrow {
   font-size: 14px;
@@ -299,7 +299,7 @@ html { scroll-padding-top: 120px; -webkit-text-size-adjust: 100%; text-rendering
 }
 .mx-hero-bg { box-shadow: inset 0 -80px 80px -80px rgba(11,31,58,.08); }
 .eyebrow { letter-spacing: .14em; font-size: 13px; }
-@media (min-width: 1024px) { .section { padding-block: 96px; } }
+@media (min-width: 1024px) { .section { padding-block: 64px; } }
 
 /* Brand hero: deep Manshya navy lit by the mint-to-teal of the logo tile. */
 .mx-hero-brand.mx-hero-bg {

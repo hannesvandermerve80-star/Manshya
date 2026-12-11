@@ -11,7 +11,7 @@ export function MastercardMark() {
 /** The top of the footer: logo, card networks and app install on one row, so the footer stays short. The process sits behind a disclosure. */
 export default function FooterTop({ brand, onInstall }: { brand: ReactNode; onInstall: () => void }) {
       return (
-    <div className="grid items-start gap-7 border-b border-[var(--line)] pb-8 md:grid-cols-[1fr_auto_auto] md:gap-12">
+    <div className="grid items-start gap-6 border-b border-[var(--line)] pb-6 md:grid-cols-[1fr_auto_auto] md:gap-12">
       <div>{brand}<p className="mt-3 text-base text-[var(--muted)]">Banking that begins with you.</p></div>
       <div className="flex flex-col items-center md:px-4">
         <div className="flex w-full items-center gap-3 text-xs font-medium text-[var(--muted)]"><span aria-hidden="true" className="h-px flex-1 bg-[var(--line)]" />Cards<span aria-hidden="true" className="h-px flex-1 bg-[var(--line)]" /></div>
