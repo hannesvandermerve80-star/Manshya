@@ -41,10 +41,10 @@ New financial behaviour needs a new check in `tests/integration/security.run.ts`
   - `DATABASE_URL` must be a local SQLite file (`file:...`) on a persistent volume. Remote libSQL is not supported for money services: postings refuse (503) there.
   - Release sequence for the cut-over.
     - Before deploying (old release, money services on):
-      1. Set `PAYOUTS_PAUSED=true`. Nothing new leaves the bank (ATM and counter withdrawals, cash codes, staff payouts, bill payments, new loan payouts), while deposits, transfers, ATM cash confirmations and reversals keep working.
-      2. Wait for requests already in progress to finish, then resolve every ATM transaction marked "authorized" or "unconfirmed": cash paid, or cash not paid (which returns the money).
+      1. Stop new payouts. `PAYOUTS_PAUSED=true` enforces this only on releases that include it (this release onwards). For the first upgrade to this release the old release ignores it, so: set every ATM to maintenance, stop staff releasing withdrawals, bill payments, cash codes and loan payouts, and do not accept new deposits at the counter.
+      2. Wait for requests already in progress to finish, then resolve every ATM transaction marked "authorized" or "unconfirmed": cash paid, or cash not paid (which returns the money). On the old release an ATM in maintenance cannot report its result: staff record the cash outcome on the ATM transaction.
       3. For each loan paid out but still "approved", establish the cash position only. Do not run the payout again and do not try to close the application: that is done after the upgrade.
-      4. Check the queues are empty, then switch money services off (remove `BANKING_LIVE`) and deploy.
+      4. Switch money services off (remove `BANKING_LIVE`), wait until the old release has finished every request it accepted (stop it), and only then start the new release, which takes the opening-balance snapshot. Checking the queues alone is not enough: nothing may still be posting when the new release starts.
     - After the first start (new release):
       5. Open `/staff/reports/ledger` and confirm every check passes, including "General ledger cut-over committed" and "Chart of accounts complete".
       6. Switch money services back on (`BANKING_LIVE=true`) with payouts still paused, and resolve each stranded loan: complete it (only its receivable is booked, no second credit), or reverse the payout in full and then decline the loan with a new note.
