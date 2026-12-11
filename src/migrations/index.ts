@@ -19,6 +19,7 @@ import * as migration_20261208_060725_accounts_three_types from './20261208_0607
 import * as migration_20261210_194447_cards_controls from './20261210_194447_cards_controls';
 import * as migration_20261210_212012_atm_network from './20261210_212012_atm_network';
 import * as migration_20261211_062719_atm_resolution from './20261211_062719_atm_resolution';
+import * as migration_20261211_203250_general_ledger from './20261211_203250_general_ledger';
 
 export const migrations = [
   {
@@ -124,6 +125,11 @@ export const migrations = [
   {
     up: migration_20261211_062719_atm_resolution.up,
     down: migration_20261211_062719_atm_resolution.down,
-    name: '20261211_062719_atm_resolution'
+    name: '20261211_062719_atm_resolution',
+  },
+  {
+    up: migration_20261211_203250_general_ledger.up,
+    down: migration_20261211_203250_general_ledger.down,
+    name: '20261211_203250_general_ledger'
   },
 ];

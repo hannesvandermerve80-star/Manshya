@@ -24,7 +24,7 @@ export const ATMTransactions: CollectionConfig = {
       const account = typeof originalDoc.account === 'object' ? originalDoc.account.id : originalDoc.account
       const terminal = typeof originalDoc.terminal === 'object' ? originalDoc.terminal.id : originalDoc.terminal
       if (originalDoc.type === 'deposit' || originalDoc.type === 'transfer') throw new APIError('Only cash payouts can be reversed here.', 409)
-      await postAdjustment(req.payload, req, { accountId: account, kind: 'reversal', direction: 'credit', amount: originalDoc.amount, reason: `ATM cash was not paid out (${originalDoc.reference})`, relatedReference: originalDoc.ledgerReference ?? undefined })
+      await postAdjustment(req.payload, req, { accountId: account, kind: 'reversal', direction: 'credit', contra: '1020', amount: originalDoc.amount, reason: `ATM cash was not paid out (${originalDoc.reference})`, relatedReference: originalDoc.ledgerReference ?? undefined })
       await returnNotes(req.payload, terminal, notesFromJournal(originalDoc.notes), req)
       const acc = await req.payload.findByID({ collection: 'accounts', id: account, depth: 0, overrideAccess: true, req })
       await addNotification(req.payload, req, ownerId(acc.owner), 'ATM withdrawal returned', `${formatMoney(originalDoc.amount)} from ATM withdrawal ${originalDoc.reference} has been returned to account ${acc.accountNumber}, because the machine did not pay out the cash.`, 'money')

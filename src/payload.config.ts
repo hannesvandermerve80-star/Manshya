@@ -39,6 +39,9 @@ import { openAllIfRequested, seedDraftVacancies } from './lib/careers-seed'
 import { CashOutCodes } from './collections/CashOutCodes'
 import { Adjustments } from './collections/Adjustments'
 import { RiskFlags } from './collections/RiskFlags'
+import { GlAccounts } from './collections/GlAccounts'
+import { JournalEntries } from './collections/JournalEntries'
+import { ensureGeneralLedger } from './lib/ledger'
 
 const filename = fileURLToPath(import.meta.url)
 const dirname = path.dirname(filename)
@@ -86,8 +89,10 @@ const baseConfig: Omit<Config, 'db' | 'editor' | 'secret'> = {
     fallbackLanguage: 'en',
     supportedLanguages: { 'en': adminLanguage },
   },
-  collections: [Admins, Media, Folders, Tags, Users, Applications, ApplicationDocuments, SupportRequests, OtpChallenges, Accounts, Transactions, Deposits, CommitmentFees, WithdrawalRequests, Notifications, Beneficiaries, BillPayments, Cards, CashOutCodes, ATMs, ATMTransactions, ATMSessions, Leaders, WhatsappSessions, PushSubscriptions, ...careersCollections, Adjustments, RiskFlags, ScheduledTransfers, LoanApplications],
+  collections: [Admins, Media, Folders, Tags, Users, Applications, ApplicationDocuments, SupportRequests, OtpChallenges, Accounts, Transactions, Deposits, CommitmentFees, WithdrawalRequests, Notifications, Beneficiaries, BillPayments, Cards, CashOutCodes, ATMs, ATMTransactions, ATMSessions, Leaders, WhatsappSessions, PushSubscriptions, ...careersCollections, Adjustments, RiskFlags, ScheduledTransfers, LoanApplications, GlAccounts, JournalEntries],
   onInit: async payload => {
+    // Chart of accounts, then the one-time cut-over of existing balances onto the general ledger.
+    await ensureGeneralLedger(payload)
     await seedDraftVacancies(payload)
     await openAllIfRequested(payload)
     // Optional first super-admin from ADMIN_EMAIL / ADMIN_PASSWORD. Created only if no admin with that email exists; never overwritten.

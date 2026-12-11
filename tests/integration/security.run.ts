@@ -3,7 +3,8 @@ import { getPayload } from 'payload'
 import config from '../../src/payload.config'
 import assert from 'node:assert/strict'
 import { luhnCheckDigit } from '../../src/lib/money'
-import { loanOutstanding, postDeposit, postLoanRepayment, postTransfer, postWithdrawal } from '../../src/lib/ledger'
+import { ensureGeneralLedger, inLedgerTransaction, loanOutstanding, postAdjustment, postDeposit, postLoanRepayment, postTransfer, postWithdrawal } from '../../src/lib/ledger'
+import { compareAndSetBalance, depositAccountFor, reconcile, settlementAccountFor, trialBalance, writeJournal } from '../../src/lib/gl'
 import { monthlyInterest, runInterest } from '../../src/lib/interest'
 import { runDueSchedules } from '../../src/lib/scheduled-transfers'
 
@@ -281,6 +282,109 @@ await check('ledger is balanced: balances equal the sum of postings', async () =
     assert.equal(await balance(acc.id as number), before); assert.equal((await payload.findByID({ collection: 'atm-transactions', id: t2.id, overrideAccess: true })).status, 'completed')
   })
 }
+
+// ---- General ledger (double entry) ----
+type JLine = { code: string; debit?: number | null; credit?: number | null }
+const allJournals = async () => {
+  const out: { reference: string; source: string; transaction?: unknown; lines: JLine[] }[] = []
+  let page = 1
+  for (;;) {
+    const r = await payload.find({ collection: 'journal-entries', overrideAccess: true, depth: 0, limit: 500, page })
+    out.push(...(r.docs as never[]))
+    if (!r.hasNextPage) break
+    page++
+  }
+  return out
+}
+const sumSide = (lines: JLine[], side: 'debit' | 'credit') => lines.reduce((t, l) => t + (l[side] ?? 0), 0)
+
+await check('every ledger posting has exactly one balanced journal', async () => {
+  const txCount = (await payload.count({ collection: 'transactions', overrideAccess: true })).totalDocs
+  const journals = (await allJournals()).filter(j => j.transaction)
+  assert.equal(journals.length, txCount, `transactions ${txCount}, journals linked to a transaction ${journals.length}`)
+  const ids = new Set(journals.map(j => String(j.transaction)))
+  assert.equal(ids.size, journals.length, 'a transaction has more than one journal')
+  for (const j of journals) assert.equal(sumSide(j.lines, 'debit'), sumSide(j.lines, 'credit'), `journal ${j.reference} is not balanced`)
+})
+
+await check('journals exist for every posting type used in this run', async () => {
+  const sources = new Set((await allJournals()).map(j => j.source))
+  for (const t of ['deposit', 'withdrawal', 'transfer-out', 'transfer-in', 'payment', 'fee', 'refund', 'reversal', 'interest', 'loan-disbursement', 'loan-repayment']) assert.ok(sources.has(t), `no journal for ${t}`)
+})
+
+await check('trial balance balances and the general ledger reconciles with customer balances', async () => {
+  const tb = await trialBalance(payload)
+  assert.equal(tb.totalDebits, tb.totalCredits)
+  const rec = await reconcile(payload)
+  assert.ok(rec.ok, rec.checks.filter(c => !c.ok).map(c => `${c.name}: expected ${c.expected}, got ${c.actual}`).join('; '))
+})
+
+await check('money goes to the right general ledger accounts', async () => {
+  assert.equal(settlementAccountFor('cash'), '1010'); assert.equal(settlementAccountFor('atm'), '1020'); assert.equal(settlementAccountFor('ATM T-001'), '1020')
+  assert.equal(settlementAccountFor('bank-transfer'), '1030'); assert.equal(settlementAccountFor('mobile-money'), '1040'); assert.equal(settlementAccountFor('cash code'), '1010')
+  assert.equal(depositAccountFor('Everyday'), '2010'); assert.equal(depositAccountFor('Savings'), '2020'); assert.equal(depositAccountFor('Business'), '2030')
+  assert.throws(() => settlementAccountFor('carrier pigeon'), /No general ledger account is set up for the "carrier pigeon" channel/)
+  const dep = (await allJournals()).find(j => j.reference === `JE-DEP-seed-a-${run}`)
+  assert.ok(dep, 'seed deposit journal missing')
+  assert.deepEqual(dep!.lines.map(l => [l.code, l.debit ?? 0, l.credit ?? 0]).sort(), [['1010', 100_000, 0], ['2010', 0, 100_000]].sort())
+  const loans = (await allJournals()).filter(j => j.source === 'loan-disbursement')
+  assert.ok(loans.some(j => j.lines.some(l => l.code === '2300' && (l.credit ?? 0) > 0)), 'loan interest was not booked to unearned interest')
+})
+
+await check('an unbalanced journal is refused and nothing is written', async () => {
+  const before = (await payload.count({ collection: 'journal-entries', overrideAccess: true })).totalDocs
+  await assert.rejects(inLedgerTransaction(payload, undefined, req => writeJournal(payload, req, { reference: `BAD-${run}`, groupId: 'x', source: 'test', narrative: 'unbalanced', lines: [{ code: '1010', side: 'debit', amount: 100 }, { code: '2010', side: 'credit', amount: 99 }] })), /Journal is not balanced: debits 100, credits 99/)
+  await assert.rejects(payload.create({ collection: 'journal-entries', overrideAccess: true, context: { ledger: true }, data: { reference: `BAD2-${run}`, source: 'test', lines: [{ account: 1, code: '1010', debit: 100, credit: 0 }, { account: 2, code: '2010', debit: 0, credit: 50 }] } as never }), /Journal is not balanced: debits 100, credits 50/)
+  assert.equal((await payload.count({ collection: 'journal-entries', overrideAccess: true })).totalDocs, before)
+})
+
+await check('journals and the chart of accounts cannot be edited, deleted or created by staff', async () => {
+  const root = (await payload.find({ collection: 'admins', overrideAccess: true, limit: 1, where: { role: { equals: 'super-admin' } } })).docs[0]
+  const su = { ...root, collection: 'admins' }
+  const anyJ = await payload.find({ collection: 'journal-entries', overrideAccess: true, limit: 1 })
+  await denied(payload.update({ collection: 'journal-entries', id: anyJ.docs[0].id, ...as(su), data: { narrative: 'edited' } }))
+  await denied(payload.delete({ collection: 'journal-entries', id: anyJ.docs[0].id, ...as(su) }))
+  await denied(payload.create({ collection: 'journal-entries', ...as(su), data: { reference: `STAFF-${run}`, source: 'manual', lines: [] } as never }))
+  const gl = await payload.find({ collection: 'gl-accounts', overrideAccess: true, limit: 1 })
+  await denied(payload.update({ collection: 'gl-accounts', id: gl.docs[0].id, ...as(su), data: { name: 'renamed' } }))
+  await denied(payload.delete({ collection: 'gl-accounts', id: gl.docs[0].id, ...as(su) }))
+  await denied(payload.create({ collection: 'gl-accounts', ...as(su), data: { code: '9999', name: 'x', type: 'asset' } as never }))
+})
+
+await check('customers cannot read the general ledger', async () => {
+  const seenJ = await payload.find({ collection: 'journal-entries', ...as({ ...alice, collection: 'users' }), limit: 5 }).catch(() => ({ docs: [] }))
+  const seenG = await payload.find({ collection: 'gl-accounts', ...as({ ...alice, collection: 'users' }), limit: 5 }).catch(() => ({ docs: [] }))
+  assert.equal(seenJ.docs.length, 0); assert.equal(seenG.docs.length, 0)
+})
+
+await check('the database balance guard refuses a stale write, even without the ledger lock', async () => {
+  const before = await balance(a.id as number)
+  const tx = await payload.db.beginTransaction()
+  const req = tx ? { transactionID: tx } : {}
+  const stale = await compareAndSetBalance(payload, req as never, a.id, before - 1, before + 999)
+  if (tx) await payload.db.commitTransaction(tx)
+  assert.equal(stale, false, 'a write based on a stale balance was accepted')
+  assert.equal(await balance(a.id as number), before)
+  const negative = await compareAndSetBalance(payload, {} as never, a.id, before, -1)
+  assert.equal(negative, false, 'a negative balance was accepted')
+  assert.equal(await balance(a.id as number), before)
+})
+
+await check('a reversal from an ATM returns money to cash in ATMs, other reversals go to suspense', async () => {
+  await postAdjustment(payload, undefined, { accountId: a.id, kind: 'reversal', direction: 'credit', amount: 500, reason: 'test ATM', contra: '1020' })
+  await postAdjustment(payload, undefined, { accountId: a.id, kind: 'reversal', direction: 'credit', amount: 300, reason: 'test other' })
+  const recent = await payload.find({ collection: 'journal-entries', overrideAccess: true, depth: 0, limit: 2, sort: '-createdAt', where: { source: { equals: 'reversal' } } })
+  const codes = recent.docs.flatMap(j => (j.lines ?? []).filter(l => (l.debit ?? 0) > 0).map(l => l.code)).sort()
+  assert.deepEqual(codes, ['1020', '1900'])
+  assert.ok((await reconcile(payload)).ok)
+})
+
+await check('the general ledger cut-over runs once only', async () => {
+  const before = (await payload.count({ collection: 'journal-entries', overrideAccess: true })).totalDocs
+  await ensureGeneralLedger(payload); await ensureGeneralLedger(payload)
+  assert.equal((await payload.count({ collection: 'journal-entries', overrideAccess: true })).totalDocs, before)
+  assert.equal((await payload.count({ collection: 'journal-entries', overrideAccess: true, where: { reference: { equals: 'GL-CUTOVER' } } })).totalDocs, 1)
+})
 
 let failed = 0
 for (const [name, ok, msg] of results) { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : `\n      ${msg}`}`); if (!ok) failed++ }

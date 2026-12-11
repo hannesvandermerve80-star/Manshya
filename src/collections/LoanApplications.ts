@@ -36,7 +36,7 @@ export const LoanApplications: CollectionConfig = {
         const principal = Number(originalDoc.amount), n = Number(originalDoc.termMonths), r = rate / 100 / 12
         const instalment = Math.ceil(r === 0 ? principal / n : (principal * r) / (1 - (1 + r) ** -n))
         const accountId = typeof originalDoc.account === 'object' ? originalDoc.account.id : originalDoc.account
-        const entry = await postLoanDisbursement(req.payload, req, { accountId, amount: principal, loanReference: originalDoc.reference })
+        const entry = await postLoanDisbursement(req.payload, req, { accountId, amount: principal, loanReference: originalDoc.reference, totalRepayable: instalment * n })
         Object.assign(data, { interestRatePct: rate, monthlyInstalment: instalment, totalRepayable: instalment * n, outstanding: instalment * n, disbursedBy: req.user.id, disbursedAt: new Date().toISOString(), disbursementTransaction: entry.id })
       }
       return data

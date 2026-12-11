@@ -30,6 +30,14 @@ Run and pass before asking for a merge:
 
 New financial behaviour needs a new check in `tests/integration/security.run.ts`.
 
+## General ledger
+
+- Every balance change goes through `post()` in `src/lib/ledger.ts`, which writes a balanced double-entry journal in the same database transaction (`src/lib/gl.ts`). Never change a balance any other way.
+- A new posting type must name its contra general ledger account and get a test that its journal balances and lands on the right accounts.
+- Journals and the chart of accounts are immutable. Corrections are new journals.
+- Any schema migration must pass the cut-over check: build a database with the base branch, upgrade it, then run `tests/integration/gl-cutover.run.ts` (CI job "Migration and ledger cut-over on existing data").
+- Finance staff view the trial balance and reconciliation at `/staff/reports/ledger`. A failing reconciliation is an incident.
+
 ## Deployment rules
 
 - Never deploy when a critical security check fails.

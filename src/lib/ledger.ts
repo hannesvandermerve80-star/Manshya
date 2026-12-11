@@ -2,6 +2,7 @@ import { randomInt, randomUUID } from 'node:crypto'
 import { APIError, type Payload, type PayloadRequest } from 'payload'
 import { formatMoney, isValidAccountNumber, luhnCheckDigit, maskName } from './money'
 import { addNotification, ownerId as idOf } from './alerts'
+import { compareAndSetBalance, depositAccountFor, ensureChart, settlementAccountFor, writeJournal, type GlCode, type JournalLine } from './gl'
 export { maskName }
 
 /**
@@ -53,6 +54,10 @@ type Entry = {
   counterpartyName?: string
   /** Deposits may fund an approved account and activate it; everything else needs an active account. */
   allowApproved?: boolean
+  /** The general ledger account on the other side of the customer's deposit account. */
+  contra: GlCode
+  /** Further balanced lines for the same journal (for example loan interest). Must net to zero on their own. */
+  extraLines?: JournalLine[]
 }
 
 async function post(payload: Payload, req: Partial<PayloadRequest>, entry: Entry) {
@@ -66,11 +71,14 @@ async function post(payload: Payload, req: Partial<PayloadRequest>, entry: Entry
   if (next < 0) throw new APIError('Insufficient funds.', 409)
   if (!Number.isSafeInteger(next)) throw new APIError('Amount is too large.', 400)
   const activating = account.status === 'approved'
-  await payload.update({
-    collection: 'accounts', id: account.id, req, depth: 0, overrideAccess: true, context: { ledger: true },
-    data: { balance: next, ...(activating ? { status: 'active', activatedAt: new Date().toISOString() } : {}) },
-  })
+  // Database-level guard: only write if the balance is still the one read above.
+  if (!(await compareAndSetBalance(payload, req, account.id, balance, next))) throw new APIError('This account changed while we were processing your request. Please try again.', 409)
+  if (activating) {
+    await payload.update({ collection: 'accounts', id: account.id, req, depth: 0, overrideAccess: true, context: { ledger: true }, data: { status: 'active', activatedAt: new Date().toISOString() } })
+  }
   const owner = typeof account.owner === 'object' ? account.owner.id : account.owner
+  const customerSide: JournalLine = { code: depositAccountFor(account.type), side: entry.direction, amount: entry.amount, customerAccount: account.id }
+  const contraSide: JournalLine = { code: entry.contra, side: entry.direction === 'credit' ? 'debit' : 'credit', amount: entry.amount }
   return payload.create({
     collection: 'transactions', req, depth: 0, overrideAccess: true, context: { ledger: true },
     data: {
@@ -79,6 +87,7 @@ async function post(payload: Payload, req: Partial<PayloadRequest>, entry: Entry
       counterpartyAccount: entry.counterpartyAccount, counterpartyName: entry.counterpartyName, relatedReference: entry.relatedReference,
     },
   }).then(async row => {
+    await writeJournal(payload, req, { reference: `JE-${entry.reference}`, groupId: entry.groupId, narrative: entry.narrative, source: entry.type, transaction: row.id, lines: [customerSide, contraSide, ...(entry.extraLines ?? [])] })
     const title = titles[entry.type]
     await addNotification(payload, req as PayloadRequest, owner, title, `${entry.direction === 'credit' ? '+' : '−'}${formatMoney(entry.amount)}. ${entry.narrative}. New balance ${formatMoney(next)}.`, 'money')
     if (entry.direction === 'debit') {
@@ -107,7 +116,7 @@ export async function inLedgerTransaction<T>(payload: Payload, existing: Partial
 export async function postDeposit(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; method: string; externalReference: string }) {
   requireBankingLive()
   return inLedgerTransaction(payload, req, request => post(payload, request, {
-    accountId: input.accountId, direction: 'credit', amount: input.amount, type: 'deposit', allowApproved: true,
+    accountId: input.accountId, direction: 'credit', amount: input.amount, type: 'deposit', allowApproved: true, contra: settlementAccountFor(input.method),
     narrative: `Deposit (${input.method.replace('-', ' ')}) ref ${input.externalReference}`, groupId: randomUUID(), reference: `DEP-${input.externalReference}`,
   }))
 }
@@ -116,7 +125,7 @@ export async function postDeposit(payload: Payload, req: Partial<PayloadRequest>
 export async function postWithdrawal(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; reference: string; payout: string }) {
   requireBankingLive()
   return inLedgerTransaction(payload, req, request => post(payload, request, {
-    accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'withdrawal',
+    accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'withdrawal', contra: settlementAccountFor(input.payout),
     narrative: `Withdrawal ${input.reference} to ${input.payout}`, groupId: randomUUID(), reference: `WDR-${input.reference}`,
   }))
 }
@@ -124,14 +133,16 @@ export async function postWithdrawal(payload: Payload, req: Partial<PayloadReque
 /** Staff-paid bill. The debit is only posted when staff mark the payment as paid. */
 export async function postPayment(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; reference: string; narrative: string }) {
   requireBankingLive()
-  return inLedgerTransaction(payload, req, request => post(payload, request, { accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'payment', narrative: input.narrative, groupId: randomUUID(), reference: `PAY-${input.reference}` }))
+  return inLedgerTransaction(payload, req, request => post(payload, request, { accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'payment', contra: '1030', narrative: input.narrative, groupId: randomUUID(), reference: `PAY-${input.reference}` }))
 }
 
 /** Bank charges, refunds, reversals and corrections posted by staff. Always a new entry; history is never edited. */
-export async function postAdjustment(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; kind: 'fee' | 'refund' | 'reversal' | 'adjustment'; direction: 'credit' | 'debit'; amount: number; reason: string; relatedReference?: string }) {
+export async function postAdjustment(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; kind: 'fee' | 'refund' | 'reversal' | 'adjustment'; direction: 'credit' | 'debit'; amount: number; reason: string; relatedReference?: string; contra?: GlCode }) {
   requireBankingLive()
   return inLedgerTransaction(payload, req, request => post(payload, request, {
     accountId: input.accountId, direction: input.direction, amount: input.amount, type: input.kind, relatedReference: input.relatedReference,
+    // Fees and fee refunds go to fee income; other reversals and corrections go to suspense unless the caller knows the source.
+    contra: input.contra ?? (input.kind === 'fee' || input.kind === 'refund' ? '4100' : '1900'),
     narrative: `${input.kind[0].toUpperCase()}${input.kind.slice(1)}: ${input.reason}`, groupId: randomUUID(), reference: `ADJ-${randomUUID()}`,
   }))
 }
@@ -173,8 +184,8 @@ export async function postTransfer(payload: Payload, input: { fromAccountNumber:
     const clean = narrative.trim().slice(0, 80)
     const label = (a: typeof from) => a.nickname || `${a.type} ${a.accountNumber}`
     if (own) {
-      const out = await post(payload, req, { accountId: from.id, direction: 'debit', amount, type: 'own-transfer-out', groupId, reference: `OWN-${idempotencyKey}-OUT`, narrative: `To your ${label(to)}${clean ? `: ${clean}` : ''}`, counterpartyAccount: to.accountNumber, counterpartyName: 'You' })
-      await post(payload, req, { accountId: to.id, direction: 'credit', amount, type: 'own-transfer-in', groupId, reference: `OWN-${idempotencyKey}-IN`, narrative: `From your ${label(from)}${clean ? `: ${clean}` : ''}`, counterpartyAccount: from.accountNumber, counterpartyName: 'You' })
+      const out = await post(payload, req, { accountId: from.id, direction: 'debit', amount, type: 'own-transfer-out', contra: '1950', groupId, reference: `OWN-${idempotencyKey}-OUT`, narrative: `To your ${label(to)}${clean ? `: ${clean}` : ''}`, counterpartyAccount: to.accountNumber, counterpartyName: 'You' })
+      await post(payload, req, { accountId: to.id, direction: 'credit', amount, type: 'own-transfer-in', contra: '1950', groupId, reference: `OWN-${idempotencyKey}-IN`, narrative: `From your ${label(from)}${clean ? `: ${clean}` : ''}`, counterpartyAccount: from.accountNumber, counterpartyName: 'You' })
       return { transaction: out, repeated: false, own: true, counterparty: { ownerId: Number(ownerId), accountNumber: to.accountNumber } }
     }
     if (from.type === 'Savings') throw new APIError('Money in a savings account can only be moved to your own accounts. Move it to your everyday account first.', 409)
@@ -192,8 +203,8 @@ export async function postTransfer(payload: Payload, input: { fromAccountNumber:
         if (!saved.docs[0]) throw new APIError(`For your protection, the first payment to a new recipient is limited to ${formatMoney(cool.newRecipientLimit)}. To send more, save them as a beneficiary and wait ${cool.hours} hours, or send a smaller amount first.`, 409)
       }
     }
-    const out = await post(payload, req, { accountId: from.id, direction: 'debit', amount, type: 'transfer-out', groupId, reference: `TRF-${idempotencyKey}-OUT`, narrative: clean ? `Transfer to ${to.accountNumber}: ${clean}` : `Transfer to ${to.accountNumber}`, counterpartyAccount: to.accountNumber, counterpartyName: maskName(toOwner?.name) })
-    await post(payload, req, { accountId: to.id, direction: 'credit', amount, type: 'transfer-in', groupId, reference: `TRF-${idempotencyKey}-IN`, narrative: clean ? `Transfer from ${from.accountNumber}: ${clean}` : `Transfer from ${from.accountNumber}`, counterpartyAccount: from.accountNumber, counterpartyName: maskName(fromOwner?.name) })
+    const out = await post(payload, req, { accountId: from.id, direction: 'debit', amount, type: 'transfer-out', contra: '1950', groupId, reference: `TRF-${idempotencyKey}-OUT`, narrative: clean ? `Transfer to ${to.accountNumber}: ${clean}` : `Transfer to ${to.accountNumber}`, counterpartyAccount: to.accountNumber, counterpartyName: maskName(toOwner?.name) })
+    await post(payload, req, { accountId: to.id, direction: 'credit', amount, type: 'transfer-in', contra: '1950', groupId, reference: `TRF-${idempotencyKey}-IN`, narrative: clean ? `Transfer from ${from.accountNumber}: ${clean}` : `Transfer from ${from.accountNumber}`, counterpartyAccount: from.accountNumber, counterpartyName: maskName(fromOwner?.name) })
     const risk = riskLimits()
     if (amount >= risk.largeAmount) await raiseFlag(payload, req, from.id, 'large-transfer', `${formatMoney(amount)} sent to ${to.accountNumber}`, out.reference)
     if (today.docs.length + 1 >= risk.burstCount) await raiseFlag(payload, req, from.id, 'rapid-transfers', `${today.docs.length + 1} transfers sent today from ${from.accountNumber}`, out.reference)
@@ -209,14 +220,17 @@ export async function postInterest(payload: Payload, req: Partial<PayloadRequest
     const reference = `INT-${input.accountNumber}-${input.period}`
     const exists = await payload.count({ collection: 'transactions', req: request as PayloadRequest, overrideAccess: true, where: { reference: { equals: reference } } })
     if (exists.totalDocs) return null
-    return post(payload, request, { accountId: input.accountId, direction: 'credit', amount: input.amount, type: 'interest', narrative: `Interest for ${input.period} at ${input.ratePct}% a year`, groupId: randomUUID(), reference })
+    return post(payload, request, { accountId: input.accountId, direction: 'credit', amount: input.amount, type: 'interest', contra: '5100', narrative: `Interest for ${input.period} at ${input.ratePct}% a year`, groupId: randomUUID(), reference })
   })
 }
 
 /** Loan money paid into the customer's account. Called from the loan record's own hook, inside its database transaction. */
-export async function postLoanDisbursement(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; loanReference: string }) {
+export async function postLoanDisbursement(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; loanReference: string; totalRepayable?: number }) {
   requireBankingLive()
-  return inLedgerTransaction(payload, req, request => post(payload, request, { accountId: input.accountId, direction: 'credit', amount: input.amount, type: 'loan-disbursement', narrative: `Loan ${input.loanReference} paid out`, groupId: randomUUID(), reference: `LOAN-${input.loanReference}` }))
+  // The receivable is booked at the full amount agreed; the interest part waits in unearned interest until it is earned.
+  const interest = Math.max(0, (input.totalRepayable ?? input.amount) - input.amount)
+  const extraLines: JournalLine[] = interest > 0 ? [{ code: '1200', side: 'debit', amount: interest }, { code: '2300', side: 'credit', amount: interest }] : []
+  return inLedgerTransaction(payload, req, request => post(payload, request, { accountId: input.accountId, direction: 'credit', amount: input.amount, type: 'loan-disbursement', contra: '1200', extraLines, narrative: `Loan ${input.loanReference} paid out`, groupId: randomUUID(), reference: `LOAN-${input.loanReference}` }))
 }
 
 /** What is still owed on a loan: the total agreed minus every repayment posted against it. */
@@ -240,6 +254,52 @@ export async function postLoanRepayment(payload: Payload, req: Partial<PayloadRe
     if (dup.totalDocs) return null
     const owed = await loanOutstanding(payload, request, input.loanReference, input.totalRepayable)
     if (input.amount > owed) throw new APIError(`You owe ${formatMoney(owed)} on this loan.`, 409)
-    return post(payload, request, { accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'loan-repayment', relatedReference: input.loanReference, narrative: `Repayment of loan ${input.loanReference}`, groupId: randomUUID(), reference })
+    return post(payload, request, { accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'loan-repayment', contra: '1200', relatedReference: input.loanReference, narrative: `Repayment of loan ${input.loanReference}`, groupId: randomUUID(), reference })
+  })
+}
+
+
+/**
+ * Create the chart of accounts, then run the one-time cut-over: every account with a balance and every loan with an
+ * amount still owed gets an opening journal against migration suspense (1990), so the general ledger starts equal to
+ * the customer ledger. A marker journal (GL-CUTOVER) makes this run exactly once, under the ledger lock, in one
+ * database transaction. Postings made after cut-over write their own journals.
+ */
+export async function ensureGeneralLedger(payload: Payload) {
+  await inLedgerTransaction(payload, undefined, async req => {
+    await ensureChart(payload, req)
+    const done = await payload.count({ collection: 'journal-entries', req, overrideAccess: true, where: { reference: { equals: 'GL-CUTOVER' } } })
+    if (done.totalDocs) return
+    let opened = 0, page = 1
+    for (;;) {
+      const res = await payload.find({ collection: 'accounts', req, depth: 0, limit: 200, page, overrideAccess: true, where: { balance: { not_equals: 0 } } })
+      for (const a of res.docs) {
+        const bal = a.balance ?? 0
+        if (bal <= 0) continue
+        await writeJournal(payload, req, { reference: `OPEN-${a.accountNumber}`, groupId: 'gl-cutover', source: 'opening-balance', narrative: `Opening balance of account ${a.accountNumber} at general ledger cut-over`,
+          lines: [{ code: depositAccountFor(a.type), side: 'credit', amount: bal, customerAccount: a.id }, { code: '1990', side: 'debit', amount: bal }] })
+        opened++
+      }
+      if (!res.hasNextPage) break
+      page++
+    }
+    page = 1
+    for (;;) {
+      const res = await payload.find({ collection: 'loan-applications', req, depth: 0, limit: 200, page, overrideAccess: true, where: { status: { equals: 'disbursed' } } })
+      for (const l of res.docs) {
+        if (!l.reference) continue
+        const owed = await loanOutstanding(payload, req, l.reference, l.totalRepayable ?? 0)
+        if (owed <= 0) continue
+        await writeJournal(payload, req, { reference: `OPEN-LOAN-${l.reference}`, groupId: 'gl-cutover', source: 'opening-balance', narrative: `Amount owed on loan ${l.reference} at general ledger cut-over`,
+          lines: [{ code: '1200', side: 'debit', amount: owed }, { code: '1990', side: 'credit', amount: owed }] })
+        opened++
+      }
+      if (!res.hasNextPage) break
+      page++
+    }
+    // The marker is a zero-effect journal on migration suspense so it is visible in the journal list.
+    await writeJournal(payload, req, { reference: 'GL-CUTOVER', groupId: 'gl-cutover', source: 'cut-over', narrative: `General ledger cut-over: ${opened} opening journals`,
+      lines: [{ code: '1990', side: 'debit', amount: 1 }, { code: '1990', side: 'credit', amount: 1 }] })
+    payload.logger.info(`[gl] cut-over complete: ${opened} opening journals`)
   })
 }

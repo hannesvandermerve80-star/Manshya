@@ -141,7 +141,7 @@ export async function POST(request: Request, context: { params: Promise<{ operat
       // The machine did not pay out: put the money back and return the notes to the cassette count.
       const accountId = typeof tx.account === 'object' ? tx.account!.id : tx.account!
       try {
-        await postAdjustment(payload, undefined, { accountId, kind: 'reversal', direction: 'credit', amount: tx.amount!, reason: `ATM ${atm.terminalId} did not pay out cash (${tx.reference})`, relatedReference: tx.ledgerReference ?? undefined })
+        await postAdjustment(payload, undefined, { accountId, kind: 'reversal', direction: 'credit', contra: '1020', amount: tx.amount!, reason: `ATM ${atm.terminalId} did not pay out cash (${tx.reference})`, relatedReference: tx.ledgerReference ?? undefined })
         await addNotes(payload, atm.id, plan)
         await payload.update({ collection: 'atm-transactions', id: tx.id, overrideAccess: true, depth: 0, data: { status: 'reversed', note: 'Machine reported that no cash was paid out. Money returned.' } })
         return json({ ok: true, reversed: true })
