@@ -74,12 +74,14 @@ jobs:
             // count unknown, which holds the merge. A static guard, not a full parser.
             const active = src => {
               const n = src.length, word = /[A-Za-z0-9_$]/
-              const regexAfter = /(?:^|[(,=:[!&|?{};+\-*%<>~^]|\b(?:return|typeof|case|do|else|in|of|new|delete|void|throw|instanceof|yield|await))$/
+              // A / starts a regular expression after an operator or punctuator, after a reserved word that takes an
+              // operand, or after the ) of if / while / for / with; after an identifier, number, string, ) or ] it divides.
+              const regexAfter = /(?:^|[(,=:[!&|?{};+\-*%<>~^]|\b(?:return|typeof|case|do|else|in|new|delete|void|throw|instanceof|yield|await))$/
               let out = '', i = 0, prev = ''
-              const depth = []
+              const depth = [], parens = []
               const template = () => {
                 while (i < n) {
-                  if (src[i] === '\\') { i += 2; continue }
+                  if (src[i] === '\\') { i += src[i + 1] === '\r' && src[i + 2] === '\n' ? 3 : 2; continue }
                   if (src[i] === '`') { i++; out += '`'; prev = '`'; return true }
                   if (src[i] === '$' && src[i + 1] === '{') { i += 2; depth.push(0); out += '${'; prev = '{'; return true }
                   i++
@@ -92,7 +94,11 @@ jobs:
                 if (c === '/' && d === '*') { const e = src.indexOf('*/', i + 2); if (e < 0) return null; i = e + 2; out += ' '; continue }
                 if (c === "'" || c === '"') {
                   i++
-                  while (i < n && src[i] !== c) { if (src[i] === '\\') i++; else if (src[i] === '\n') return null; i++ }
+                  while (i < n && src[i] !== c) {
+                    if (src[i] === '\\') { i += src[i + 1] === '\r' && src[i + 2] === '\n' ? 3 : 2; continue }
+                    if (src[i] === '\n' || src[i] === '\r') return null
+                    i++
+                  }
                   if (i >= n) return null
                   i++; out += c + c; prev = c; continue
                 }
@@ -102,6 +108,8 @@ jobs:
                   depth[depth.length - 1]--
                 }
                 if (c === '{' && depth.length) depth[depth.length - 1]++
+                if (c === '(') parens.push(/\b(?:if|while|for|with)$/.test(prev))
+                if (c === ')') { const head = parens.pop(); out += c; i++; prev = head ? '(' : ')'; continue }
                 if (c === '/' && regexAfter.test(prev)) {
                   i++
                   let cls = false
@@ -149,6 +157,22 @@ jobs:
             const skips = async ref => {
               const files = await unitFiles(ref)
               return files === null ? null : total([...files, ...COUNTED.map(([p]) => p)], ref, SKIP)
+            }
+            // Second opinion for skips that does not depend on the lexer: whole-line // and /* */ comments removed,
+            // strings kept. The gate holds when either count grows, so a lexer mistake can hold a merge for the owner
+            // (for example a new test title containing "skip:") but can never let an added skip through.
+            const plain = src => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+            const plainSkips = async ref => {
+              const files = await unitFiles(ref)
+              if (files === null) return null
+              let n = 0
+              for (const path of [...files, ...COUNTED.map(([p]) => p)]) {
+                try {
+                  const f = (await github.rest.repos.getContent({ owner, repo, path, ref })).data
+                  n += (plain(Buffer.from(f.content, 'base64').toString('utf8')).match(SKIP) ?? []).length
+                } catch (e) { if (e.status !== 404) return null }
+              }
+              return n
             }
             const vetoes = async n => {
               const pr = (await github.rest.pulls.get({ owner, repo, pull_number: n })).data
@@ -209,6 +233,9 @@ jobs:
               const skipBefore = await skips(pr.base.ref), skipAfter = await skips(sha)
               if (skipBefore === null || skipAfter === null) why.push('could not read or analyse the tests to compare skipped tests')
               else if (skipAfter > skipBefore) why.push(`more skipped, todo or only tests than main (${skipAfter} > ${skipBefore})`)
+              const plainBefore = await plainSkips(pr.base.ref), plainAfter = await plainSkips(sha)
+              if (plainBefore === null || plainAfter === null) why.push('could not read the tests to compare skip markers')
+              else if (plainAfter > plainBefore && !(skipAfter > skipBefore)) why.push(`more skip, todo or only markers in the test sources than main (${plainAfter} > ${plainBefore}), possibly only in text such as a test title: owner check`)
 
               if (why.length) { core.info(`#${n}: not merging: ${why.join('; ')}`); continue }
 
