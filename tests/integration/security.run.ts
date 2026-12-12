@@ -1306,6 +1306,26 @@ await check('the general ledger cut-over runs once only', async () => {
     await setStatus('bill-payments', p.id, ops1, { status: 'failed', staffNote: 'Clean-up.' })
     assert.equal((await holdOf('withdrawal-requests', w.id)).status, 'released'); assert.equal((await holdOf('bill-payments', p.id)).status, 'released')
   })
+  await check('two staff deciding the same request at once: only one decision wins, and the hold matches it', async () => {
+    for (let round = 0; round < 3; round++) {
+      const w = await wd(ea.id, erin.id, 1_000)
+      const raced = await Promise.allSettled([setStatus('withdrawal-requests', w.id, ops1, { status: 'approved' }), setStatus('withdrawal-requests', w.id, ops2, { status: 'rejected', staffNote: 'Details did not match.' })])
+      assert.equal(raced.filter(r => r.status === 'fulfilled').length, 1, `round ${round}: exactly one decision`)
+      const doc = await payload.findByID({ collection: 'withdrawal-requests', id: w.id, overrideAccess: true, depth: 0 })
+      const hold = await holdOf('withdrawal-requests', w.id)
+      assert.equal(hold.status, doc.status === 'rejected' ? 'released' : 'active', `round ${round}: ${doc.status} with hold ${hold.status}`)
+      if (doc.status === 'approved') {
+        // Pay and reject at once: never both; money moves only if "paid" won.
+        const bal = await balance(ea.id as number)
+        const second = await Promise.allSettled([setStatus('withdrawal-requests', w.id, ops2, { status: 'paid' }), setStatus('withdrawal-requests', w.id, ops1, { status: 'rejected', staffNote: 'Stopped at the last minute.' })])
+        assert.equal(second.filter(r => r.status === 'fulfilled').length, 1)
+        const after = await payload.findByID({ collection: 'withdrawal-requests', id: w.id, overrideAccess: true, depth: 0 })
+        assert.equal(await balance(ea.id as number), after.status === 'paid' ? bal - 1_000 : bal)
+        assert.equal((await holdOf('withdrawal-requests', w.id)).status, after.status === 'paid' ? 'captured' : 'released')
+      }
+    }
+    await recOk()
+  })
   await check('rejecting a held withdrawal releases its funds and moves no money', async () => {
     const w = await wd(ea.id, erin.id, 7_000)
     const balBefore = await balance(ea.id as number), availBefore = await availableBalance(payload, undefined, ea.id)

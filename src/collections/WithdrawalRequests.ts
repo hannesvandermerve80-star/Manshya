@@ -1,6 +1,7 @@
 import { APIError, type CollectionConfig } from 'payload'
 import { hasRole, noField, ownerOrStaff, staffField } from './banking-access'
 import { postWithdrawal, releaseRequestHold } from '../lib/ledger'
+import { claimStatus } from '../lib/gl'
 
 /**
  * A customer asks to move money out; the amount is reserved (held) from that moment. One staff member approves it and
@@ -16,9 +17,13 @@ export const WithdrawalRequests: CollectionConfig = {
       if (!originalDoc || data.status === undefined || data.status === originalDoc.status) return data
       if (['paid', 'rejected'].includes(originalDoc.status)) throw new APIError('This request is already closed.', 409)
       // Two people are needed to pay out: one checks and approves, a different one releases the payment.
+      // Every decision is claimed at the database against the status that was read, so two staff members deciding
+      // the same request at once (approve and reject, or pay and reject) can never both win.
+      const stale = () => new APIError('This request was changed by someone else meanwhile. Reload it.', 409)
       if (data.status === 'approved') {
         if (originalDoc.status !== 'pending') throw new APIError('Only a pending request can be approved.', 409)
         data.approvedBy = req.user?.id; data.approvedAt = new Date().toISOString()
+        if (!(await claimStatus(req.payload, req, 'withdrawal_requests', originalDoc.id, 'pending', 'approved', { approved_by_id: req.user?.id ?? null, approved_at: data.approvedAt }))) throw stale()
         return data
       }
       if (data.status === 'paid') {
@@ -27,21 +32,24 @@ export const WithdrawalRequests: CollectionConfig = {
         if (!req.user || String(approver) === String(req.user.id)) throw new APIError('A different staff member must release this payment. You approved it, so you cannot also pay it.', 403)
         data.paidBy = req.user.id
         const accountId = typeof originalDoc.account === 'object' ? originalDoc.account.id : originalDoc.account
-        const entry = await postWithdrawal(req.payload, req, { accountId, amount: originalDoc.amount, reference: originalDoc.reference, payout: originalDoc.payoutMethod, holdId: idOf(originalDoc.hold) })
+        // The claim commits with the payout's posting: if another decision won meanwhile, no money moves.
+        const entry = await postWithdrawal(req.payload, req, { accountId, amount: originalDoc.amount, reference: originalDoc.reference, payout: originalDoc.payoutMethod, holdId: idOf(originalDoc.hold),
+          then: async (posted, request) => { if (!(await claimStatus(req.payload, request, 'withdrawal_requests', originalDoc.id, 'approved', 'paid', { paid_by_id: req.user!.id, transaction_id: posted.id }))) throw stale() } })
         data.transaction = entry.id
       }
       if (data.status === 'rejected') {
         const note = String(data.staffNote ?? originalDoc.staffNote ?? '').trim()
         if (!note) throw new APIError('Add a note for the customer explaining why the request was rejected.', 400)
         if (note.length > 500) throw new APIError('Keep the note to 500 characters.', 400)
+        if (!(await claimStatus(req.payload, req, 'withdrawal_requests', originalDoc.id, originalDoc.status, 'rejected', { staff_note: note }))) throw stale()
       }
       return data
     }],
     // The hold is released only after the rejection is saved: if the save fails, the funds stay reserved (the safe
-    // side) instead of being freed for a request that is still open. A release that fails is logged and the hold
-    // still expires on its own.
-    afterChange: [async ({ doc, previousDoc, operation, req }) => {
-      if (operation !== 'update' || doc.status !== 'rejected' || previousDoc?.status === 'rejected') return
+    // side) instead of being freed for a request that is still open. A release that fails is logged; saving the
+    // rejected request again (any edit, such as its note) retries it, and the hold still expires on its own.
+    afterChange: [async ({ doc, operation, req }) => {
+      if (operation !== 'update' || doc.status !== 'rejected') return
       try { await releaseRequestHold(req.payload, req, idOf(doc.hold)) }
       catch (error) { console.error('[holds] release after rejection failed:', doc.reference, error instanceof Error ? error.message : error) }
     }],
