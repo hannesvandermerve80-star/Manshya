@@ -32,6 +32,13 @@ export async function up({ db }: MigrateUpArgs): Promise<void> {
 
 export async function down({ db }: MigrateDownArgs): Promise<void> {
   await atomically(db, async () => {
+    // While card records exist the card release cannot be rolled back (its own migration refuses), so this index must
+    // not be removed first either: refuse here too, inside the same write transaction.
+    for (const table of ['holds', 'card_transactions']) {
+      const exists = (await db.all<{ n: number }>(sql`SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = ${table};`))[0]?.n > 0
+      const rows = exists ? (await db.all<{ n: number }>(sql.raw(`SELECT COUNT(*) AS n FROM \`${table}\`;`)))[0]?.n ?? 0 : 0
+      if (Number(rows) > 0) throw new Error(`Refusing to roll back: the ${table} table has ${rows} record(s). Roll forward with a fix instead.`)
+    }
     await db.run(sql`DROP INDEX IF EXISTS \`cards_processor_ref_idx\`;`)
     await db.run(sql`DROP INDEX IF EXISTS \`_cards_v_version_version_processor_ref_idx\`;`)
   })

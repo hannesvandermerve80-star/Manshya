@@ -75,6 +75,7 @@ export async function authorizeCardPayment(payload: Payload, input: AuthorizeInp
       const sameCard = existing.card ? String(idOf(existing.card)) === String(card?.id ?? '') : existing.declineReason === 'unknown_card'
       const same = existing.kind === 'purchase' && sameCard && existing.amount === input.amount && existing.currency === input.currency
         && existing.channel === input.channel && existing.merchantCountry === input.merchant.country && existing.merchantName === input.merchant.name.trim().slice(0, 120)
+        && (existing.merchantCategory ?? null) === (input.merchant.category ?? null)
       if (!same) throw new APIError('This network reference was already used for a different message.', 409)
       return outcome(existing)
     }

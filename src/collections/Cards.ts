@@ -13,10 +13,19 @@ export const Cards: CollectionConfig = {
   access: { create: () => false, read: ownerOrStaff, update: hasRole('operations'), delete: () => false },
   hooks: {
     beforeChange: [async ({ data, operation, originalDoc, req }) => {
+      // Every check that can reject this save runs before the token is claimed, so a rejected save leaves no token behind.
+      if (data.last4 !== undefined && data.last4 !== null && data.last4 !== '' && !/^\d{4}$/.test(String(data.last4))) throw new APIError('Enter the last 4 digits of the card.', 400)
+      if (data.expiry !== undefined && data.expiry !== null && data.expiry !== '' && !/^(0[1-9]|1[0-2])\/\d{2}$/.test(String(data.expiry))) throw new APIError('Enter the expiry as MM/YY.', 400)
+      if (operation === 'update' && originalDoc && req.user?.collection === 'admins') {
+        if (data.status === 'issued' && getCardProcessor() && !(data.processorRef ?? originalDoc.processorRef)) throw new APIError('Enter the card processor reference before marking the card as issued.', 400)
+        if (data.status === 'issued' && !((data.last4 ?? originalDoc.last4) && (data.expiry ?? originalDoc.expiry))) throw new APIError('Enter the last 4 digits and the expiry (MM/YY) before marking the card as issued.', 400)
+        if (data.status && !['issued', 'cancelled', 'blocked'].includes(data.status) && data.status !== originalDoc.status) throw new APIError('Staff can set issued, blocked or cancelled. Customers activate their own card.', 400)
+      }
       // The processor token is what card payments are authorised against: once set it can never move to another card
       // (or be changed), and no two cards may share it. Applies to every writer, staff or code.
       if (data.processorRef !== undefined) {
         const next = typeof data.processorRef === 'string' && data.processorRef.trim() ? data.processorRef.trim() : null
+        if (next && next.length > 80) throw new APIError('The card processor reference is too long.', 400)
         data.processorRef = next
         const updating = operation === 'update' && originalDoc?.id !== undefined
         const was = updating ? (originalDoc?.processorRef ?? null) : null
@@ -38,10 +47,6 @@ export const Cards: CollectionConfig = {
           }
         }
       }
-      if (operation !== 'update' || !originalDoc || req.user?.collection !== 'admins') return data
-      if (data.status === 'issued' && getCardProcessor() && !(data.processorRef ?? originalDoc.processorRef)) throw new APIError('Enter the card processor reference before marking the card as issued.', 400)
-      if (data.status === 'issued' && !((data.last4 ?? originalDoc.last4) && (data.expiry ?? originalDoc.expiry))) throw new APIError('Enter the last 4 digits and the expiry (MM/YY) before marking the card as issued.', 400)
-      if (data.status && !['issued', 'cancelled', 'blocked'].includes(data.status) && data.status !== originalDoc.status) throw new APIError('Staff can set issued, blocked or cancelled. Customers activate their own card.', 400)
       return data
     }],
   },

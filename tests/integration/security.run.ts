@@ -1117,6 +1117,13 @@ await check('the general ledger cut-over runs once only', async () => {
     await payload.update({ collection: 'cards', id: blankA.id, overrideAccess: true, data: { processorRef: `  tok_pad_${run}  ` } as never })
     assert.equal((await payload.findByID({ collection: 'cards', id: blankA.id, overrideAccess: true })).processorRef, `tok_pad_${run}`)
     await payload.update({ collection: 'cards', id: blankA.id, overrideAccess: true, data: { processorRef: ` tok_pad_${run} ` } as never })
+    // A staff issuing save that is rejected (no last 4 digits or expiry, or a malformed one) claims no token.
+    const issuing = await payload.create({ collection: 'cards', overrideAccess: true, data: { reference: `CRDI${run}`, owner: dave.id, account: da.id, status: 'requested' } as never })
+    await denied(payload.update({ collection: 'cards', id: issuing.id, ...asOps1(), data: { status: 'issued', processorRef: `tok_issue_${run}` } as never }))
+    await denied(payload.update({ collection: 'cards', id: issuing.id, ...asOps1(), data: { status: 'issued', processorRef: `tok_issue_${run}`, last4: '12', expiry: '12/30' } as never }))
+    assert.equal((await payload.findByID({ collection: 'cards', id: issuing.id, overrideAccess: true })).processorRef ?? null, null)
+    await payload.update({ collection: 'cards', id: issuing.id, ...asOps1(), data: { status: 'issued', processorRef: `tok_issue_fixed_${run}`, last4: '1234', expiry: '12/30' } as never })
+    assert.equal((await payload.findByID({ collection: 'cards', id: issuing.id, overrideAccess: true })).processorRef, `tok_issue_fixed_${run}`)
     // Two saves give one card different tokens at once: exactly one wins, and it is the one stored.
     const two = await Promise.allSettled([`tok_r1_${run}`, `tok_r2_${run}`].map(t => payload.update({ collection: 'cards', id: blankB.id, overrideAccess: true, data: { processorRef: t } as never })))
     assert.equal(two.filter(r => r.status === 'fulfilled').length, 1)
@@ -1131,7 +1138,7 @@ await check('the general ledger cut-over runs once only', async () => {
     const msg = { networkReference: ref(), cardToken: card.processorRef!, amount: 1_200, currency: 'ZMW', merchant: { name: 'Exact', country: 'ZM' }, channel: 'pos' as const, adapter: 'test' }
     assert.equal((await authorizeCardPayment(payload, msg)).approved, true)
     assert.deepEqual(await authorizeCardPayment(payload, msg), await authorizeCardPayment(payload, msg))
-    for (const change of [{ currency: 'USD' }, { channel: 'online' as const }, { merchant: { name: 'Exact', country: 'GB' } }, { merchant: { name: 'Other', country: 'ZM' } }]) {
+    for (const change of [{ currency: 'USD' }, { channel: 'online' as const }, { merchant: { name: 'Exact', country: 'GB' } }, { merchant: { name: 'Other', country: 'ZM' } }, { merchant: { name: 'Exact', country: 'ZM', category: '5999' } }]) {
       await assert.rejects(authorizeCardPayment(payload, { ...msg, ...change }), /already used for a different message/)
     }
     await reverseCardAuthorization(payload, { networkReference: msg.networkReference })
