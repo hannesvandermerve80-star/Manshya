@@ -76,8 +76,12 @@ jobs:
         run: |
           export PAYLOAD_SECRET="ci-test-$(openssl rand -hex 24)" CARD_NETWORK_WEBHOOK_SECRET="ci-sim-$(openssl rand -hex 24)"
           pnpm exec payload run tests/integration/seed-card.run.ts
+          # Next.js runs one dev server per project folder: stop the probe's server first.
+          pkill -f "next dev --port 3000" || true
+          for i in $(seq 1 30); do pgrep -f "next dev --port 3000" > /dev/null || break; sleep 1; done
           pnpm exec next dev --port 3300 > "$RUNNER_TEMP/next-card.log" 2>&1 &
-          for i in $(seq 1 90); do curl -s -o /dev/null http://localhost:3300/ && break; sleep 2; done
+          ready=0; for i in $(seq 1 90); do if curl -s -o /dev/null http://localhost:3300/; then ready=1; break; fi; sleep 2; done
+          if [ "$ready" != 1 ]; then echo "The card test server did not start."; exit 1; fi
           BASE=http://localhost:3300 node tests/integration/card.http.mjs
 
       - name: Server log (on failure)
