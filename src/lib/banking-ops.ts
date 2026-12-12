@@ -13,6 +13,7 @@ import { createHeldRequest, generateAccountNumber, heldAmountFor, isBankingLive,
 import { formatMoney, isValidAccountNumber, maskName, parseKwacha } from './money'
 import { COMMITMENT_PHRASE, COMMITMENT_TERMS_VERSION, commitmentFeeNgwee } from './commitment'
 import { billCategories } from '../collections/BillPayments'
+import { outflowRefusal } from './compliance'
 
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'private, no-store' } })
 const text = (value: unknown, max: number) => (typeof value === 'string' ? value.trim().slice(0, max) : '')
@@ -416,6 +417,8 @@ export async function handlePost(operation: string, request: Request, payload: P
     if (account.type === 'Savings') return json({ error: 'Cash codes use your everyday account. Move money out of savings first.' }, 409)
     // Funds reserved for pending payments cannot back a cash code: the code must be payable when presented.
     if (amount > (account.balance ?? 0) - await heldAmountFor(payload, user, account.id)) return json({ error: 'Insufficient funds.', errors: { amount: 'More than your available balance.' } }, 409)
+    const refusal = await outflowRefusal(payload, undefined, user.id, amount)
+    if (refusal) return json({ error: refusal.message, errors: { amount: refusal.message } }, 403)
     const now = new Date().toISOString()
     const open = await payload.count({ collection: 'cash-out-codes', overrideAccess: true, where: { and: [{ account: { equals: account.id } }, { status: { equals: 'ready' } }, { expiresAt: { greater_than: now } }] } })
     if (open.totalDocs >= 2) return json({ error: 'You already have 2 cash codes waiting. Use or cancel one first.' }, 409)

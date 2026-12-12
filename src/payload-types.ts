@@ -183,6 +183,9 @@ export interface Config {
     holds: Hold;
     'card-transactions': CardTransaction;
     'gateway-messages': GatewayMessage;
+    'sanctions-entries': SanctionsEntry;
+    'screening-hits': ScreeningHit;
+    'compliance-log': ComplianceLog;
     leaders: Leader;
     'whatsapp-sessions': WhatsappSession;
     'push-subscriptions': PushSubscription;
@@ -230,6 +233,9 @@ export interface Config {
     holds: HoldsSelect<false> | HoldsSelect<true>;
     'card-transactions': CardTransactionsSelect<false> | CardTransactionsSelect<true>;
     'gateway-messages': GatewayMessagesSelect<false> | GatewayMessagesSelect<true>;
+    'sanctions-entries': SanctionsEntriesSelect<false> | SanctionsEntriesSelect<true>;
+    'screening-hits': ScreeningHitsSelect<false> | ScreeningHitsSelect<true>;
+    'compliance-log': ComplianceLogSelect<false> | ComplianceLogSelect<true>;
     leaders: LeadersSelect<false> | LeadersSelect<true>;
     'whatsapp-sessions': WhatsappSessionsSelect<false> | WhatsappSessionsSelect<true>;
     'push-subscriptions': PushSubscriptionsSelect<false> | PushSubscriptionsSelect<true>;
@@ -372,6 +378,12 @@ export interface Admin {
  */
 export interface User {
   id: number;
+  /**
+   * Verification level: sets the customer's per-payment and daily outflow limits. Compliance only.
+   */
+  kycLevel?: ('basic' | 'standard' | 'enhanced') | null;
+  kycReviewedBy?: (number | null) | Admin;
+  kycReviewedAt?: string | null;
   name: string;
   emailVerifiedAt?: string | null;
   phoneVerifiedAt?: string | null;
@@ -1657,6 +1669,121 @@ export interface GatewayMessage {
   createdAt: string;
 }
 /**
+ * Names customers are screened against. Changes screen every customer again.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "sanctions-entries".
+ */
+export interface SanctionsEntry {
+  id: number;
+  name: string;
+  /**
+   * Other spellings or names, one per line.
+   */
+  aliases?: string | null;
+  /**
+   * Which published list, and its reference for this entry.
+   */
+  listSource: string;
+  /**
+   * Inactive entries are not screened against.
+   */
+  active?: boolean | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * Possible sanctions matches. Outflows are blocked while a hit is open.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "screening-hits".
+ */
+export interface ScreeningHit {
+  id: number;
+  user: number | User;
+  entry: number | SanctionsEntry;
+  screenedName: string;
+  listedName: string;
+  status: 'open' | 'cleared' | 'confirmed';
+  /**
+   * Required to decide: what you checked (date of birth, nationality, documents...).
+   */
+  decisionNote?: string | null;
+  decidedBy?: (number | null) | Admin;
+  decidedAt?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * Written automatically. Read only.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "compliance-log".
+ */
+export interface ComplianceLog {
+  id: number;
+  kind: 'kyc-level' | 'screening-hit' | 'hit-decision' | 'list-change';
+  user?: (number | null) | User;
+  staff?: (number | null) | Admin;
+  detail: string;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
  * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "leaders".
  */
@@ -2244,7 +2371,7 @@ export interface Adjustment {
  */
 export interface RiskFlag {
   id: number;
-  rule: 'large-transfer' | 'rapid-transfers' | 'large-withdrawal' | 'new-beneficiary-large-payment';
+  rule: 'large-transfer' | 'rapid-transfers' | 'large-withdrawal' | 'new-beneficiary-large-payment' | 'structuring';
   account: number | Account;
   detail?: string | null;
   transactionReference?: string | null;
@@ -2603,6 +2730,18 @@ export interface PayloadLockedDocument {
         value: number | GatewayMessage;
       } | null)
     | ({
+        relationTo: 'sanctions-entries';
+        value: number | SanctionsEntry;
+      } | null)
+    | ({
+        relationTo: 'screening-hits';
+        value: number | ScreeningHit;
+      } | null)
+    | ({
+        relationTo: 'compliance-log';
+        value: number | ComplianceLog;
+      } | null)
+    | ({
         relationTo: 'leaders';
         value: number | Leader;
       } | null)
@@ -2839,6 +2978,9 @@ export interface TagsSelect<T extends boolean = true> {
  * via the `definition` "users_select".
  */
 export interface UsersSelect<T extends boolean = true> {
+  kycLevel?: T;
+  kycReviewedBy?: T;
+  kycReviewedAt?: T;
   name?: T;
   emailVerifiedAt?: T;
   phoneVerifiedAt?: T;
@@ -3394,6 +3536,52 @@ export interface GatewayMessagesSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "sanctions-entries_select".
+ */
+export interface SanctionsEntriesSelect<T extends boolean = true> {
+  name?: T;
+  aliases?: T;
+  listSource?: T;
+  active?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "screening-hits_select".
+ */
+export interface ScreeningHitsSelect<T extends boolean = true> {
+  user?: T;
+  entry?: T;
+  screenedName?: T;
+  listedName?: T;
+  status?: T;
+  decisionNote?: T;
+  decidedBy?: T;
+  decidedAt?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "compliance-log_select".
+ */
+export interface ComplianceLogSelect<T extends boolean = true> {
+  kind?: T;
+  user?: T;
+  staff?: T;
+  detail?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "leaders_select".
  */
 export interface LeadersSelect<T extends boolean = true> {
@@ -3887,6 +4075,9 @@ export interface CollectionQueryWidget {
       | 'holds'
       | 'card-transactions'
       | 'gateway-messages'
+      | 'sanctions-entries'
+      | 'screening-hits'
+      | 'compliance-log'
       | 'leaders'
       | 'vacancies'
       | 'job-applications'
@@ -3946,6 +4137,9 @@ export interface ActivityWidget {
           | 'holds'
           | 'card-transactions'
           | 'gateway-messages'
+          | 'sanctions-entries'
+          | 'screening-hits'
+          | 'compliance-log'
           | 'leaders'
           | 'vacancies'
           | 'job-applications'

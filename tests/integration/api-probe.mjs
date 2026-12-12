@@ -15,7 +15,7 @@ const privateCollections = [
   'commitment-fees', 'otp-challenges', 'risk-flags', 'whatsapp-sessions', 'push-subscriptions',
   'job-applications', 'job-application-documents', 'support-requests', 'careers-audit', 'vacancies',
   'folders', 'tags', 'gl-accounts', 'journal-entries', 'atm-cash-events', 'holds', 'card-transactions',
-  'gateway-messages',
+  'gateway-messages', 'sanctions-entries', 'screening-hits', 'compliance-log',
 ]
 // Public by design: site images and published leadership profiles.
 const publicCollections = ['media', 'leaders']
@@ -151,6 +151,15 @@ await check('the payment gateway report shows nothing to an anonymous visitor', 
   expect(r.status === 200, `expected 200 with a sign-in message, got ${r.status}`)
   expect(/Sign in to the/.test(r.text), 'expected the sign-in message')
   expect(!/Money received and credited|All checks pass|Attention needed/.test(r.text), 'gateway figures shown to an anonymous visitor')
+})
+
+await check('the compliance page and audit export show nothing to an anonymous visitor', async () => {
+  const page = await call('/staff/reports/compliance')
+  expect(page.status === 200 && /Sign in to the/.test(page.text), `expected the sign-in message, got ${page.status}`)
+  expect(!/Open sanctions matches|KYC levels|Recent compliance events/.test(page.text), 'compliance figures shown to an anonymous visitor')
+  const csv = await call('/staff/reports/compliance/export')
+  expect(csv.status === 403, `expected 403 for the export, got ${csv.status}`)
+  expect(!/compliance-log|screening-hit|risk-flag/.test(csv.text), 'compliance records exported to an anonymous visitor')
 })
 
 // Without an origin the cross-site request check must refuse it first.

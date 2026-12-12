@@ -4,6 +4,7 @@ import { formatMoney, isValidAccountNumber, luhnCheckDigit, maskName } from './m
 import { addNotification, ownerId as idOf } from './alerts'
 import { inSqliteTransaction, ledgerTransactionsReady } from './db-transactions'
 import { cassetteValueNgwee, compareAndSetBalance, depositAccountFor, ensureChart, reconcile, settlementAccountFor, trialBalance, writeJournal, type GlCode, type JournalLine } from './gl'
+import { looksLikeStructuring, requireOutflowAllowed } from './compliance'
 export { cashAccountOfPosting } from './gl'
 export { maskName }
 
@@ -273,9 +274,15 @@ export async function postDeposit(payload: Payload, req: Partial<PayloadRequest>
 export async function postWithdrawal(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; reference: string; payout: string; cassette?: CassetteChange; holdId?: number | string | null; then?: (entry: Awaited<ReturnType<typeof post>>, req: Partial<PayloadRequest>) => Promise<unknown> }) {
   requireBankingLive()
   requirePayoutsOpen()
-  return inLedgerTransaction(payload, req, async request => { const entry = await post(payload, request, {
+  return inLedgerTransaction(payload, req, async request => {
+    const captureHold = await capturableHold(payload, request, input.holdId, input.accountId, input.amount)
+    // The customer's current compliance position applies when money leaves (staff payouts, cash codes, ATM cash), not
+    // only when it was requested: an open sanctions match or a lowered KYC level since then stops the payout. The
+    // request's own reservation is not counted twice.
+    await payoutAllowed(payload, request, input.accountId, input.amount, captureHold)
+    const entry = await post(payload, request, {
     accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'withdrawal', contra: settlementAccountFor(input.payout), cassette: input.cassette,
-    captureHold: await capturableHold(payload, request, input.holdId, input.accountId, input.amount),
+    captureHold,
     narrative: `Withdrawal ${input.reference} to ${input.payout}`, groupId: randomUUID(), reference: `WDR-${input.reference}`,
   })
     // The machine's own record of the operation commits with the money, so a count can always see an open payout.
@@ -289,9 +296,11 @@ export async function postPayment(payload: Payload, req: Partial<PayloadRequest>
   requireBankingLive()
   requirePayoutsOpen()
   return inLedgerTransaction(payload, req, async request => {
+    const captureHold = await capturableHold(payload, request, input.holdId, input.accountId, input.amount)
+    await payoutAllowed(payload, request, input.accountId, input.amount, captureHold)
     const entry = await post(payload, request, {
       accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'payment', contra: '1030', narrative: input.narrative, groupId: randomUUID(), reference: `PAY-${input.reference}`,
-      captureHold: await capturableHold(payload, request, input.holdId, input.accountId, input.amount),
+      captureHold,
     })
     if (input.then) await input.then(entry, request)
     return entry
@@ -314,6 +323,12 @@ async function capturableHold(payload: Payload, req: Partial<PayloadRequest>, ho
   return String(holdAccount) === String(accountId) ? hold.id : undefined
 }
 
+/** Compliance at payout: the account owner's KYC limits and screening, excluding the reservation being spent. */
+async function payoutAllowed(payload: Payload, req: Partial<PayloadRequest>, accountId: number | string, amount: number, capturedHold: number | string | undefined) {
+  const account = await payload.findByID({ collection: 'accounts', id: accountId, req: req as PayloadRequest, depth: 0, overrideAccess: true })
+  await requireOutflowAllowed(payload, req, typeof account.owner === 'object' ? account.owner.id : account.owner, amount, capturedHold)
+}
+
 /** How long a customer's withdrawal or bill payment request keeps its funds reserved while it waits for staff. */
 export const requestHoldDays = () => { const n = Number(process.env.REQUEST_HOLD_DAYS); return Number.isInteger(n) && n >= 1 && n <= 90 ? n : 30 }
 
@@ -325,6 +340,11 @@ export const requestHoldDays = () => { const n = Number(process.env.REQUEST_HOLD
 export async function createHeldRequest<C extends 'withdrawal-requests' | 'bill-payments'>(payload: Payload, input: { collection: C; accountId: number | string; amount: number; reference: string; data: Record<string, unknown> }) {
   requireBankingLive()
   return inLedgerTransaction(payload, undefined, async req => {
+    const ownerId = input.data.owner as number | string
+    // KYC level limits and open compliance checks, decided in the same transaction as the reservation.
+    await requireOutflowAllowed(payload, req, ownerId, input.amount)
+    const structuring = await looksLikeStructuring(payload, req, ownerId, input.amount, riskLimits().largeAmount)
+    if (structuring) await raiseFlag(payload, req, input.accountId, 'structuring', `Several payments out today just under ${formatMoney(riskLimits().largeAmount)}; latest ${formatMoney(input.amount)} (${input.reference})`, input.reference)
     const hold = await placeHold(payload, req, { accountId: input.accountId, amount: input.amount, sourceReference: input.reference, expiresAt: new Date(Date.now() + requestHoldDays() * 86_400_000), source: input.collection === 'withdrawal-requests' ? 'withdrawal' : 'bill-payment' })
     return payload.create({ collection: input.collection, req: req as PayloadRequest, depth: 0, overrideAccess: true, data: { ...input.data, reference: input.reference, account: input.accountId, amount: input.amount, hold: hold.id, status: 'pending' } as never })
   })
@@ -445,7 +465,7 @@ async function mirrorOfPosting(payload: Payload, req: Partial<PayloadRequest>, r
 }
 
 /** Open a flag for staff when activity looks unusual. Never blocks the customer by itself. */
-export async function raiseFlag(payload: Payload, req: Partial<PayloadRequest>, accountId: number | string, rule: 'large-transfer' | 'rapid-transfers' | 'large-withdrawal', detail: string, transactionReference?: string) {
+export async function raiseFlag(payload: Payload, req: Partial<PayloadRequest>, accountId: number | string, rule: 'large-transfer' | 'rapid-transfers' | 'large-withdrawal' | 'structuring', detail: string, transactionReference?: string) {
   try { await payload.create({ collection: 'risk-flags', req, depth: 0, overrideAccess: true, data: { rule, account: accountId as number, detail, transactionReference, status: 'open' } }) }
   catch (error) { console.error('[risk] flag not saved:', error instanceof Error ? error.message : error) }
 }
@@ -492,6 +512,10 @@ export async function postTransfer(payload: Payload, input: { fromAccountNumber:
     const today = await payload.find({ collection: 'transactions', req, depth: 0, limit: 500, pagination: false, overrideAccess: true, where: { and: [{ account: { equals: from.id } }, { type: { equals: 'transfer-out' } }, { createdAt: { greater_than_equal: startOfDay.toISOString() } }] } })
     const sent = today.docs.reduce((sum, row) => sum + row.amount, 0)
     if (sent + amount > max.perDay) throw new APIError(`This would exceed your daily transfer limit of ${formatMoney(max.perDay)}.`, 409)
+    // KYC level limits and open compliance checks apply to money leaving the customer (not to own-account moves).
+    await requireOutflowAllowed(payload, req, ownerId, amount)
+    const risk = riskLimits()
+    const structuring = await looksLikeStructuring(payload, req, ownerId, amount, risk.largeAmount)
     const cool = coolingOff()
     if (amount > cool.newRecipientLimit) {
       const paidBefore = await payload.count({ collection: 'transactions', req, overrideAccess: true, where: { and: [{ account: { equals: from.id } }, { type: { equals: 'transfer-out' } }, { counterpartyAccount: { equals: to.accountNumber } }] } })
@@ -502,7 +526,7 @@ export async function postTransfer(payload: Payload, input: { fromAccountNumber:
     }
     const out = await post(payload, req, { accountId: from.id, direction: 'debit', amount, type: 'transfer-out', contra: '1950', groupId, reference: `TRF-${idempotencyKey}-OUT`, narrative: clean ? `Transfer to ${to.accountNumber}: ${clean}` : `Transfer to ${to.accountNumber}`, counterpartyAccount: to.accountNumber, counterpartyName: maskName(toOwner?.name) })
     await post(payload, req, { accountId: to.id, direction: 'credit', amount, type: 'transfer-in', contra: '1950', groupId, reference: `TRF-${idempotencyKey}-IN`, narrative: clean ? `Transfer from ${from.accountNumber}: ${clean}` : `Transfer from ${from.accountNumber}`, counterpartyAccount: from.accountNumber, counterpartyName: maskName(fromOwner?.name) })
-    const risk = riskLimits()
+    if (structuring) await raiseFlag(payload, req, from.id, 'structuring', `Several transfers today just under ${formatMoney(risk.largeAmount)}; latest ${formatMoney(amount)} to ${to.accountNumber}`, out.reference)
     if (amount >= risk.largeAmount) await raiseFlag(payload, req, from.id, 'large-transfer', `${formatMoney(amount)} sent to ${to.accountNumber}`, out.reference)
     if (today.docs.length + 1 >= risk.burstCount) await raiseFlag(payload, req, from.id, 'rapid-transfers', `${today.docs.length + 1} transfers sent today from ${from.accountNumber}`, out.reference)
     return { transaction: out, repeated: false, own: false, counterparty: { ownerId: idOf(to.owner), accountNumber: to.accountNumber } }
