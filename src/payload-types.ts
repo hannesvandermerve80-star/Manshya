@@ -1547,6 +1547,10 @@ export interface CardTransaction {
   channel?: ('pos' | 'contactless' | 'online' | 'atm') | null;
   status: 'authorized' | 'declined' | 'captured' | 'reversed' | 'refunded';
   declineReason?: string | null;
+  /**
+   * SHA-256 fingerprint of the processor token the message named (the token itself is not stored here). Lets a retry be matched to its original message even when the token named no card.
+   */
+  cardTokenHash?: string | null;
   hold?: (number | null) | Hold;
   /**
    * Refunds only: the purchase being refunded.
@@ -3271,6 +3275,7 @@ export interface CardTransactionsSelect<T extends boolean = true> {
   channel?: T;
   status?: T;
   declineReason?: T;
+  cardTokenHash?: T;
   hold?: T;
   originalReference?: T;
   ledgerReference?: T;

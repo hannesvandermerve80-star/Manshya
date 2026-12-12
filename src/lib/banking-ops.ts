@@ -457,7 +457,7 @@ export async function handlePost(operation: string, request: Request, payload: P
       await set({ status: 'active' }, 'Card activated', `Your card ending ${card.last4} is active.`)
     } else if (action === 'block') {
       if (card.status !== 'active') return json({ error: 'Only an active card can be blocked.' }, 409)
-      await set({ status: 'blocked' }, 'Card blocked', `Your card ending ${card.last4} is blocked. No payments will go through.`, true)
+      await set({ status: 'blocked' }, 'Card blocked', `Your card ending ${card.last4} is blocked. New card payments will be refused. A payment you made before blocking it may still complete.`, true)
     } else if (action === 'unblock') {
       if (card.status !== 'blocked') return json({ error: 'This card is not blocked.' }, 409)
       await confirm(user, body)

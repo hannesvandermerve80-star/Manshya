@@ -21,8 +21,13 @@ async function atomically(db: Db, statements: () => Promise<void>) {
 
 export async function up({ db }: MigrateUpArgs): Promise<void> {
   await atomically(db, async () => {
-    await db.run(sql`UPDATE \`cards\` SET \`processor_ref\` = NULL WHERE TRIM(\`processor_ref\`) = '';`)
-    await db.run(sql`UPDATE \`cards\` SET \`processor_ref\` = TRIM(\`processor_ref\`) WHERE \`processor_ref\` <> TRIM(\`processor_ref\`);`)
+    // Same whitespace rules as the card hook (JavaScript trim: spaces, tabs, line breaks and Unicode spaces), so a stored
+    // token always equals what a later save of the same token produces.
+    const tokens = await db.all<{ id: number; processor_ref: string }>(sql`SELECT \`id\`, \`processor_ref\` FROM \`cards\` WHERE \`processor_ref\` IS NOT NULL;`)
+    for (const t of tokens) {
+      const clean = t.processor_ref.trim()
+      if (clean !== t.processor_ref) await db.run(sql`UPDATE \`cards\` SET \`processor_ref\` = ${clean || null} WHERE \`id\` = ${t.id};`)
+    }
     const dupes = await db.all<{ processor_ref: string; n: number }>(sql`SELECT \`processor_ref\`, COUNT(*) AS n FROM \`cards\` WHERE \`processor_ref\` IS NOT NULL GROUP BY \`processor_ref\` HAVING COUNT(*) > 1;`)
     if (dupes.length) throw new Error(`Cards share a processor reference (${dupes.length} reference(s)). Correct them with the card processor, then run the migration again.`)
     await db.run(sql`CREATE UNIQUE INDEX IF NOT EXISTS \`cards_processor_ref_idx\` ON \`cards\` (\`processor_ref\`);`)

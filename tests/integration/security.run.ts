@@ -1069,9 +1069,15 @@ await check('the general ledger cut-over runs once only', async () => {
     const holdId = typeof tx.hold === 'object' ? tx.hold!.id : tx.hold!
     await payload.update({ collection: 'holds', id: holdId, overrideAccess: true, data: { expiresAt: new Date(Date.now() - 1000).toISOString() } as never })
     assert.equal(await heldAmount(payload, undefined, ca.id), 0)
+    // A retried authorisation reports the expiry rather than "authorized".
+    const replay = await authorizeCardPayment(payload, { networkReference: r.networkReference, cardToken: card.processorRef!, amount: 5_000, currency: 'ZMW', merchant: { name: 'Shoprite Manda Hill', category: '5411', country: 'ZM' }, channel: 'pos', adapter: 'test' })
+    assert.equal(replay.approved, true); assert.equal(replay.status, 'expired')
     const bal = await balance(ca.id as number)
     const late = await captureCardPayment(payload, { networkReference: r.networkReference, amount: 5_000 })
     assert.equal(late.captured, false); assert.equal((late as { code?: string }).code, 'authorization_expired')
+    // An identical late-capture retry replays the same outcome.
+    const lateAgain = await captureCardPayment(payload, { networkReference: r.networkReference, amount: 5_000 })
+    assert.equal(lateAgain.captured, false); assert.equal((lateAgain as { code?: string }).code, 'authorization_expired')
     assert.equal(await balance(ca.id as number), bal)
     assert.equal((await payload.findByID({ collection: 'holds', id: holdId, overrideAccess: true })).status, 'expired')
     assert.equal((await payload.findByID({ collection: 'card-transactions', id: tx.id, overrideAccess: true })).status, 'reversed')
@@ -1145,6 +1151,8 @@ await check('the general ledger cut-over runs once only', async () => {
     // An unknown-card decline replays as the same decline even after the token is bound to a card.
     const unknown = { ...msg, networkReference: ref(), cardToken: `tok_later_${run}` }
     assert.equal((await authorizeCardPayment(payload, unknown)).code, 'unknown_card')
+    // ...but another unknown token reusing that reference is a different message.
+    await assert.rejects(authorizeCardPayment(payload, { ...unknown, cardToken: `tok_other_${run}` }), /already used for a different message/)
     const late = await payload.create({ collection: 'cards', overrideAccess: true, data: { reference: `CRDL${run}`, owner: dave.id, account: da.id, status: 'active', processorRef: `tok_later_${run}` } as never })
     assert.equal((await authorizeCardPayment(payload, unknown)).code, 'unknown_card')
     assert.ok(late.id)
@@ -1154,6 +1162,7 @@ await check('the general ledger cut-over runs once only', async () => {
     const good = { networkReference: 'NETREF-0001', cardToken: 'tok_abcdef', amount: 100, currency: 'ZMW', merchant: { name: 'M', country: 'ZM', category: '5411' }, channel: 'pos' as const, adapter: 'x' }
     assert.equal(validAuthorize(good), true)
     assert.equal(validAuthorize({ ...good, merchant: { ...good.merchant, category: 5411 as never } }), false)
+    assert.equal(validAuthorize({ ...good, channel: ['online'] as never }), false)
     const blank = await payload.create({ collection: 'cards', overrideAccess: true, data: { reference: `CRDE${run}`, owner: dave.id, account: da.id, status: 'requested' } as never })
     await Promise.allSettled([
       payload.update({ collection: 'cards', id: blank.id, overrideAccess: true, data: { processorRef: `tok_keep_${run}` } as never }),

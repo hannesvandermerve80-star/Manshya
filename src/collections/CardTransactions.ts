@@ -30,6 +30,7 @@ export const CardTransactions: CollectionConfig = {
       { label: 'Refunded', value: 'refunded' },
     ] },
     { name: 'declineReason', access: { create: noField, update: noField }, type: 'text', maxLength: 60 },
+    { name: 'cardTokenHash', access: { create: noField, update: noField }, type: 'text', maxLength: 64, admin: { readOnly: true, description: 'SHA-256 fingerprint of the processor token the message named (the token itself is not stored here). Lets a retry be matched to its original message even when the token named no card.' } },
     { name: 'hold', access: { create: noField, update: noField }, type: 'relationship', relationTo: 'holds' },
     { name: 'originalReference', access: { create: noField, update: noField }, type: 'text', index: true, admin: { description: 'Refunds only: the purchase being refunded.' } },
     { name: 'ledgerReference', access: { create: noField, update: noField }, type: 'text', index: true },

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { APIError, type Payload, type PayloadRequest } from 'payload'
 import { startOfLusakaDay } from './atm'
 import { inLedgerTransaction, limits, payoutsPaused, placeHold, postCardEntry, releaseHold, requireBankingLive } from './ledger'
@@ -27,6 +27,7 @@ export const declineCodes = [
   'online_disabled', 'contactless_disabled', 'international_disabled', 'daily_limit', 'insufficient_funds', 'service_paused',
 ] as const
 
+const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex')
 const holdDays = () => Math.min(Math.max(Number(process.env.CARD_HOLD_DAYS || 7), 1), 30)
 const idOf = (v: unknown) => (v && typeof v === 'object' ? (v as { id: number | string }).id : (v as number | string))
 // `approved` and `code` are the first decision, which never changes; `status` is where the payment stands now (for
@@ -38,7 +39,7 @@ async function findTx(payload: Payload, req: Partial<PayloadRequest>, networkRef
   return (await payload.find({ collection: 'card-transactions', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { networkReference: { equals: networkReference } } })).docs[0]
 }
 
-/** Card purchases already authorised or captured today (Lusaka time), for the daily card limit. */
+/** Card purchases authorised today (Lusaka time; counted by the day of authorisation), for the daily card limit. */
 async function spentToday(payload: Payload, req: Partial<PayloadRequest>, cardId: number | string) {
   let total = 0
   for (let page = 1; ; page++) {
@@ -58,7 +59,7 @@ export function validAuthorize(input: Partial<AuthorizeInput>): input is Authori
     && !!input.merchant && typeof input.merchant.name === 'string' && input.merchant.name.trim().length > 0
     && typeof input.merchant.country === 'string' && /^[A-Z]{2}$/.test(input.merchant.country)
     && (input.merchant.category === undefined || (typeof input.merchant.category === 'string' && /^\d{4}$/.test(input.merchant.category)))
-    && ['pos', 'contactless', 'online', 'atm'].includes(String(input.channel))
+    && typeof input.channel === 'string' && ['pos', 'contactless', 'online', 'atm'].includes(input.channel)
 }
 
 /** Approve (placing a hold) or decline a purchase. A repeated network reference returns the first answer. */
@@ -74,17 +75,23 @@ export async function authorizeCardPayment(payload: Payload, input: AuthorizeInp
     if (existing) {
       // Same card (an unknown-card decline has none, and replays even if the token was bound since), amount, currency,
       // channel and merchant. Anything else reusing the reference is a different message.
-      const sameCard = existing.card ? String(idOf(existing.card)) === String(card?.id ?? '') : existing.declineReason === 'unknown_card'
+      // The same token as the first message (by fingerprint), so an unknown-card decline also stays tied to its token.
+      const sameCard = existing.cardTokenHash ? existing.cardTokenHash === tokenHash(input.cardToken) : String(idOf(existing.card) ?? '') === String(card?.id ?? '')
       const same = existing.kind === 'purchase' && sameCard && existing.amount === input.amount && existing.currency === input.currency
         && existing.channel === input.channel && existing.merchantCountry === input.merchant.country && existing.merchantName === input.merchant.name.trim().slice(0, 120)
         && (existing.merchantCategory ?? null) === (input.merchant.category ?? null)
       if (!same) throw new APIError('This network reference was already used for a different message.', 409)
+      // An approval whose hold has since expired no longer holds funds: say so instead of "authorized".
+      if (existing.status === 'authorized' && existing.hold) {
+        const hold = await payload.findByID({ collection: 'holds', id: idOf(existing.hold), req: r, depth: 0, overrideAccess: true })
+        if (hold.status !== 'active' || new Date(hold.expiresAt) <= new Date()) return { ...outcome(existing), status: 'expired' }
+      }
       return outcome(existing)
     }
     const base = {
       networkReference: input.networkReference, kind: 'purchase' as const, amount: input.amount, currency: input.currency,
       merchantName: input.merchant.name.trim().slice(0, 120), merchantCategory: input.merchant.category, merchantCountry: input.merchant.country,
-      channel: input.channel, adapter: input.adapter, card: card?.id, account: card ? idOf(card.account) : undefined, owner: card ? idOf(card.owner) : undefined,
+      channel: input.channel, adapter: input.adapter, cardTokenHash: tokenHash(input.cardToken), card: card?.id, account: card ? idOf(card.account) : undefined, owner: card ? idOf(card.owner) : undefined,
     }
     const decline = async (code: (typeof declineCodes)[number]) =>
       outcome(await payload.create({ collection: 'card-transactions', req: r, depth: 0, overrideAccess: true, data: { ...base, status: 'declined', declineReason: code } as never }))
@@ -126,6 +133,8 @@ export async function captureCardPayment(payload: Payload, input: { networkRefer
       if (tx.capturedAmount === input.amount) return { captured: true, networkReference: tx.networkReference, ledgerReference: tx.ledgerReference }
       throw new APIError('This card payment has already been captured.', 409)
     }
+    // A capture that already failed because the authorisation had expired replays that outcome.
+    if (tx.status === 'reversed' && tx.declineReason === 'authorization_expired') return { captured: false, code: 'authorization_expired', networkReference: tx.networkReference }
     if (tx.status !== 'authorized') throw new APIError(`This card authorisation is ${tx.status}: it cannot be captured.`, 409)
     if (input.amount > tx.amount) throw new APIError('A capture cannot be more than the amount authorised.', 409)
     const hold = await payload.findByID({ collection: 'holds', id: idOf(tx.hold), req: r, depth: 0, overrideAccess: true })
