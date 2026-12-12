@@ -956,10 +956,6 @@ export interface CashOutCode {
   codeHash: string;
   expiresAt: string;
   status?: ('ready' | 'collected' | 'cancelled') | null;
-  /**
-   * Type the code the customer reads out, then set the status to collected. It is checked and never saved.
-   */
-  presentedCode?: string | null;
   collectedAt?: string | null;
   transaction?: (number | null) | Transaction;
   createdBy?:
@@ -3164,7 +3160,6 @@ export interface CashOutCodesSelect<T extends boolean = true> {
   codeHash?: T;
   expiresAt?: T;
   status?: T;
-  presentedCode?: T;
   collectedAt?: T;
   transaction?: T;
   createdBy?: T;

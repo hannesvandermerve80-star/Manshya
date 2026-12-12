@@ -177,8 +177,8 @@ await check('the teller page shows nothing to an anonymous visitor, and teller a
 await check('the staff queue shows nothing to an anonymous visitor, and staff decisions are refused', async () => {
   const page = await call('/staff/queue')
   expect(page.status === 200 && /Sign in to the/.test(page.text), `expected the sign-in message, got ${page.status}`)
-  expect(!/Withdrawal requests|Possible sanctions matches|Change a KYC level/.test(page.text), 'queue content shown to an anonymous visitor')
-  for (const op of ['request', 'match', 'kyc']) {
+  expect(!/Withdrawal requests|Possible sanctions matches|Change a KYC level|Loan applications|Adjustments/.test(page.text), 'queue content shown to an anonymous visitor')
+  for (const op of ['request', 'match', 'kyc', 'adjustment', 'adjustment-decision', 'loan', 'deposit', 'cash-code']) {
     const r = await call(`/staff/queue/${op}`, { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify({ collection: 'withdrawal-requests', id: '1', decision: 'approve', email: 'x@test.local', level: 'enhanced', note: 'probe probe probe' }) })
     expect(r.status === 401 && /Sign in as staff/.test(r.body?.error ?? ''), `POST /staff/queue/${op}: expected 401 sign-in refusal, got ${r.status}: ${r.text.slice(0, 120)}`)
     expect(!r.body || r.body.ok !== true, `POST /staff/queue/${op} succeeded anonymously`)

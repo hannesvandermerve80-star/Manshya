@@ -13,7 +13,7 @@ export function TellerAction({ operation, fields, label, extra, base = '/staff/t
     start(async () => {
       const res = await fetch(`${base}/${operation}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...extra, ...data }) })
       const body = await res.json().catch(() => ({}))
-      setMessage(res.ok ? { ok: true, text: body.status === 'pending-approval' ? `Recorded ${body.reference}: waiting for a second person to approve.` : 'Done.' } : { ok: false, text: body.error ?? 'Something went wrong.' })
+      setMessage(res.ok ? { ok: true, text: body.status === 'pending-approval' ? `Recorded${body.reference ? ` ${body.reference}` : ''}: waiting for a second person to approve.` : 'Done.' } : { ok: false, text: body.error ?? 'Something went wrong.' })
       if (res.ok) router.refresh()
     })
   }}>

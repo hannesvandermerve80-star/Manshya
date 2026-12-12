@@ -1,4 +1,5 @@
 import { getPayload, APIError, type Payload, type PayloadRequest } from 'payload'
+import { collectCashCode } from '@/lib/staff-money'
 import config from '@payload-config'
 import { randomUUID } from 'node:crypto'
 import type { Atm, Account } from '@/payload-types'
@@ -124,7 +125,7 @@ export async function POST(request: Request, context: { params: Promise<{ operat
       const reference = ref()
       // The authorised record commits with the debit and the notes (same as a withdrawal), so the payout can always be settled.
       const atmRecord = (posted: { reference: string }, req: unknown) => payload.create({ collection: 'atm-transactions', req: req as PayloadRequest, overrideAccess: true, depth: 0, data: { reference, terminal: atm.id, type: 'cash-code', status: 'authorized', account: accountId, owner: ownerId, amount: hit.amount, notes: toNotes(plan), ledgerReference: posted.reference, note: `Cash code ${hit.reference}` } })
-      try { await payload.update({ collection: 'cash-out-codes', id: hit.id, overrideAccess: true, depth: 0, context: { payoutLocation: `ATM ${atm.terminalId}`, cassette: { atmId: atm.id, notes: asNotes(plan), direction: 'remove', atMachine: true }, atmRecord }, data: { status: 'collected', presentedCode: code } }) }
+      try { await collectCashCode(payload, { id: hit.id, code, atm: { location: `ATM ${atm.terminalId}`, cassette: { atmId: atm.id, notes: asNotes(plan), direction: 'remove', atMachine: true }, record: atmRecord } }) }
       catch (e) { return bad(e instanceof Error ? e.message : 'We could not use this code.', e instanceof APIError ? e.status : 409) }
       return json({ reference, amount: hit.amount, notes: toNotes(plan) })
     }
