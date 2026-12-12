@@ -93,7 +93,7 @@ export async function POST(request: Request, context: { params: Promise<{ operat
     if (operation === 'deposit') {
       const method = pick(body.method, ['bank-transfer', 'mobile-money', 'cash', 'cheque'] as const)
       if (!method) return json({ error: 'Choose how the money was received.' }, 400)
-      await recordDeposit(payload, staff, { accountId: await accountByNumber(body.accountNumber), amountKwacha: amount(body.amountKwacha), method, externalReference: ident(body.externalReference, 200, 'reference'), receivedAt: text(body.receivedAt, 40) || undefined, note: text(body.note, 500) || undefined })
+      await recordDeposit(payload, staff, { accountId: await accountByNumber(body.accountNumber), amountKwacha: amount(body.amountKwacha), method, externalReference: ident(body.externalReference, 1000, 'reference'), receivedAt: text(body.receivedAt, 40) || undefined, note: text(body.note, 500) || undefined })
       return json({ ok: true, status: 'credited' })
     }
     if (operation === 'cash-code') {

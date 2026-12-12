@@ -55,7 +55,9 @@ export async function recordDeposit(payload: Payload, staff: Staff, input: { acc
   if (!amount) throw new APIError('Enter the amount received in kwacha.', 400)
   if (!['bank-transfer', 'mobile-money', 'cash', 'cheque'].includes(input.method)) throw new APIError('Choose how the money was received.', 400)
   const externalReference = String(input.externalReference ?? '').trim()
-  if (externalReference.length < 3 || externalReference.length > 80) throw new APIError('Enter the bank, mobile money or receipt reference.', 400)
+  // Any reference the provider or receipt gives, exactly as given (as before), up to an input bound.
+  if (!externalReference) throw new APIError('Enter the bank, mobile money or receipt reference.', 400)
+  if (externalReference.length > 1000) throw new APIError('That reference is too long. Copy it exactly from the receipt.', 400)
   // When the money arrived, as evidence on the record: a real calendar date (YYYY-MM-DD), not after today in Lusaka.
   const receivedAt = input.receivedAt ? receiptDate(input.receivedAt) : null
   const queue = after()

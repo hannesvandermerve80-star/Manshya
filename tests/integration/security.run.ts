@@ -2278,7 +2278,10 @@ await check('the general ledger cut-over runs once only', async () => {
     assert.equal(money.receiptDate('2026-12-12', new Date('2026-12-11T22:30:00Z')).slice(0, 10), '2026-12-12')
     assert.throws(() => money.receiptDate('2026-12-13', new Date('2026-12-11T22:30:00Z')))
     assert.equal(money.receiptDate('2026-02-28').slice(0, 10), '2026-02-28')
-    await denied(money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 5, method: 'cheque', externalReference: `SMD-${'x'.repeat(90)}` }))
+    await denied(money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 5, method: 'cheque', externalReference: `SMD-${'x'.repeat(1001)}` }))
+    // A short or long (but bounded) provider reference is taken exactly as given.
+    await money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 1, method: 'cheque', externalReference: 'Q7' })
+    await money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 1, method: 'mobile-money', externalReference: `SMD-LONG-${run}-${'y'.repeat(120)}` })
     await denied(money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 5, method: 'cheque', externalReference: `SMD-FUT-${run}`, receivedAt: new Date(Date.now() + 86_400_000).toISOString() }))
     await denied(money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 5, method: 'cheque', externalReference: `SMD-BAD-${run}`, receivedAt: 'not a date' }))
     const dated = await money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 5, method: 'cheque', externalReference: `SMD-DATE-${run}`, receivedAt: '2026-12-01' })
