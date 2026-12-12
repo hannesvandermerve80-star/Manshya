@@ -1389,6 +1389,303 @@ await check('the general ledger cut-over runs once only', async () => {
   })
 }
 
+// ---- Payment gateway: EFT and mobile money (Phase 8b) ----
+{
+  const gw = await import('../../src/lib/payment-gateway')
+  const { postDeposit: dep } = await import('../../src/lib/ledger')
+  const recOk = async () => { const rec = await reconcile(payload); assert.ok(rec.ok, rec.checks.filter(c => !c.ok).map(c => `${c.name}: expected ${c.expected}, got ${c.actual}`).join('; ')) }
+  const glOf = async (code: string) => (await trialBalance(payload)).rows.find(r => r.code === code)?.balance ?? 0
+  const gina = await mkUser('gateway-g')
+  const ga = await mkAccount(gina.id as number, 891)
+  await dep(payload, undefined, { accountId: ga.id, amount: 20_000, method: 'cash', externalReference: `GW-SEED-${run}` })
+  let n = 0
+  const pref = () => `PRV-${run}-${++n}`
+  const credit = (extra: Partial<Parameters<typeof gw.receiveCredit>[1]> = {}) => gw.receiveCredit(payload, { rail: 'eft', providerReference: pref(), accountNumber: ga.accountNumber!, amount: 5_000, currency: 'ZMW', payerName: 'Test Payer', narrative: 'Salary', adapter: 'test', ...extra })
+  const journalOf = async (reference: string) => {
+    const tx = (await payload.find({ collection: 'transactions', overrideAccess: true, where: { reference: { equals: reference } } })).docs
+    assert.equal(tx.length, 1, `one posting for ${reference}`)
+    return (await payload.find({ collection: 'journal-entries', overrideAccess: true, where: { transaction: { equals: tx[0].id } } })).docs[0].lines ?? []
+  }
+
+  await check('an EFT credit for a known account is posted once against the settlement bank (1030), and a repeat changes nothing', async () => {
+    const before = await balance(ga.id as number), bank = await glOf('1030')
+    const ref = pref()
+    const first = await credit({ providerReference: ref })
+    assert.equal(first.status, 'posted'); assert.equal(first.repeated, false)
+    const again = await credit({ providerReference: ref })
+    assert.equal(again.status, 'posted'); assert.equal(again.repeated, true)
+    assert.equal(await balance(ga.id as number), before + 5_000)
+    assert.equal(await glOf('1030'), bank + 5_000)
+    const lines = await journalOf(`GW-eft-${ref}`)
+    assert.ok(lines.some(l => l.code === '1030' && l.debit === 5_000) && lines.some(l => l.code === '2010' && l.credit === 5_000))
+    await recOk()
+  })
+  await check('a provider reference reused with different content is refused', async () => {
+    const ref = pref()
+    await credit({ providerReference: ref })
+    await denied(credit({ providerReference: ref, amount: 9_999 }))
+    await denied(credit({ providerReference: ref, accountNumber: b.accountNumber! }))
+  })
+  await check('concurrent copies of one credit post it exactly once', async () => {
+    const before = await balance(ga.id as number), ref = pref()
+    const tries = await Promise.allSettled([1, 2, 3, 4].map(() => credit({ providerReference: ref })))
+    assert.ok(tries.every(t => t.status === 'fulfilled'))
+    assert.equal(await balance(ga.id as number), before + 5_000)
+  })
+  await check('a mobile-money credit posts against mobile money (1040)', async () => {
+    const ref = pref()
+    await credit({ rail: 'mobile-money', providerReference: ref, amount: 1_200 })
+    const lines = await journalOf(`GW-mobile-money-${ref}`)
+    assert.ok(lines.some(l => l.code === '1040' && l.debit === 1_200))
+    await recOk()
+  })
+  await check('money for an unknown or frozen account goes to suspense (1900) and credits no customer', async () => {
+    const suspense = await glOf('1900'), bank = await glOf('1030'), gBal = await balance(ga.id as number)
+    const r1 = await credit({ accountNumber: '1099999999999' })
+    assert.equal(r1.status, 'unmatched')
+    const frozenOwner = await mkUser('gateway-frozen')
+    const fz = await mkAccount(frozenOwner.id as number, 892)
+    await payload.update({ collection: 'accounts', id: fz.id, overrideAccess: true, data: { status: 'frozen' } as never })
+    const r2 = await credit({ accountNumber: fz.accountNumber!, amount: 700 })
+    assert.equal(r2.status, 'unmatched')
+    assert.equal(await balance(fz.id as number), 0); assert.equal(await balance(ga.id as number), gBal)
+    assert.equal(await glOf('1900'), suspense - 5_700, 'suspense (a liability-side credit) holds the money')
+    assert.equal(await glOf('1030'), bank + 5_700)
+    await recOk()
+  })
+  await check('nobody can create or change a gateway message, and customers and support staff cannot read them', async () => {
+    const data = { reference: `x:${run}`, rail: 'eft', kind: 'credit', providerReference: 'X-123456', fingerprint: 'x', status: 'posted', amount: 1 } as never
+    await denied(payload.create({ collection: 'gateway-messages', ...asOps1(), data }))
+    await denied(payload.create({ collection: 'gateway-messages', ...as({ ...gina, collection: 'users' }), data }))
+    const one = (await payload.find({ collection: 'gateway-messages', overrideAccess: true, limit: 1 })).docs[0]
+    await denied(payload.update({ collection: 'gateway-messages', id: one.id, ...asOps1(), data: { amount: 999_999 } as never }))
+    await denied(payload.delete({ collection: 'gateway-messages', id: one.id, ...asOps1() }))
+    await denied(payload.find({ collection: 'gateway-messages', ...as({ ...gina, collection: 'users' }) }))
+    await denied(payload.find({ collection: 'gateway-messages', ...as({ ...support, collection: 'admins' }) }))
+    assert.ok((await payload.find({ collection: 'gateway-messages', ...asOps1() })).docs.length > 0, 'operations can read them')
+  })
+
+  // Payout results for a released withdrawal.
+  const paidWithdrawal = async (method: 'bank-account' | 'mobile-money', amount: number, account: { id: unknown } = ga, owner: unknown = gina.id) => {
+    const w = await payload.create({ collection: 'withdrawal-requests', overrideAccess: true, data: { reference: `GWD-${run}-${++n}`, account: account.id, owner, amount, payoutMethod: method, payoutDetails: 'Test 000111222', status: 'pending' } as never })
+    await payload.update({ collection: 'withdrawal-requests', id: w.id, ...asOps1(), data: { status: 'approved' } as never })
+    await payload.update({ collection: 'withdrawal-requests', id: w.id, ...asOps2(), data: { status: 'paid' } as never })
+    return w
+  }
+  const result = (reference: string, outcome: 'settled' | 'returned', extra: Partial<Parameters<typeof gw.receivePayoutResult>[1]> = {}) => gw.receivePayoutResult(payload, { rail: 'eft', providerReference: pref(), payoutReference: reference, result: outcome, reason: 'Account closed at receiving bank', adapter: 'test', ...extra })
+  const statusOf = async (id: unknown) => (await payload.findByID({ collection: 'withdrawal-requests', id: id as number, overrideAccess: true, depth: 0 })).payoutStatus
+
+  await check('a returned payout credits the customer back in full, once, mirroring the payout (1030)', async () => {
+    const w = await paidWithdrawal('bank-account', 3_000)
+    const before = await balance(ga.id as number), bank = await glOf('1030')
+    const ref = pref()
+    const r = await result(w.reference!, 'returned', { providerReference: ref })
+    assert.equal(r.status, 'returned')
+    assert.equal(await balance(ga.id as number), before + 3_000); assert.equal(await glOf('1030'), bank + 3_000)
+    assert.equal(await statusOf(w.id), 'returned')
+    assert.equal((await result(w.reference!, 'returned', { providerReference: ref })).repeated, true)
+    await denied(result(w.reference!, 'returned'))
+    await denied(result(w.reference!, 'settled'))
+    assert.equal(await balance(ga.id as number), before + 3_000, 'no second credit')
+    // Staff cannot reverse it again after the provider returned it.
+    await denied(postAdjustment(payload, undefined, { accountId: ga.id, kind: 'reversal', direction: 'credit', amount: 3_000, reason: 'Duplicate return', relatedReference: `WDR-${w.reference}` }))
+    assert.equal(await balance(ga.id as number), before + 3_000)
+    await recOk()
+  })
+  await check('a provider return after staff already credited the payout back in full is recorded, with no second credit', async () => {
+    const w = await paidWithdrawal('bank-account', 1_500)
+    await postAdjustment(payload, undefined, { accountId: ga.id, kind: 'reversal', direction: 'credit', amount: 1_500, reason: 'Payout failed', relatedReference: `WDR-${w.reference}` })
+    const before = await balance(ga.id as number)
+    const r = await result(w.reference!, 'returned')
+    assert.equal(r.status, 'returned')
+    assert.equal(await balance(ga.id as number), before)
+    assert.equal(await statusOf(w.id), 'returned')
+    await recOk()
+  })
+  await check('after a partial staff correction, a provider return credits back only the rest and restores 1030 in full, clearing suspense', async () => {
+    const bank0 = await glOf('1030'), susp0 = await glOf('1900')
+    const w = await paidWithdrawal('bank-account', 1_000)
+    await postAdjustment(payload, undefined, { accountId: ga.id, kind: 'reversal', direction: 'credit', amount: 300, reason: 'Fee taken by receiving bank refunded', relatedReference: `WDR-${w.reference}` })
+    const before = await balance(ga.id as number)
+    await result(w.reference!, 'returned')
+    assert.equal(await balance(ga.id as number), before + 700)
+    assert.equal(await glOf('1030'), bank0, 'the settlement bank is back where it was before the payout')
+    assert.equal(await glOf('1900'), susp0, 'the suspense correction is cleared')
+    await denied(postAdjustment(payload, undefined, { accountId: ga.id, kind: 'reversal', direction: 'credit', amount: 1, reason: 'One more', relatedReference: `WDR-${w.reference}` }))
+    await recOk()
+  })
+  await check('a correction that was cancelled does not count as restored: the return credits the full payout', async () => {
+    const bank0 = await glOf('1030'), susp0 = await glOf('1900')
+    const w = await paidWithdrawal('bank-account', 1_000)
+    const start = await balance(ga.id as number)
+    const correction = await postAdjustment(payload, undefined, { accountId: ga.id, kind: 'reversal', direction: 'credit', amount: 300, reason: 'Partial correction', relatedReference: `WDR-${w.reference}` })
+    await postAdjustment(payload, undefined, { accountId: ga.id, kind: 'reversal', direction: 'debit', amount: 300, reason: 'Correction made in error', relatedReference: correction.reference })
+    assert.equal(await balance(ga.id as number), start)
+    await result(w.reference!, 'returned')
+    assert.equal(await balance(ga.id as number), start + 1_000)
+    assert.equal(await glOf('1030'), bank0); assert.equal(await glOf('1900'), susp0)
+    await recOk()
+  })
+  await check('a three-level correction chain (correct, cancel, correct again) counts once: the return credits only the rest', async () => {
+    const bank0 = await glOf('1030'), susp0 = await glOf('1900')
+    const w = await paidWithdrawal('bank-account', 1_000)
+    const start = await balance(ga.id as number)
+    const c1 = await postAdjustment(payload, undefined, { accountId: ga.id, kind: 'reversal', direction: 'credit', amount: 300, reason: 'Partial correction', relatedReference: `WDR-${w.reference}` })
+    const k1 = await postAdjustment(payload, undefined, { accountId: ga.id, kind: 'reversal', direction: 'debit', amount: 300, reason: 'Cancelled in error', relatedReference: c1.reference })
+    await postAdjustment(payload, undefined, { accountId: ga.id, kind: 'reversal', direction: 'credit', amount: 300, reason: 'Cancellation undone', relatedReference: k1.reference })
+    assert.equal(await balance(ga.id as number), start + 300)
+    await result(w.reference!, 'returned')
+    assert.equal(await balance(ga.id as number), start + 1_000, 'the customer ends with exactly the payout back')
+    assert.equal(await glOf('1030'), bank0); assert.equal(await glOf('1900'), susp0)
+    await recOk()
+  })
+  await check('a full mirrored correction cancelled against suspense: the return restores the customer and settles suspense, 1030 not overstated', async () => {
+    const bank0 = await glOf('1030'), susp0 = await glOf('1900')
+    const w = await paidWithdrawal('bank-account', 1_000)
+    const start = await balance(ga.id as number)
+    const full = await postAdjustment(payload, undefined, { accountId: ga.id, kind: 'reversal', direction: 'credit', amount: 1_000, reason: 'Payout failed', relatedReference: `WDR-${w.reference}` })
+    await postAdjustment(payload, undefined, { accountId: ga.id, kind: 'adjustment', direction: 'debit', amount: 1_000, reason: 'Payout did go through after all', relatedReference: full.reference })
+    assert.equal(await balance(ga.id as number), start)
+    await result(w.reference!, 'returned')
+    assert.equal(await balance(ga.id as number), start + 1_000)
+    assert.equal(await glOf('1030'), bank0, '1030 is back where it was'); assert.equal(await glOf('1900'), susp0, 'suspense is settled')
+    await recOk()
+  })
+  await check('a payout returned to an approved (not active) account goes to suspense', async () => {
+    const owner = await mkUser('gw-return-approved')
+    const acct = await mkAccount(owner.id as number, 896)
+    await dep(payload, undefined, { accountId: acct.id, amount: 700, method: 'cash', externalReference: `GW-R-approved-${run}` })
+    const w = await paidWithdrawal('bank-account', 700, acct, owner.id)
+    await payload.update({ collection: 'accounts', id: acct.id, overrideAccess: true, data: { status: 'approved' } as never })
+    const susp = await glOf('1900')
+    assert.equal((await result(w.reference!, 'returned')).status, 'returned')
+    assert.equal(await balance(acct.id as number), 0); assert.equal(await glOf('1900'), susp - 700)
+    await recOk()
+  })
+  await check('freeze, return, reactivate, then a staff correction: allocated from suspense, 1030 not counted twice', async () => {
+    const bank0 = await glOf('1030'), susp0 = await glOf('1900')
+    const w = await paidWithdrawal('bank-account', 500)
+    const start = await balance(ga.id as number)
+    await payload.update({ collection: 'accounts', id: ga.id, overrideAccess: true, data: { status: 'frozen' } as never })
+    try { await result(w.reference!, 'returned') }
+    finally { await payload.update({ collection: 'accounts', id: ga.id, overrideAccess: true, data: { status: 'active' } as never }) }
+    assert.equal(await balance(ga.id as number), start)
+    assert.equal(await glOf('1030'), bank0); assert.equal(await glOf('1900'), susp0 - 500)
+    await postAdjustment(payload, undefined, { accountId: ga.id, kind: 'reversal', direction: 'credit', amount: 500, reason: 'Returned payout allocated after reactivation', relatedReference: `WDR-${w.reference}` })
+    assert.equal(await balance(ga.id as number), start + 500)
+    assert.equal(await glOf('1030'), bank0, '1030 is not restored a second time'); assert.equal(await glOf('1900'), susp0, 'suspense is allocated to the customer')
+    await recOk()
+  })
+  await check('a payout returned to a frozen or closed account goes to suspense, and the account stays restricted', async () => {
+    for (const [i, status] of (['frozen', 'closed'] as const).entries()) {
+      // The payout empties the account (a closed account must be empty), then the provider returns it.
+      const owner = await mkUser(`gw-return-${status}`)
+      const acct = await mkAccount(owner.id as number, 893 + i)
+      await dep(payload, undefined, { accountId: acct.id, amount: 500, method: 'cash', externalReference: `GW-R-${status}-${run}` })
+      const w = await paidWithdrawal('bank-account', 500, acct, owner.id)
+      await payload.update({ collection: 'accounts', id: acct.id, overrideAccess: true, data: { status } as never })
+      const suspense = await glOf('1900')
+      const r = await result(w.reference!, 'returned')
+      assert.equal(r.status, 'returned')
+      assert.equal(await balance(acct.id as number), 0, `no credit to a ${status} account`)
+      assert.equal(await glOf('1900'), suspense - 500, 'the returned money is held in suspense')
+      assert.equal((await payload.findByID({ collection: 'accounts', id: acct.id, overrideAccess: true })).status, status)
+      assert.equal(await statusOf(w.id), 'returned')
+    }
+    await recOk()
+  })
+  await check('the report dates a payout by its release, not by later edits to the request', async () => {
+    const w = await paidWithdrawal('bank-account', 450)
+    const tx = (await payload.find({ collection: 'transactions', overrideAccess: true, where: { reference: { equals: `WDR-${w.reference}` } } })).docs[0]
+    // Released three days ago (throwaway database: the posting time is set directly), then a note edited today.
+    const released = new Date(Date.now() - 3 * 86_400_000).toISOString()
+    const { sql } = await import('@payloadcms/db-sqlite')
+    await (payload.db as unknown as { drizzle: { run: (q: unknown) => Promise<unknown> } }).drizzle.run(sql`UPDATE transactions SET created_at = ${released} WHERE id = ${tx.id}`)
+    await payload.update({ collection: 'withdrawal-requests', id: w.id, ...asOps1(), data: { staffNote: 'Customer called to confirm the account details.' } as never })
+    const eft = (since: Date) => gw.gatewayReport(payload, since).then(r => r.find(x => x.rail === 'eft')!)
+    const wide = await eft(new Date(Date.now() - 4 * 86_400_000))
+    const overdue = wide.awaitingResult.find(p => p.reference === w.reference)
+    assert.ok(overdue, 'released three days ago with no result: still overdue after the note edit')
+    assert.equal(overdue!.paidAt, released, 'the release time is the posting time')
+    const narrow = await eft(new Date(Date.now() - 86_400_000))
+    assert.equal(wide.payoutsReleased.count - narrow.payoutsReleased.count >= 1, true, 'not counted in a period that starts after its release')
+    assert.ok(!narrow.awaitingResult.some(p => p.reference === w.reference))
+    await result(w.reference!, 'settled')
+  })
+  await check('staff reversals of one posting can never add up to more than the posting (partial corrections allowed)', async () => {
+    const w = await paidWithdrawal('bank-account', 400)
+    const rev = (amount: number) => postAdjustment(payload, undefined, { accountId: ga.id, kind: 'reversal', direction: 'credit', amount, reason: 'Payout failed', relatedReference: `WDR-${w.reference}` })
+    const before = await balance(ga.id as number)
+    const raced = await Promise.allSettled([rev(400), rev(400)])
+    assert.equal(raced.filter(r => r.status === 'fulfilled').length, 1)
+    assert.equal(await balance(ga.id as number), before + 400)
+    const w2 = await paidWithdrawal('bank-account', 400)
+    const rev2 = (amount: number) => postAdjustment(payload, undefined, { accountId: ga.id, kind: 'reversal', direction: 'credit', amount, reason: 'Partial correction', relatedReference: `WDR-${w2.reference}` })
+    await rev2(100); await rev2(300)
+    await denied(rev2(1))
+    await recOk()
+  })
+  await check('settlement is recorded without moving money; a later return still credits back once', async () => {
+    const w = await paidWithdrawal('mobile-money', 800)
+    const before = await balance(ga.id as number)
+    await result(w.reference!, 'settled', { rail: 'mobile-money' })
+    assert.equal(await statusOf(w.id), 'settled'); assert.equal(await balance(ga.id as number), before)
+    await denied(result(w.reference!, 'settled', { rail: 'mobile-money' }))
+    await result(w.reference!, 'returned', { rail: 'mobile-money' })
+    assert.equal(await balance(ga.id as number), before + 800)
+    await recOk()
+  })
+  await check('payout results are refused for the wrong rail, an unreleased payout or an unknown reference', async () => {
+    const w = await paidWithdrawal('bank-account', 600)
+    await denied(result(w.reference!, 'returned', { rail: 'mobile-money' }))
+    const pendingW = await payload.create({ collection: 'withdrawal-requests', overrideAccess: true, data: { reference: `GWP-${run}`, account: ga.id, owner: gina.id, amount: 600, payoutMethod: 'bank-account', payoutDetails: 'Test 000111222', status: 'pending' } as never })
+    await denied(result(pendingW.reference!, 'returned'))
+    await denied(result(`NOPE-${run}`, 'returned'))
+  })
+  await check('the gateway refuses to post when money services are off', async () => {
+    const prev = process.env.BANKING_LIVE
+    delete process.env.BANKING_LIVE
+    try { await assert.rejects(credit(), (e: unknown) => (e as { status?: number }).status === 503) }
+    finally { process.env.BANKING_LIVE = prev }
+  })
+  await check('the gateway report finds every credit and return on the ledger and every unmatched credit in suspense', async () => {
+    const reports = await gw.gatewayReport(payload, new Date(Date.now() - 86_400_000))
+    for (const r of reports) for (const c of r.checks) assert.ok(c.ok, `${r.rail}: ${c.name} (${c.detail})`)
+    const eft = reports.find(r => r.rail === 'eft')!
+    assert.ok(eft.creditsPosted.count >= 3 && eft.creditsUnmatched.count >= 2 && eft.payoutsReturned.count >= 1)
+  })
+  await check('the mock gateway adapter accepts only correctly signed, fresh messages for a known operation, and never in production', async () => {
+    const body = JSON.stringify({ rail: 'eft', providerReference: 'abc123456' })
+    const now = Math.floor(Date.now() / 1000)
+    const h = (ts: number, sig: string) => new Headers({ 'x-gateway-timestamp': String(ts), 'x-gateway-signature': sig })
+    const prev = { ...process.env }
+    try {
+      ;(process.env as Record<string, string>).NODE_ENV = 'test'
+      delete process.env.PAYMENT_GATEWAY_WEBHOOK_SECRET
+      assert.equal(gw.mockGatewayAdapter.parse('credit', body, h(now, 'a'.repeat(64))).ok, false)
+      process.env.PAYMENT_GATEWAY_WEBHOOK_SECRET = 'g'.repeat(40)
+      const key = process.env.PAYMENT_GATEWAY_WEBHOOK_SECRET
+      assert.equal(gw.mockGatewayAdapter.parse('credit', body, h(now, gw.signGatewayMessage(key, now, 'credit', body))).ok, true)
+      assert.equal(gw.mockGatewayAdapter.parse('credit', body + ' ', h(now, gw.signGatewayMessage(key, now, 'credit', body))).ok, false)
+      assert.equal(gw.mockGatewayAdapter.parse('payout-result', body, h(now, gw.signGatewayMessage(key, now, 'credit', body))).ok, false, 'a credit signature cannot be replayed as a payout result')
+      assert.equal(gw.mockGatewayAdapter.parse('credit', body, h(now - 600, gw.signGatewayMessage(key, now - 600, 'credit', body))).ok, false)
+      assert.equal(gw.mockGatewayAdapter.parse('transfer', body, h(now, gw.signGatewayMessage(key, now, 'transfer', body))).ok, false)
+      process.env.PAYMENT_GATEWAY = 'mock'
+      assert.equal(gw.activeGateway()?.name, 'mock')
+      ;(process.env as Record<string, string>).NODE_ENV = 'production'
+      assert.equal(gw.activeGateway(), null)
+    } finally {
+      for (const k of ['PAYMENT_GATEWAY', 'PAYMENT_GATEWAY_WEBHOOK_SECRET', 'NODE_ENV']) { if (prev[k] === undefined) delete process.env[k]; else (process.env as Record<string, string>)[k] = prev[k]! }
+    }
+  })
+  await check('message validation rejects bad rails, references, amounts and currencies', async () => {
+    const ok = { rail: 'eft', providerReference: 'REF-123456', accountNumber: '1012345678', amount: 100, currency: 'ZMW', adapter: 'x' } as const
+    assert.equal(gw.validCredit(ok), true)
+    for (const bad of [{ rail: 'swift' }, { providerReference: 'x' }, { amount: 0 }, { amount: 1.5 }, { amount: 2_000_000_000 }, { currency: 'USD' }, { accountNumber: '12ab' }, { payerName: 'x'.repeat(121) }]) assert.equal(gw.validCredit({ ...ok, ...bad } as never), false, JSON.stringify(bad))
+    assert.equal(gw.validPayoutResult({ rail: 'eft', providerReference: 'REF-123456', payoutReference: 'WD-1234', result: 'refunded', adapter: 'x' } as never), false)
+  })
+}
+
 // Last: it fences the shared connection on purpose, then resets it.
 await check('a rollback that cannot be confirmed fences the database instead of letting work run inside it', async () => {
   const ok = { execute: async (q: unknown) => { if (q === 'BEGIN') return; return } }

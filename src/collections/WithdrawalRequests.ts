@@ -68,6 +68,7 @@ export const WithdrawalRequests: CollectionConfig = {
     { name: 'approvedAt', type: 'date', access: { create: noField, update: noField }, admin: { readOnly: true } },
     { name: 'paidBy', type: 'relationship', relationTo: 'admins', access: { create: noField, update: noField }, admin: { readOnly: true } },
     { name: 'transaction', type: 'relationship', relationTo: 'transactions', access: { create: noField, update: noField }, admin: { readOnly: true } },
+    { name: 'payoutStatus', type: 'select', options: [{ label: 'Settled by the provider', value: 'settled' }, { label: 'Returned by the provider (customer credited back)', value: 'returned' }], access: { create: noField, update: noField }, admin: { readOnly: true, position: 'sidebar', description: 'Set by the payment gateway after the payout is released.' } },
     { name: 'hold', type: 'relationship', relationTo: 'holds', access: { create: noField, update: noField }, admin: { readOnly: true, description: 'The funds reserved when the customer asked. Paying spends them; rejecting releases them.' } },
   ],
 }
