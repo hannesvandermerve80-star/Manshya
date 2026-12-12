@@ -3,7 +3,6 @@ import { APIError, type Payload, type PayloadRequest } from 'payload'
 import { formatMoney, isValidAccountNumber, luhnCheckDigit, maskName } from './money'
 import { addNotification, ownerId as idOf } from './alerts'
 import { inSqliteTransaction, ledgerTransactionsReady } from './db-transactions'
-import { notesFromJournal } from './atm'
 import { cassetteValueNgwee, compareAndSetBalance, depositAccountFor, ensureChart, reconcile, settlementAccountFor, trialBalance, writeJournal, type GlCode, type JournalLine } from './gl'
 export { cashAccountOfPosting } from './gl'
 export { maskName }
@@ -91,7 +90,8 @@ type Entry = {
 /** Notes moved in or out of one ATM's cassettes, by denomination (K20, K50, K100). */
 export type CassetteChange = {
   atmId: number | string; notes: Partial<Record<20 | 50 | 100, number>>; direction: 'add' | 'remove'
-  /** A customer at the machine: refuse if the ATM has been taken out of service meanwhile (staff may be counting it). */
+  /** A payout at the machine: refuse if the ATM has been taken out of service meanwhile, before any cash leaves it.
+   * Not used for deposits: the machine has already taken the notes, and a count in progress is made stale instead. */
   atMachine?: boolean
 }
 
@@ -263,28 +263,14 @@ export async function postAdjustment(payload: Payload, req: Partial<PayloadReque
       const mirror = await mirrorOfPosting(payload, request, input.relatedReference, input.accountId, input.direction, input.amount)
       if (mirror) { contra = mirror.contra; extraLines = mirror.extraLines }
     }
-    // Reversing an ATM posting moves cash in ATMs (1020), so it must move the same notes: back into the cassette for a
-    // payout the customer did not get, out of it for a deposit being undone. The notes come from the ATM transaction.
-    let cassette = input.cassette
+    // Staff adjustments never move ATM cassette notes: nobody can confirm which notes are physically in the machine
+    // now (deposited notes may long since have been unloaded, found cash may not be there). An ATM posting is corrected
+    // with an adjustment against suspense, and the physical cash is settled by a count approved by a second person.
+    // Only the machine's own settlement (cash not paid) moves notes, and it passes them explicitly.
+    const cassette = input.cassette
     const atmNet = [{ code: contra, side: input.direction === 'credit' ? 'debit' : 'credit', amount: input.amount } as JournalLine, ...extraLines].filter(l => l.code === '1020').reduce((n, l) => n + (l.side === 'debit' ? l.amount : -l.amount), 0)
-    // The ATM transaction behind the quoted posting. Only the original ATM posting itself is followed: reversing a
-    // reversal (for example a "cash not paid" refund) never moves notes; correct the customer against suspense instead.
-    const atmTx = input.relatedReference && !cassette ? (await payload.find({ collection: 'atm-transactions', req: request as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { ledgerReference: { equals: input.relatedReference } } })).docs[0] : undefined
-    // A partial reversal of an ATM cash posting would not mirror it, so its notes could never be matched: refuse it.
-    if (atmTx && atmNet === 0 && input.kind === 'reversal' && await postingMovedAtmCash(payload, request, input.relatedReference!)) {
-      throw new APIError(`An ATM transaction can only be reversed in full, in the opposite direction: ${formatMoney(atmTx.amount ?? 0)}.`, 409)
-    }
-    // A staff adjustment never puts notes back into an ATM's records: nobody can confirm they are physically there.
-    // Credit the customer against suspense instead, and book any cash found through a count (approved by a second person).
-    if (atmNet > 0 && !cassette) throw new APIError('This would add notes to an ATM. Credit the customer with an adjustment to suspense instead, and record any cash found with an ATM cash count.', 409)
-    if (atmNet !== 0 && !cassette) {
-      if (!atmTx) throw new APIError('This would move cash in an ATM. Only an ATM deposit can be reversed this way, in full, quoting its reference. Otherwise correct the customer against suspense and record any cash difference with an ATM cash count.', 409)
-      if (atmTx.status === 'authorized' || atmTx.status === 'unconfirmed') throw new APIError('This ATM payout is not settled yet. Record whether the cash was paid on the ATM transaction instead.', 409)
-      const earlier = await payload.count({ collection: 'transactions', req: request as PayloadRequest, overrideAccess: true, where: { and: [{ type: { equals: 'reversal' } }, { relatedReference: { equals: input.relatedReference } }] } })
-      if (atmTx.status === 'reversed' || earlier.totalDocs > 0) throw new APIError('This ATM transaction has already been reversed.', 409)
-      const n = notesFromJournal(atmTx.notes)
-      cassette = { atmId: typeof atmTx.terminal === 'object' ? atmTx.terminal.id : atmTx.terminal, notes: { 20: n[20] ?? 0, 50: n[50] ?? 0, 100: n[100] ?? 0 }, direction: atmNet > 0 ? 'add' : 'remove' }
-    }
+    const touchesAtm = atmNet !== 0 || (input.kind === 'reversal' && input.relatedReference ? await postingMovedAtmCash(payload, request, input.relatedReference) : false)
+    if (touchesAtm && !cassette) throw new APIError('ATM cash postings are not reversed by adjustment. Correct the customer with an adjustment (it goes to suspense), and settle the machine cash with an ATM cash count.', 409)
     return post(payload, request, {
       accountId: input.accountId, direction: input.direction, amount: input.amount, type: input.kind, relatedReference: input.relatedReference, contra, extraLines, cassette,
       narrative: `${input.kind[0].toUpperCase()}${input.kind.slice(1)}: ${input.reason}`, groupId: randomUUID(), reference: `ADJ-${randomUUID()}`,

@@ -198,7 +198,7 @@ export async function POST(request: Request, context: { params: Promise<{ operat
       if (amount <= 0) return bad('No notes were counted.')
       if (amount > atmLimits().perDeposit) return bad(`The most you can deposit in one go is ${formatMoney(atmLimits().perDeposit)}.`, 409)
       const reference = ref()
-      const entry = await postDeposit(payload, undefined, { accountId: own.id, amount, method: 'atm', externalReference: reference, cassette: { atmId: atm.id, notes: asNotes(plan), direction: 'add', atMachine: true },
+      const entry = await postDeposit(payload, undefined, { accountId: own.id, amount, method: 'atm', externalReference: reference, cassette: { atmId: atm.id, notes: asNotes(plan), direction: 'add' },
         then: (posted, req) => payload.create({ collection: 'atm-transactions', req: req as PayloadRequest, overrideAccess: true, depth: 0, data: { reference, terminal: atm.id, type: 'deposit', status: 'completed', account: own.id, owner: ownerId, amount, notes: toNotes(plan), ledgerReference: posted.reference } }) })
       return json({ reference, amount, balanceAfter: entry.balanceAfter })
     }
