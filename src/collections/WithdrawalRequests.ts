@@ -31,10 +31,19 @@ export const WithdrawalRequests: CollectionConfig = {
         data.transaction = entry.id
       }
       if (data.status === 'rejected') {
-        if (!String(data.staffNote ?? originalDoc.staffNote ?? '').trim()) throw new APIError('Add a note for the customer explaining why the request was rejected.', 400)
-        await releaseRequestHold(req.payload, req, idOf(originalDoc.hold))
+        const note = String(data.staffNote ?? originalDoc.staffNote ?? '').trim()
+        if (!note) throw new APIError('Add a note for the customer explaining why the request was rejected.', 400)
+        if (note.length > 500) throw new APIError('Keep the note to 500 characters.', 400)
       }
       return data
+    }],
+    // The hold is released only after the rejection is saved: if the save fails, the funds stay reserved (the safe
+    // side) instead of being freed for a request that is still open. A release that fails is logged and the hold
+    // still expires on its own.
+    afterChange: [async ({ doc, previousDoc, operation, req }) => {
+      if (operation !== 'update' || doc.status !== 'rejected' || previousDoc?.status === 'rejected') return
+      try { await releaseRequestHold(req.payload, req, idOf(doc.hold)) }
+      catch (error) { console.error('[holds] release after rejection failed:', doc.reference, error instanceof Error ? error.message : error) }
     }],
   },
   fields: [

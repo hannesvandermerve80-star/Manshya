@@ -34,12 +34,18 @@ export const BillPayments: CollectionConfig = {
         data.transaction = entry.id
       }
       if (data.status === 'failed') {
-        if (!String(data.staffNote ?? originalDoc.staffNote ?? '').trim()) throw new APIError('Add a note for the customer explaining why the payment failed.', 400)
-        await releaseRequestHold(req.payload, req, idOf(originalDoc.hold))
+        const note = String(data.staffNote ?? originalDoc.staffNote ?? '').trim()
+        if (!note) throw new APIError('Add a note for the customer explaining why the payment failed.', 400)
+        if (note.length > 500) throw new APIError('Keep the note to 500 characters.', 400)
       }
       return data
     }],
-    afterChange: [async ({ doc, previousDoc, req }) => {
+    afterChange: [async ({ doc, previousDoc, operation, req }) => {
+      // The hold is released only after "failed" is saved, so a failed save never frees funds for an open payment.
+      if (operation === 'update' && doc.status === 'failed' && previousDoc?.status !== 'failed') {
+        try { await releaseRequestHold(req.payload, req, idOf(doc.hold)) }
+        catch (error) { console.error('[holds] release after failure failed:', doc.reference, error instanceof Error ? error.message : error) }
+      }
       if (!previousDoc || doc.status === previousDoc.status || !['paid', 'failed'].includes(doc.status)) return
       const owner = ownerId(doc.owner)
       const title = doc.status === 'paid' ? 'Payment made' : 'Payment could not be made'
