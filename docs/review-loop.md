@@ -30,6 +30,12 @@ It checks each step, skips what is already done, and asks before changing anythi
 | 4 | Confirms workflow token permissions need no change | Each workflow declares exactly what it needs |
 | 5 | Protects `main`: pull requests only, the six required checks on the latest commit, branch up to date, no force-push or deletion; asks whether to require 1 approval (recommended) and keeps any stricter existing setting; shows the effective result | A second lock, so nothing reaches production around the gates |
 | 6 | Asks you to confirm CodeRabbit's "Request changes workflow" is on | CodeRabbit's approval is what the merge waits for |
+| Last | Switches automatic merging on (repository variable `AUTO_MERGE_ENABLED=true`), only if `main` was protected | Nothing merges automatically before the second lock is in place |
+
+When you replace the Claude credential, the script removes the other kind of credential so exactly one is used; revoke
+the old one too. Step 5 keeps any checks and stricter settings `main` already has, and lets you choose 0 or 1 required
+approvals (confirming any reduction). To switch automatic merging off at any time: set `AUTO_MERGE_ENABLED` to `false`
+(Settings → Secrets and variables → Actions → Variables).
 
 To check whether a pull request is ready to merge at any time: `gh workflow run auto-merge.yml`. Its log lists, per
 pull request, every gate that is not yet met.
@@ -51,8 +57,8 @@ pull request, every gate that is not yet met.
   CodeRabbit. A skipped or paused check does not count; no other check may have failed.
 - The pull request does not change `.github/`, `.coderabbit.yaml`, `CLAUDE.md`, `AGENTS.md`, `package.json` or
   `pnpm-lock.yaml`, at either end of a rename.
-- It does not reduce the number of tests: checks in `tests/integration/security.run.ts` and `api-probe.mjs`, and unit
-  tests, compared with `main`.
+- It does not reduce the number of active tests: checks in `tests/integration/security.run.ts` and `api-probe.mjs`,
+  and unit tests, compared with `main` (commented-out tests do not count; if a count cannot be read, it does not merge).
 - GitHub reports it mergeable and up to date with `main`. A branch that is behind is reported in the merge log, not
   updated automatically (an update made with the workflow's own token would not start the required tests): merge
   `main` into the branch, and it goes through review and checks again.
@@ -62,6 +68,9 @@ pull request, every gate that is not yet met.
 The fixer re-reads the pull request before it starts and works on the exact commit CodeRabbit reviewed; if the branch
 moved on, it stands down (CodeRabbit reviews the newer commit), and its push is an ordinary fast-forward that fails if
 the branch moved meanwhile.
+
+After each automatic merge, the workflow starts Tests and Security scans on `main` (a merge made with the workflow's
+own token does not trigger them by itself).
 
 ## Known limits
 

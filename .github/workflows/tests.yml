@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Started by the auto-merge workflow after a merge: its token's push does not trigger the push event.
+  workflow_dispatch:
 
 permissions:
   contents: read

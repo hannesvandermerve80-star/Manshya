@@ -17,6 +17,8 @@ name: Auto-merge when review and checks pass
 #   - GitHub reports it mergeable and up to date with main (a branch behind main is reported, not updated: an update
 #     made with this workflow's token would not start the required tests);
 #   - labels and reviews are read again immediately before the merge, so a late stop label or veto still counts.
+# Switched off until the repository variable AUTO_MERGE_ENABLED is 'true' (set by scripts/setup-review-loop.sh as its
+# last step). After each merge it starts the Tests and Security scans workflows on main.
 #
 # Runs from main's copy of this file (check_run, workflow_run and schedule events always use the default branch),
 # so a pull request cannot change its own merge rules.
@@ -36,6 +38,7 @@ permissions:
   pull-requests: write
   checks: read
   statuses: read
+  actions: write
 
 concurrency:
   group: auto-merge
@@ -47,7 +50,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      # Off until the owner's setup has finished: scripts/setup-review-loop.sh sets AUTO_MERGE_ENABLED=true as its last
+      # step, after branch protection, the Claude app and the credential are in place.
+      - name: Automatic merging is switched on
+        if: vars.AUTO_MERGE_ENABLED != 'true'
+        run: echo "Automatic merging is off (repository variable AUTO_MERGE_ENABLED is not 'true'). Run scripts/setup-review-loop.sh to finish setup."
       - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        if: vars.AUTO_MERGE_ENABLED == 'true'
         with:
           script: |
             const { owner, repo } = context.repo
@@ -55,19 +64,26 @@ jobs:
             const PROTECTED = [/^\.github\//, /^\.coderabbit\.ya?ml$/, /^CLAUDE\.md$/, /^AGENTS\.md$/, /^package\.json$/, /^pnpm-lock\.yaml$/]
             const COUNTED = [['tests/integration/security.run.ts', /await check\(/g], ['tests/integration/api-probe.mjs', /await check\(/g]]
             const STOP = ['no-auto-merge', 'needs-human']
+            // Count only active test code: block comments and whole-line // comments are removed first, so a test that
+            // is commented out no longer counts. A file that does not exist counts 0; any other read failure is
+            // "unknown" (null) and holds the merge.
+            const active = src => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
             const countIn = async (path, ref, re) => {
               try {
                 const f = (await github.rest.repos.getContent({ owner, repo, path, ref })).data
-                return (Buffer.from(f.content, 'base64').toString('utf8').match(re) ?? []).length
-              } catch { return 0 }
+                return (active(Buffer.from(f.content, 'base64').toString('utf8')).match(re) ?? []).length
+              } catch (e) { return e.status === 404 ? 0 : null }
             }
             const unitTests = async ref => {
-              try {
-                const dir = (await github.rest.repos.getContent({ owner, repo, path: 'tests', ref })).data
-                let n = 0
-                for (const f of dir.filter(x => x.type === 'file' && x.name.endsWith('.test.mjs'))) n += await countIn(f.path, ref, /^\s*(?:test|it)\(/gm)
-                return n
-              } catch { return 0 }
+              let dir
+              try { dir = (await github.rest.repos.getContent({ owner, repo, path: 'tests', ref })).data } catch (e) { return e.status === 404 ? 0 : null }
+              let n = 0
+              for (const f of dir.filter(x => x.type === 'file' && x.name.endsWith('.test.mjs'))) {
+                const c = await countIn(f.path, ref, /^\s*(?:test|it)\(/gm)
+                if (c === null) return null
+                n += c
+              }
+              return n
             }
             const vetoes = async n => {
               const pr = (await github.rest.pulls.get({ owner, repo, pull_number: n })).data
@@ -119,10 +135,12 @@ jobs:
               // Tests may be added, never removed: compare each suite's number of checks with main.
               for (const [path, re] of COUNTED) {
                 const before = await countIn(path, pr.base.ref, re), after = await countIn(path, sha, re)
-                if (after < before) why.push(`${path} has fewer checks than main (${after} < ${before})`)
+                if (before === null || after === null) why.push(`could not read ${path} to compare test counts`)
+                else if (after < before) why.push(`${path} has fewer active checks than main (${after} < ${before})`)
               }
               const unitBefore = await unitTests(pr.base.ref), unitAfter = await unitTests(sha)
-              if (unitAfter < unitBefore) why.push(`fewer unit tests than main (${unitAfter} < ${unitBefore})`)
+              if (unitBefore === null || unitAfter === null) why.push('could not read the unit tests to compare counts')
+              else if (unitAfter < unitBefore) why.push(`fewer active unit tests than main (${unitAfter} < ${unitBefore})`)
 
               if (why.length) { core.info(`#${n}: not merging: ${why.join('; ')}`); continue }
 
@@ -134,7 +152,12 @@ jobs:
               if (last.sha !== sha) { core.info(`#${n}: not merging: a new commit arrived`); continue }
               if (last.out.length) { core.info(`#${n}: not merging: ${last.out.join('; ')}`); continue }
 
-              await github.rest.pulls.merge({ owner, repo, pull_number: n, sha, merge_method: 'squash' })
+              const merged = (await github.rest.pulls.merge({ owner, repo, pull_number: n, sha, merge_method: 'squash' })).data
+              // A merge made with this token does not trigger push workflows on main: start them explicitly.
+              for (const workflow_id of ['tests.yml', 'security.yml']) {
+                try { await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id, ref: 'main' }) }
+                catch (e) { core.warning(`#${n}: merged ${merged.sha}, but could not start ${workflow_id} on main: ${e.message}`) }
+              }
               await github.rest.issues.createComment({ owner, repo, issue_number: n, body: `Merged automatically into main at ${sha.slice(0, 7)}: CodeRabbit approved this commit and every required check passed. This deploys to production.` })
               core.info(`#${n}: merged`)
             }

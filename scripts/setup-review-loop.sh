@@ -59,6 +59,12 @@ if [[ "$set_secret" == true ]]; then
   printf '%s' "$value" | gh secret set "$name" --repo "$REPO" > /dev/null
   unset value
   ok "$name saved as an encrypted Actions secret"
+  # Exactly one credential: an old one left beside it could be picked instead (an API key takes precedence).
+  other=$([[ "$name" == CLAUDE_CODE_OAUTH_TOKEN ]] && echo ANTHROPIC_API_KEY || echo CLAUDE_CODE_OAUTH_TOKEN)
+  if grep -qx "$other" <<< "$secrets"; then
+    gh secret delete "$other" --repo "$REPO" > /dev/null
+    ok "Removed the previous $other secret, so only $name is used. Revoke the old credential too (claude.ai or platform.claude.com)."
+  fi
 fi
 
 bold "Step 4 of 6: allow the merge workflow to merge"
@@ -68,32 +74,45 @@ ok "Default workflow token permission: $perm (left as it is)"
 
 bold "Step 5 of 6: protect main (second lock: nothing reaches production around the gates)"
 current=$(gh api "repos/$REPO/branches/main/protection" 2>/dev/null || true)
-current_reviews=0
-if [[ -n "$current" ]]; then
-  current_reviews=$(jq -r '.required_pull_request_reviews.required_approving_review_count // 0' <<< "$current" 2>/dev/null || echo 0)
-  ok "main already has protection (required approvals: $current_reviews). Stricter existing settings are kept."
-fi
+[[ -n "$current" ]] || current='{}'
+current_reviews=$(jq -r '.required_pull_request_reviews.required_approving_review_count // 0' <<< "$current")
+current_checks=$(jq -r '[(.required_status_checks.checks // [])[].context, (.required_status_checks.contexts // [])[]] | unique | .[]' <<< "$current")
+if [[ "$current" != '{}' ]]; then ok "main already has protection (required approvals: $current_reviews). Its existing required checks and settings are kept."; fi
+all_checks=$(printf '%s\n' "${REQUIRED_CHECKS[@]}" "$current_checks" | sed '/^$/d' | sort -u)
 echo "  The protection requires every change to come through a pull request, with these checks passing on the latest"
 echo "  commit and the branch up to date with main:"
-printf '    - %s\n' "${REQUIRED_CHECKS[@]}"
-echo "  No force-pushes or deletion of main. Admins can still merge in an emergency (enforce_admins off)."
+while IFS= read -r c; do printf '    - %s\n' "$c"; done <<< "$all_checks"
+echo "  No force-pushes or deletion of main. Admins can still merge in an emergency (unless already enforced for admins)."
 echo
 echo "  Required approvals: 1 is recommended, so nobody with write access can merge without an approval. The automatic"
 echo "  merge relies on CodeRabbit's approval counting. If GitHub does not count it on this repository, automatic merges"
 echo "  wait instead (the auto-merge log then shows 'blocked'): approve yourself, or run this script again and choose 0."
-reviews=$current_reviews
-if ask "Require 1 approval for every merge into main?"; then (( reviews < 1 )) && reviews=1; fi
+read -r -p "  Required approvals, 0 or 1 [current: $current_reviews, recommended: 1]: " reviews
+reviews=${reviews:-$current_reviews}
+[[ "$reviews" =~ ^[01]$ ]] || fail "Enter 0 or 1."
+if (( reviews < current_reviews )); then ask "Lower required approvals from $current_reviews to $reviews?" || fail "Nothing changed."; fi
+protected=false
 if ask "Apply this protection to main (required approvals: $reviews)?"; then
   payload=$(mktemp)
   trap 'rm -f "$payload"' EXIT
-  CHECKS="$(printf '%s\n' "${REQUIRED_CHECKS[@]}")" REVIEWS="$reviews" python3 - > "$payload" <<'PY'
+  CHECKS="$all_checks" REVIEWS="$reviews" CURRENT="$current" python3 - > "$payload" <<'PY'
 import json, os
-checks = [{"context": c.strip()} for c in os.environ["CHECKS"].splitlines() if c.strip()]
+cur = json.loads(os.environ["CURRENT"])
+enabled = lambda k: bool((cur.get(k) or {}).get("enabled", False))
+reviews = cur.get("required_pull_request_reviews") or {}
 print(json.dumps({
-  "required_status_checks": {"strict": True, "checks": checks},
-  "enforce_admins": False,
-  "required_pull_request_reviews": {"required_approving_review_count": int(os.environ["REVIEWS"]), "dismiss_stale_reviews": True},
+  "required_status_checks": {"strict": True, "checks": [{"context": c} for c in os.environ["CHECKS"].splitlines() if c]},
+  # Keep anything stricter that is already set.
+  "enforce_admins": enabled("enforce_admins"),
+  "required_pull_request_reviews": {
+    "required_approving_review_count": int(os.environ["REVIEWS"]),
+    "dismiss_stale_reviews": True,
+    "require_code_owner_reviews": bool(reviews.get("require_code_owner_reviews", False)),
+    "require_last_push_approval": bool(reviews.get("require_last_push_approval", False)),
+  },
   "restrictions": None,
+  "required_linear_history": enabled("required_linear_history"),
+  "required_conversation_resolution": enabled("required_conversation_resolution"),
   "allow_force_pushes": False,
   "allow_deletions": False,
 }))
@@ -101,14 +120,24 @@ PY
   gh api -X PUT "repos/$REPO/branches/main/protection" --input "$payload" > /dev/null
   effective=$(gh api "repos/$REPO/branches/main/protection")
   ok "main is protected. Effective: approvals $(jq -r '.required_pull_request_reviews.required_approving_review_count // 0' <<< "$effective"), up to date with main $(jq -r '.required_status_checks.strict' <<< "$effective"), checks: $(jq -r '[.required_status_checks.checks[].context] | join(", ")' <<< "$effective")"
+  protected=true
 else
-  todo "Skipped. You can run this script again at any time."
+  todo "Skipped. Automatic merging stays off until main is protected; run this script again at any time."
 fi
 
 bold "Step 6 of 6: check CodeRabbit"
 echo "  In the CodeRabbit dashboard for $REPO, keep 'Request changes workflow' on (it is also set in .coderabbit.yaml):"
 echo "  CodeRabbit then approves a pull request once its findings are resolved, and that approval is what the merge waits for."
 if ask "Is 'Request changes workflow' on in CodeRabbit?"; then ok "CodeRabbit approves when its findings are resolved"; else todo "Turn it on at https://app.coderabbit.ai"; fi
+
+bold "Switch on automatic merging"
+if [[ "$protected" == true ]]; then
+  gh variable set AUTO_MERGE_ENABLED --repo "$REPO" --body true > /dev/null
+  ok "Automatic merging is on (repository variable AUTO_MERGE_ENABLED=true). Set it to false to switch it off at any time."
+else
+  todo "Automatic merging stays off: it is switched on only after main is protected."
+  exit 0
+fi
 
 bold "Done"
 echo "  From now on: Claude opens a pull request, CodeRabbit reviews, Claude fixes and pushes, CodeRabbit reviews again,"
