@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { APIError, type Payload, type PayloadRequest } from 'payload'
 import { startOfLusakaDay } from './atm'
 import { inLedgerTransaction, limits, payoutsPaused, placeHold, postCardEntry, releaseHold, requireBankingLive } from './ledger'
+import { outflowRefusal } from './compliance'
 
 /**
  * Card payment processing, independent of any card network. A network adapter (src/lib/card-network.ts) turns the
@@ -25,6 +26,7 @@ export type CardOutcome = { approved: boolean; code: string; networkReference: s
 export const declineCodes = [
   'invalid_request', 'unknown_card', 'card_not_active', 'account_not_active', 'currency_not_supported', 'atm_not_supported',
   'online_disabled', 'contactless_disabled', 'international_disabled', 'daily_limit', 'insufficient_funds', 'service_paused',
+  'kyc_limit', 'compliance_review',
 ] as const
 
 const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex')
@@ -107,6 +109,9 @@ export async function authorizeCardPayment(payload: Payload, input: AuthorizeInp
     if (input.merchant.country !== 'ZM' && card.internationalEnabled !== true) return decline('international_disabled')
     const dailyLimit = card.dailyLimit ?? limits().perDay
     if (await spentToday(payload, req, card.id) + input.amount > dailyLimit) return decline('daily_limit')
+    // The customer's KYC level limits and any open compliance check, across all their accounts and channels.
+    const refusal = await outflowRefusal(payload, req, idOf(card.owner), input.amount)
+    if (refusal) return decline(refusal.code === 'compliance_review' ? 'compliance_review' : 'kyc_limit')
     let hold
     try {
       hold = await placeHold(payload, req, { accountId: idOf(card.account), amount: input.amount, sourceReference: input.networkReference, expiresAt: new Date(Date.now() + holdDays() * 86_400_000) })

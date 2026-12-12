@@ -1,5 +1,6 @@
 import type { CollectionConfig } from 'payload'
-import { noField } from './banking-access'
+import { hasRoleField, noField } from './banking-access'
+import { kycLevels, logCompliance, screenCustomer } from '../lib/compliance'
 
 export const Users: CollectionConfig = {
   slug: 'users',
@@ -14,7 +15,26 @@ export const Users: CollectionConfig = {
     update: ({ req }) => req.user?.collection === 'admins' ? true : req.user?.collection === 'users' && req.context.accountMutation === true ? { id: { equals: req.user.id } } : false,
     delete: ({ req }) => req.user?.collection === 'admins',
   },
+  hooks: {
+    beforeChange: [({ data, originalDoc, operation, req }) => {
+      if (operation === 'update' && originalDoc && data.kycLevel !== undefined && data.kycLevel !== originalDoc.kycLevel) {
+        data.kycReviewedBy = req.user?.collection === 'admins' ? req.user.id : null
+        data.kycReviewedAt = new Date().toISOString()
+      }
+      return data
+    }],
+    afterChange: [async ({ doc, previousDoc, operation, req }) => {
+      // Screen new customers and any change of name against the sanctions list.
+      if (operation === 'create' || doc.name !== previousDoc?.name) await screenCustomer(req.payload, req, doc.id)
+      if (operation === 'update' && previousDoc && doc.kycLevel !== previousDoc.kycLevel) {
+        await logCompliance(req.payload, req, { kind: 'kyc-level', user: doc.id, staff: req.user?.collection === 'admins' ? req.user.id : null, detail: `KYC level ${previousDoc.kycLevel ?? 'unset'} -> ${doc.kycLevel}` })
+      }
+    }],
+  },
   fields: [
+    { name: 'kycLevel', type: 'select', defaultValue: 'standard', options: kycLevels.map(v => ({ label: v[0].toUpperCase() + v.slice(1), value: v })), access: { create: noField, update: hasRoleField('compliance') }, admin: { position: 'sidebar', description: 'Verification level: sets the customer\'s per-payment and daily outflow limits. Compliance only.' } },
+    { name: 'kycReviewedBy', type: 'relationship', relationTo: 'admins', access: { create: noField, update: noField }, admin: { readOnly: true, position: 'sidebar' } },
+    { name: 'kycReviewedAt', type: 'date', access: { create: noField, update: noField }, admin: { readOnly: true, position: 'sidebar' } },
     { name: 'name', type: 'text', required: true, maxLength: 100 },
     // Set only by the OTP flow on the server. Nobody can edit these by hand.
     { name: 'emailVerifiedAt', type: 'date', access: { create: noField, update: noField }, admin: { readOnly: true } },

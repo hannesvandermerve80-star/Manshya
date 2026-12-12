@@ -29,6 +29,7 @@ const denied = async (p: Promise<unknown>) => {
   throw new Error('was allowed but should be denied')
 }
 const run = Date.now().toString().slice(-6)
+const riskLimitsTest = () => Math.round(Number(process.env.RISK_LARGE_AMOUNT_ZMW || 10000) * 100)
 const mkAccountNumber = (n: number) => { const b = `10${run}${String(n).padStart(3, '0')}`; return `${b}${luhnCheckDigit(b)}` }
 const mkAdmin = (role: string, n: string) => payload.create({ collection: 'admins', overrideAccess: true, data: { email: `${n}-${run}@test.local`, password: 'Test-pass-123456!', role: role as never } })
 const mkUser = (n: string) => payload.create({ collection: 'users', overrideAccess: true, data: { email: `${n}-${run}@test.local`, password: 'Test-pass-123456!', name: `Customer ${n}` } as never })
@@ -1535,6 +1536,155 @@ await check('the general ledger cut-over runs once only', async () => {
     assert.equal(gw.validCredit(ok), true)
     for (const bad of [{ rail: 'swift' }, { providerReference: 'x' }, { amount: 0 }, { amount: 1.5 }, { amount: 2_000_000_000 }, { currency: 'USD' }, { accountNumber: '12ab' }, { payerName: 'x'.repeat(121) }]) assert.equal(gw.validCredit({ ...ok, ...bad } as never), false, JSON.stringify(bad))
     assert.equal(gw.validPayoutResult({ rail: 'eft', providerReference: 'REF-123456', payoutReference: 'WD-1234', result: 'refunded', adapter: 'x' } as never), false)
+  })
+}
+
+// ---- Compliance: KYC levels, sanctions screening, structuring, audit (Phase 8c) ----
+{
+  const comp = await import('../../src/lib/compliance')
+  const { complianceCsv, csvCell } = await import('../../src/lib/compliance-export')
+  const { createHeldRequest, postDeposit: dep } = await import('../../src/lib/ledger')
+  const { authorizeCardPayment } = await import('../../src/lib/card-auth')
+  const officer = await mkAdmin('compliance', 'officer'), officer2 = await mkAdmin('compliance', 'officer2')
+  const asOfficer = () => as({ ...officer, collection: 'admins' })
+  const hana = await mkUser('kyc-h'), ivan = await mkUser('kyc-i')
+  const ha = await mkAccount(hana.id as number, 901), ia = await mkAccount(ivan.id as number, 903)
+  const ha2 = await payload.create({ collection: 'accounts', overrideAccess: true, data: { accountNumber: mkAccountNumber(902), owner: hana.id, status: 'approved', type: 'Savings' } as never })
+  await dep(payload, undefined, { accountId: ha.id, amount: 1_000_000, method: 'cash', externalReference: `KYC-H-${run}` })
+  await dep(payload, undefined, { accountId: ha2.id, amount: 1_000, method: 'cash', externalReference: `KYC-H2-${run}` })
+  await dep(payload, undefined, { accountId: ia.id, amount: 1_000_000, method: 'cash', externalReference: `KYC-I-${run}` })
+  let n = 0
+  const send = (from: typeof ha, to: typeof ia, amount: number, owner: unknown) => postTransfer(payload, { fromAccountNumber: from.accountNumber!, toAccountNumber: to.accountNumber!, amount, narrative: 'test', idempotencyKey: `KYC-${run}-${++n}`.padEnd(36, '0').slice(0, 36).replace(/[^0-9a-f-]/gi, 'a'), ownerId: owner as number })
+  const setLevel = (u: unknown, level: string, who: () => ReturnType<typeof as>) => payload.update({ collection: 'users', id: u as number, ...who(), data: { kycLevel: level } as never })
+  const levelOf = async (u: unknown) => (await payload.findByID({ collection: 'users', id: u as number, overrideAccess: true, depth: 0 }))
+  // Saved beneficiaries remove the new-recipient cap, so only KYC limits decide.
+  await payload.create({ collection: 'beneficiaries', overrideAccess: true, data: { owner: hana.id, name: 'Ivan', kind: 'manshya', accountNumber: ia.accountNumber, createdAt: new Date(Date.now() - 3 * 86_400_000).toISOString() } as never })
+
+  await check('new customers start at the standard KYC level; only compliance can change it, and the change is logged', async () => {
+    assert.equal((await levelOf(hana.id)).kycLevel, 'standard')
+    await setLevel(hana.id, 'enhanced', asOps1).catch(() => {})
+    assert.equal((await levelOf(hana.id)).kycLevel, 'standard', 'operations cannot change a KYC level')
+    await payload.update({ collection: 'users', id: hana.id, ...as({ ...hana, collection: 'users' }), context: { accountMutation: true }, data: { kycLevel: 'enhanced' } as never }).catch(() => {})
+    assert.equal((await levelOf(hana.id)).kycLevel, 'standard', 'a customer cannot raise their own level')
+    await setLevel(hana.id, 'basic', asOfficer)
+    const u = await levelOf(hana.id)
+    assert.equal(u.kycLevel, 'basic'); assert.equal(String(u.kycReviewedBy), String(officer.id)); assert.ok(u.kycReviewedAt)
+    const log = await payload.find({ collection: 'compliance-log', overrideAccess: true, where: { and: [{ kind: { equals: 'kyc-level' } }, { user: { equals: hana.id } }] } })
+    assert.equal(log.docs.length, 1); assert.match(log.docs[0].detail, /standard -> basic/)
+  })
+  await check('basic level: one payment over the per-payment limit is refused, money in and own-account moves are not', async () => {
+    const before = await balance(ha.id as number)
+    await denied(send(ha, ia, 100_001, hana.id))
+    await denied(createHeldRequest(payload, { collection: 'withdrawal-requests', accountId: ha.id as number, amount: 100_001, reference: `KYCW-${run}`, data: { owner: hana.id, payoutMethod: 'bank-account', payoutDetails: 'Test 000111' } }))
+    assert.equal(await balance(ha.id as number), before)
+    await send(ia, ha, 150_000, ivan.id)
+    await send(ha, ha2, 150_000, hana.id)
+    await send(ha2, ha, 150_000, hana.id)
+    assert.equal(await balance(ha.id as number), before + 150_000)
+  })
+  await check('basic level: the daily limit counts transfers, requests, bill payments and card holds across all accounts', async () => {
+    await send(ha, ia, 90_000, hana.id)
+    await createHeldRequest(payload, { collection: 'bill-payments', accountId: ha.id as number, amount: 60_000, reference: `KYCB-${run}`, data: { owner: hana.id, category: 'other', biller: 'Test', customerReference: 'R-1' } })
+    assert.equal(await comp.outflowToday(payload, undefined, hana.id as number), 150_000)
+    await denied(send(ha, ia, 50_001, hana.id))
+    await denied(createHeldRequest(payload, { collection: 'withdrawal-requests', accountId: ha2.id as number, amount: 50_001, reference: `KYCW2-${run}`, data: { owner: hana.id, payoutMethod: 'bank-account', payoutDetails: 'Test 000111' } }))
+    const card = await payload.create({ collection: 'cards', overrideAccess: true, data: { reference: `CRDKYC${run}`, owner: hana.id, account: ha.id, status: 'active', processorRef: `tok_k_${run}`, last4: '1111', expiry: '12/30' } as never })
+    const declined = await authorizeCardPayment(payload, { networkReference: `KYC-NET-${run}-1`, cardToken: card.processorRef!, amount: 50_001, currency: 'ZMW', merchant: { name: 'Shop', country: 'ZM' }, channel: 'pos', adapter: 'test' })
+    assert.equal(declined.approved, false); assert.equal(declined.code, 'kyc_limit')
+    await send(ha, ia, 50_000, hana.id)
+    assert.equal(await comp.outflowToday(payload, undefined, hana.id as number), 200_000)
+  })
+  await check('enhanced level raises the limits', async () => {
+    await setLevel(hana.id, 'enhanced', asOfficer)
+    await send(ha, ia, 1_500_000 > (await balance(ha.id as number)) ? 300_000 : 1_500_000, hana.id)
+  })
+  await check('concurrent outflows cannot both use the same daily headroom', async () => {
+    await setLevel(ivan.id, 'basic', asOfficer)
+    const used = await comp.outflowToday(payload, undefined, ivan.id as number)
+    const room = 200_000 - used
+    assert.ok(room > 0, `ivan has ${room} headroom`)
+    const share = Math.floor(room * 0.6)
+    const tries = await Promise.allSettled([1, 2, 3].map(i => createHeldRequest(payload, { collection: 'withdrawal-requests', accountId: ia.id as number, amount: share, reference: `KYCR-${run}-${i}`, data: { owner: ivan.id, payoutMethod: 'bank-account', payoutDetails: 'Test 000111' } })))
+    assert.equal(tries.filter(t => t.status === 'fulfilled').length, 1)
+    assert.ok(await comp.outflowToday(payload, undefined, ivan.id as number) <= 200_000)
+  })
+  await check('name matching: word order, accents and case do not matter; a single listed word must be the whole name', async () => {
+    assert.equal(comp.namesMatch('John Mwale Banda', 'BANDA, John'), true)
+    assert.equal(comp.namesMatch('Chileshé Mwaba', 'chileshe mwaba'), true)
+    assert.equal(comp.namesMatch('John Phiri', 'John Banda'), false)
+    assert.equal(comp.namesMatch('John Phiri', 'John'), false)
+    assert.equal(comp.namesMatch('Madonna', 'madonna'), true)
+  })
+  const listed = await mkUser('listed-person')
+  await payload.update({ collection: 'users', id: listed.id, overrideAccess: true, data: { name: 'Kalaba Test Mutale' } as never })
+  const la = await mkAccount(listed.id as number, 904)
+  await dep(payload, undefined, { accountId: la.id, amount: 100_000, method: 'cash', externalReference: `LIST-${run}` })
+  let hitId: number | string = 0
+  await check('only compliance maintains the sanctions list; a new entry screens existing customers and opens a match', async () => {
+    const data = { name: `Mutale Kalaba`, aliases: 'K. T. Mutale', listSource: 'Test list ref 001' } as never
+    await denied(payload.create({ collection: 'sanctions-entries', ...asOps1(), data }))
+    await denied(payload.create({ collection: 'sanctions-entries', ...as({ ...listed, collection: 'users' }), data }))
+    await payload.create({ collection: 'sanctions-entries', ...asOfficer(), data })
+    const hits = await payload.find({ collection: 'screening-hits', overrideAccess: true, where: { user: { equals: listed.id } } })
+    assert.equal(hits.docs.length, 1); assert.equal(hits.docs[0].status, 'open')
+    hitId = hits.docs[0].id
+    await denied(payload.delete({ collection: 'sanctions-entries', id: hits.docs[0].entry as number, ...asOfficer() }))
+  })
+  await check('an open match blocks every outflow (transfer, request, card, cash code check) but money still comes in', async () => {
+    const before = await balance(la.id as number)
+    await denied(send(la, ia, 1_000, listed.id))
+    await denied(createHeldRequest(payload, { collection: 'bill-payments', accountId: la.id as number, amount: 1_000, reference: `HITB-${run}`, data: { owner: listed.id, category: 'other', biller: 'Test', customerReference: 'R-1' } }))
+    const card = await payload.create({ collection: 'cards', overrideAccess: true, data: { reference: `CRDHIT${run}`, owner: listed.id, account: la.id, status: 'active', processorRef: `tok_l_${run}`, last4: '2222', expiry: '12/30' } as never })
+    const declined = await authorizeCardPayment(payload, { networkReference: `KYC-NET-${run}-2`, cardToken: card.processorRef!, amount: 100, currency: 'ZMW', merchant: { name: 'Shop', country: 'ZM' }, channel: 'pos', adapter: 'test' })
+    assert.equal(declined.code, 'compliance_review')
+    assert.equal((await comp.outflowRefusal(payload, undefined, listed.id as number, 100))?.code, 'compliance_review')
+    await send(ia, la, 2_000, ivan.id)
+    assert.equal(await balance(la.id as number), before + 2_000)
+  })
+  await check('deciding a match needs compliance and a note; it is decided once, and the decision is logged', async () => {
+    await denied(payload.update({ collection: 'screening-hits', id: hitId, ...asOps1(), data: { status: 'cleared', decisionNote: 'Checked the date of birth and NRC' } as never }))
+    await denied(payload.update({ collection: 'screening-hits', id: hitId, ...asOfficer(), data: { status: 'cleared' } as never }))
+    await denied(payload.create({ collection: 'screening-hits', ...asOfficer(), data: { user: listed.id, screenedName: 'x', listedName: 'y', status: 'open' } as never }))
+    await payload.update({ collection: 'screening-hits', id: hitId, ...asOfficer(), data: { status: 'cleared', decisionNote: 'Different person: date of birth and NRC do not match the listing.' } as never })
+    const hit = await payload.findByID({ collection: 'screening-hits', id: hitId, overrideAccess: true, depth: 0 })
+    assert.equal(String(hit.decidedBy), String(officer.id))
+    await denied(payload.update({ collection: 'screening-hits', id: hitId, ...as({ ...officer2, collection: 'admins' }), data: { status: 'confirmed', decisionNote: 'Changing my mind after the fact' } as never }))
+    assert.equal((await payload.find({ collection: 'compliance-log', overrideAccess: true, where: { and: [{ kind: { equals: 'hit-decision' } }, { user: { equals: listed.id } }] } })).docs.length, 1)
+    await send(la, ia, 1_000, listed.id)
+  })
+  await check('a cleared match is not reopened for the same name; a new customer with a listed name is matched at sign-up', async () => {
+    const { screenCustomer } = comp
+    assert.equal(await screenCustomer(payload, undefined, listed.id as number), 0)
+    const newcomer = await payload.create({ collection: 'users', overrideAccess: true, data: { email: `newcomer-${run}@test.local`, password: 'Test-pass-123456!', name: 'Kalaba Mutale' } as never })
+    assert.equal((await payload.find({ collection: 'screening-hits', overrideAccess: true, where: { and: [{ user: { equals: newcomer.id } }, { status: { equals: 'open' } }] } })).docs.length, 1)
+  })
+  await check('three outflows in a day just under the large-amount threshold raise a structuring flag', async () => {
+    const large = riskLimitsTest()
+    const jo = await mkUser('structurer')
+    const ja = await mkAccount(jo.id as number, 905)
+    await dep(payload, undefined, { accountId: ja.id, amount: large * 4, method: 'cash', externalReference: `STR-${run}` })
+    await payload.update({ collection: 'users', id: jo.id, ...asOfficer(), data: { kycLevel: 'enhanced' } as never })
+    await payload.create({ collection: 'beneficiaries', overrideAccess: true, data: { owner: jo.id, name: 'Ivan', kind: 'manshya', accountNumber: ia.accountNumber, createdAt: new Date(Date.now() - 3 * 86_400_000).toISOString() } as never })
+    const just = large - 100
+    await send(ja, ia, just, jo.id); await send(ja, ia, just, jo.id)
+    assert.equal((await payload.find({ collection: 'risk-flags', overrideAccess: true, where: { and: [{ account: { equals: ja.id } }, { rule: { equals: 'structuring' } }] } })).docs.length, 0)
+    await createHeldRequest(payload, { collection: 'withdrawal-requests', accountId: ja.id as number, amount: just, reference: `STRW-${run}`, data: { owner: jo.id, payoutMethod: 'bank-account', payoutDetails: 'Test 000111' } })
+    assert.equal((await payload.find({ collection: 'risk-flags', overrideAccess: true, where: { and: [{ account: { equals: ja.id } }, { rule: { equals: 'structuring' } }] } })).docs.length, 1)
+  })
+  await check('the compliance log cannot be written or edited by anyone, and only compliance reads it', async () => {
+    const one = (await payload.find({ collection: 'compliance-log', overrideAccess: true, limit: 1 })).docs[0]
+    await denied(payload.create({ collection: 'compliance-log', ...asOfficer(), data: { kind: 'kyc-level', detail: 'forged' } as never }))
+    await denied(payload.update({ collection: 'compliance-log', id: one.id, ...asOfficer(), data: { detail: 'edited' } as never }))
+    await denied(payload.delete({ collection: 'compliance-log', id: one.id, ...asOfficer() }))
+    await denied(payload.find({ collection: 'compliance-log', ...asOps1() }))
+    await denied(payload.find({ collection: 'sanctions-entries', ...asOps1() }))
+    assert.ok((await payload.find({ collection: 'compliance-log', ...asOfficer() })).docs.length > 0)
+  })
+  await check('the audit export holds the records and neutralises spreadsheet formulas', async () => {
+    assert.equal(csvCell('=HYPERLINK("x")'), `"'=HYPERLINK(""x"")"`)
+    assert.equal(csvCell('+1'), `"'+1"`); assert.equal(csvCell('@SUM(A1)'), `"'@SUM(A1)"`); assert.equal(csvCell('plain'), '"plain"')
+    const csv = await complianceCsv(payload, new Date(Date.now() - 86_400_000), new Date(Date.now() + 86_400_000))
+    assert.match(csv, /compliance-log/); assert.match(csv, /screening-hit/); assert.match(csv, /structuring/)
   })
 }
 

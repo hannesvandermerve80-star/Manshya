@@ -7,7 +7,7 @@ export const RiskFlags: CollectionConfig = {
   admin: { group: 'Banking operations', useAsTitle: 'rule', defaultColumns: ['rule', 'account', 'status', 'createdAt'] },
   access: { create: () => false, read: hasRole('compliance', 'operations'), update: hasRole('compliance'), delete: () => false },
   fields: [
-    { name: 'rule', type: 'select', required: true, access: { update: noField }, options: ['large-transfer', 'rapid-transfers', 'large-withdrawal', 'new-beneficiary-large-payment'] },
+    { name: 'rule', type: 'select', required: true, access: { update: noField }, options: ['large-transfer', 'rapid-transfers', 'large-withdrawal', 'new-beneficiary-large-payment', 'structuring'] },
     { name: 'account', type: 'relationship', relationTo: 'accounts', required: true, index: true, access: { update: noField } },
     { name: 'detail', type: 'text', access: { update: noField } },
     { name: 'transactionReference', type: 'text', access: { update: noField } },
