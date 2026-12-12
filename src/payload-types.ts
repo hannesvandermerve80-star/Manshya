@@ -152,55 +152,55 @@ export type LexicalNodes_3DE324E4 =
 
 export interface Config {
   auth: {
-    admins: AdminAuthOperations;
     users: UserAuthOperations;
+    admins: AdminAuthOperations;
   };
   blocks: {};
   collections: {
-    admins: Admin;
-    media: Media;
-    folders: Folder;
-    tags: Tag;
-    users: User;
-    applications: Application;
-    'application-documents': ApplicationDocument;
-    'support-requests': SupportRequest;
-    'otp-challenges': OtpChallenge;
     accounts: Account;
     transactions: Transaction;
     deposits: Deposit;
     'commitment-fees': CommitmentFee;
     'withdrawal-requests': WithdrawalRequest;
-    notifications: Notification;
-    beneficiaries: Beneficiary;
     'bill-payments': BillPayment;
     cards: Card;
     'cash-out-codes': CashOutCode;
-    atms: Atm;
-    'atm-transactions': AtmTransaction;
-    'atm-sessions': AtmSession;
-    'atm-cash-events': AtmCashEvent;
     holds: Hold;
     'card-transactions': CardTransaction;
     'gateway-messages': GatewayMessage;
+    adjustments: Adjustment;
+    'risk-flags': RiskFlag;
+    'scheduled-transfers': ScheduledTransfer;
+    'loan-applications': LoanApplication;
     'sanctions-entries': SanctionsEntry;
     'screening-hits': ScreeningHit;
     'compliance-log': ComplianceLog;
     'teller-drawers': TellerDrawer;
     'teller-transactions': TellerTransaction;
+    atms: Atm;
+    'atm-transactions': AtmTransaction;
+    'atm-sessions': AtmSession;
+    'atm-cash-events': AtmCashEvent;
+    users: User;
+    applications: Application;
+    'application-documents': ApplicationDocument;
+    'support-requests': SupportRequest;
+    notifications: Notification;
+    beneficiaries: Beneficiary;
+    'gl-accounts': GlAccount;
+    'journal-entries': JournalEntry;
     leaders: Leader;
-    'whatsapp-sessions': WhatsappSession;
-    'push-subscriptions': PushSubscription;
     vacancies: Vacancy;
     'job-applications': JobApplication;
     'job-application-documents': JobApplicationDocument;
     'careers-audit': CareersAudit;
-    adjustments: Adjustment;
-    'risk-flags': RiskFlag;
-    'scheduled-transfers': ScheduledTransfer;
-    'loan-applications': LoanApplication;
-    'gl-accounts': GlAccount;
-    'journal-entries': JournalEntry;
+    admins: Admin;
+    media: Media;
+    folders: Folder;
+    tags: Tag;
+    'otp-challenges': OtpChallenge;
+    'whatsapp-sessions': WhatsappSession;
+    'push-subscriptions': PushSubscription;
     'payload-kv': PayloadKv;
     'payload-locked-documents': PayloadLockedDocument;
     'payload-preferences': PayloadPreference;
@@ -209,50 +209,50 @@ export interface Config {
   };
   collectionsJoins: {};
   collectionsSelect: {
-    admins: AdminsSelect<false> | AdminsSelect<true>;
-    media: MediaSelect<false> | MediaSelect<true>;
-    folders: FoldersSelect<false> | FoldersSelect<true>;
-    tags: TagsSelect<false> | TagsSelect<true>;
-    users: UsersSelect<false> | UsersSelect<true>;
-    applications: ApplicationsSelect<false> | ApplicationsSelect<true>;
-    'application-documents': ApplicationDocumentsSelect<false> | ApplicationDocumentsSelect<true>;
-    'support-requests': SupportRequestsSelect<false> | SupportRequestsSelect<true>;
-    'otp-challenges': OtpChallengesSelect<false> | OtpChallengesSelect<true>;
     accounts: AccountsSelect<false> | AccountsSelect<true>;
     transactions: TransactionsSelect<false> | TransactionsSelect<true>;
     deposits: DepositsSelect<false> | DepositsSelect<true>;
     'commitment-fees': CommitmentFeesSelect<false> | CommitmentFeesSelect<true>;
     'withdrawal-requests': WithdrawalRequestsSelect<false> | WithdrawalRequestsSelect<true>;
-    notifications: NotificationsSelect<false> | NotificationsSelect<true>;
-    beneficiaries: BeneficiariesSelect<false> | BeneficiariesSelect<true>;
     'bill-payments': BillPaymentsSelect<false> | BillPaymentsSelect<true>;
     cards: CardsSelect<false> | CardsSelect<true>;
     'cash-out-codes': CashOutCodesSelect<false> | CashOutCodesSelect<true>;
-    atms: AtmsSelect<false> | AtmsSelect<true>;
-    'atm-transactions': AtmTransactionsSelect<false> | AtmTransactionsSelect<true>;
-    'atm-sessions': AtmSessionsSelect<false> | AtmSessionsSelect<true>;
-    'atm-cash-events': AtmCashEventsSelect<false> | AtmCashEventsSelect<true>;
     holds: HoldsSelect<false> | HoldsSelect<true>;
     'card-transactions': CardTransactionsSelect<false> | CardTransactionsSelect<true>;
     'gateway-messages': GatewayMessagesSelect<false> | GatewayMessagesSelect<true>;
+    adjustments: AdjustmentsSelect<false> | AdjustmentsSelect<true>;
+    'risk-flags': RiskFlagsSelect<false> | RiskFlagsSelect<true>;
+    'scheduled-transfers': ScheduledTransfersSelect<false> | ScheduledTransfersSelect<true>;
+    'loan-applications': LoanApplicationsSelect<false> | LoanApplicationsSelect<true>;
     'sanctions-entries': SanctionsEntriesSelect<false> | SanctionsEntriesSelect<true>;
     'screening-hits': ScreeningHitsSelect<false> | ScreeningHitsSelect<true>;
     'compliance-log': ComplianceLogSelect<false> | ComplianceLogSelect<true>;
     'teller-drawers': TellerDrawersSelect<false> | TellerDrawersSelect<true>;
     'teller-transactions': TellerTransactionsSelect<false> | TellerTransactionsSelect<true>;
+    atms: AtmsSelect<false> | AtmsSelect<true>;
+    'atm-transactions': AtmTransactionsSelect<false> | AtmTransactionsSelect<true>;
+    'atm-sessions': AtmSessionsSelect<false> | AtmSessionsSelect<true>;
+    'atm-cash-events': AtmCashEventsSelect<false> | AtmCashEventsSelect<true>;
+    users: UsersSelect<false> | UsersSelect<true>;
+    applications: ApplicationsSelect<false> | ApplicationsSelect<true>;
+    'application-documents': ApplicationDocumentsSelect<false> | ApplicationDocumentsSelect<true>;
+    'support-requests': SupportRequestsSelect<false> | SupportRequestsSelect<true>;
+    notifications: NotificationsSelect<false> | NotificationsSelect<true>;
+    beneficiaries: BeneficiariesSelect<false> | BeneficiariesSelect<true>;
+    'gl-accounts': GlAccountsSelect<false> | GlAccountsSelect<true>;
+    'journal-entries': JournalEntriesSelect<false> | JournalEntriesSelect<true>;
     leaders: LeadersSelect<false> | LeadersSelect<true>;
-    'whatsapp-sessions': WhatsappSessionsSelect<false> | WhatsappSessionsSelect<true>;
-    'push-subscriptions': PushSubscriptionsSelect<false> | PushSubscriptionsSelect<true>;
     vacancies: VacanciesSelect<false> | VacanciesSelect<true>;
     'job-applications': JobApplicationsSelect<false> | JobApplicationsSelect<true>;
     'job-application-documents': JobApplicationDocumentsSelect<false> | JobApplicationDocumentsSelect<true>;
     'careers-audit': CareersAuditSelect<false> | CareersAuditSelect<true>;
-    adjustments: AdjustmentsSelect<false> | AdjustmentsSelect<true>;
-    'risk-flags': RiskFlagsSelect<false> | RiskFlagsSelect<true>;
-    'scheduled-transfers': ScheduledTransfersSelect<false> | ScheduledTransfersSelect<true>;
-    'loan-applications': LoanApplicationsSelect<false> | LoanApplicationsSelect<true>;
-    'gl-accounts': GlAccountsSelect<false> | GlAccountsSelect<true>;
-    'journal-entries': JournalEntriesSelect<false> | JournalEntriesSelect<true>;
+    admins: AdminsSelect<false> | AdminsSelect<true>;
+    media: MediaSelect<false> | MediaSelect<true>;
+    folders: FoldersSelect<false> | FoldersSelect<true>;
+    tags: TagsSelect<false> | TagsSelect<true>;
+    'otp-challenges': OtpChallengesSelect<false> | OtpChallengesSelect<true>;
+    'whatsapp-sessions': WhatsappSessionsSelect<false> | WhatsappSessionsSelect<true>;
+    'push-subscriptions': PushSubscriptionsSelect<false> | PushSubscriptionsSelect<true>;
     'payload-kv': PayloadKvSelect<false> | PayloadKvSelect<true>;
     'payload-locked-documents': PayloadLockedDocumentsSelect<false> | PayloadLockedDocumentsSelect<true>;
     'payload-preferences': PayloadPreferencesSelect<false> | PayloadPreferencesSelect<true>;
@@ -267,34 +267,19 @@ export interface Config {
   globalsSelect: {};
   locale: 'en';
   widgets: {
+    'manshya-welcome': ManshyaWelcomeWidget;
+    'manshya-work': ManshyaWorkWidget;
+    'manshya-status': ManshyaStatusWidget;
     welcome: WelcomeWidget;
     collections: CollectionsWidget;
     'collection-query': CollectionQueryWidget;
     activity: ActivityWidget;
     'upload-dropzone': UploadDropzoneWidget;
   };
-  user: Admin | User;
+  user: User | Admin;
   jobs: {
     tasks: unknown;
     workflows: unknown;
-  };
-}
-export interface AdminAuthOperations {
-  forgotPassword: {
-    email: string;
-    password: string;
-  };
-  login: {
-    email: string;
-    password: string;
-  };
-  registerFirstUser: {
-    email: string;
-    password: string;
-  };
-  unlock: {
-    email: string;
-    password: string;
   };
 }
 export interface UserAuthOperations {
@@ -315,458 +300,23 @@ export interface UserAuthOperations {
     password: string;
   };
 }
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "admins".
- */
-export interface Admin {
-  id: number;
-  /**
-   * Controls what this employee can do. Only a super admin can change it. Accounts created before roles existed keep full access.
-   */
-  role?: ('super-admin' | 'operations' | 'teller' | 'compliance' | 'support' | 'hr') | null;
-  createdBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedAt: string;
-  createdAt: string;
-  email: string;
-  resetPasswordToken?: string | null;
-  resetPasswordExpiration?: string | null;
-  salt?: string | null;
-  hash?: string | null;
-  resetPasswordRequestedAt?: string | null;
-  loginAttempts?: number | null;
-  lockUntil?: string | null;
-  sessions?:
-    | {
-        id: string;
-        createdAt?: string | null;
-        expiresAt: string;
-        refreshCount?: number | null;
-        refreshedAt?: string | null;
-        label?: string | null;
-        type?: string | null;
-        metadata?:
-          | {
-              [k: string]: unknown;
-            }
-          | unknown[]
-          | string
-          | number
-          | boolean
-          | null;
-      }[]
-    | null;
-  password?: string | null;
-  collection: 'admins';
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "users".
- */
-export interface User {
-  id: number;
-  /**
-   * Verification level: sets the customer's per-payment and daily outflow limits. Changed by compliance on the staff queue.
-   */
-  kycLevel?: ('basic' | 'standard' | 'enhanced') | null;
-  kycReviewedBy?: (number | null) | Admin;
-  kycReviewedAt?: string | null;
-  name: string;
-  emailVerifiedAt?: string | null;
-  phoneVerifiedAt?: string | null;
-  verifiedPhone?: string | null;
-  contactAddress?: string | null;
-  contactCity?: string | null;
-  contactProvince?: string | null;
-  emailAlerts?: boolean | null;
-  marketingConsent?: boolean | null;
-  appPinHash?: string | null;
-  appPinFails?: number | null;
-  passkeys?:
-    | {
-        [k: string]: unknown;
-      }
-    | unknown[]
-    | string
-    | number
-    | boolean
-    | null;
-  pushEnabled?: boolean | null;
-  /**
-   * Ngwee. Customer is alerted when a balance falls below this.
-   */
-  lowBalanceThreshold?: number | null;
-  createdBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedAt: string;
-  createdAt: string;
-  email: string;
-  resetPasswordToken?: string | null;
-  resetPasswordExpiration?: string | null;
-  salt?: string | null;
-  hash?: string | null;
-  resetPasswordRequestedAt?: string | null;
-  loginAttempts?: number | null;
-  lockUntil?: string | null;
-  sessions?:
-    | {
-        id: string;
-        createdAt?: string | null;
-        expiresAt: string;
-        refreshCount?: number | null;
-        refreshedAt?: string | null;
-        label?: string | null;
-        type?: string | null;
-        metadata?:
-          | {
-              [k: string]: unknown;
-            }
-          | unknown[]
-          | string
-          | number
-          | boolean
-          | null;
-      }[]
-    | null;
-  password?: string | null;
-  collection: 'users';
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "media".
- */
-export interface Media {
-  id: number;
-  alt: string;
-  _h_folders?: (number | null) | Folder;
-  _h_tags?: (number | Tag)[] | null;
-  createdBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedAt: string;
-  createdAt: string;
-  url?: string | null;
-  thumbnailURL?: string | null;
-  filename?: string | null;
-  mimeType?: string | null;
-  filesize?: number | null;
-  width?: number | null;
-  height?: number | null;
-  _stored?: boolean | null;
-  _transforms?: UploadTransforms;
-  original?: {
-    filename?: string | null;
-    url?: string | null;
-    mimeType?: string | null;
-    filesize?: number | null;
-    width?: number | null;
-    height?: number | null;
-    prefix?: string | null;
-    _objectKey?: string | null;
-    _stored?: boolean | null;
+export interface AdminAuthOperations {
+  forgotPassword: {
+    email: string;
+    password: string;
   };
-  focalX?: number | null;
-  focalY?: number | null;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "folders".
- */
-export interface Folder {
-  id: number;
-  _h_folders?: (number | null) | Folder;
-  name: string;
-  createdBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedAt: string;
-  createdAt: string;
-  _h_slugPath?: string | null;
-  _h_titlePath?: string | null;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "tags".
- */
-export interface Tag {
-  id: number;
-  _h_tags?: (number | null) | Tag;
-  name: string;
-  createdBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedAt: string;
-  createdAt: string;
-  _h_slugPath?: string | null;
-  _h_titlePath?: string | null;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "applications".
- */
-export interface Application {
-  id: number;
-  owner: number | User;
-  status?: ('draft' | 'submitted' | 'under-review' | 'needs-information' | 'approved' | 'declined') | null;
-  /**
-   * Application reference. This is not a bank account number.
-   */
-  demoAccountNumber?: string | null;
-  /**
-   * Where the application was started.
-   */
-  channel?: ('web' | 'whatsapp') | null;
-  submittedAt?: string | null;
-  accountType?: ('Everyday' | 'Savings' | 'Business') | null;
-  fullName?: string | null;
-  phone?: string | null;
-  birthDate?: string | null;
-  nationality?: string | null;
-  idNumber?: string | null;
-  address?: string | null;
-  city?: string | null;
-  province?: string | null;
-  employment?: string | null;
-  sourceOfFunds?: string | null;
-  idType?: ('NRC' | 'Passport') | null;
-  monthlyIncome?: number | null;
-  politicallyExposed?: boolean | null;
-  termsAccepted?: boolean | null;
-  privacyAccepted?: boolean | null;
-  /**
-   * Customer-visible review message. Used when asking for more information.
-   */
-  applicantMessage?: string | null;
-  createdBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedAt: string;
-  createdAt: string;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "application-documents".
- */
-export interface ApplicationDocument {
-  id: number;
-  owner: number | User;
-  application: number | Application;
-  kind: 'identity' | 'address' | 'supporting' | 'selfie';
-  createdBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedAt: string;
-  createdAt: string;
-  url?: string | null;
-  thumbnailURL?: string | null;
-  filename?: string | null;
-  mimeType?: string | null;
-  filesize?: number | null;
-  width?: number | null;
-  height?: number | null;
-  _stored?: boolean | null;
-  _transforms?: UploadTransforms;
-  original?: {
-    filename?: string | null;
-    url?: string | null;
-    mimeType?: string | null;
-    filesize?: number | null;
-    width?: number | null;
-    height?: number | null;
-    prefix?: string | null;
-    _objectKey?: string | null;
-    _stored?: boolean | null;
+  login: {
+    email: string;
+    password: string;
   };
-  focalX?: number | null;
-  focalY?: number | null;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "support-requests".
- */
-export interface SupportRequest {
-  id: number;
-  reference?: string | null;
-  owner?: (number | null) | User;
-  name: string;
-  email: string;
-  topic:
-    | 'General enquiry'
-    | 'Application help'
-    | 'Business demo'
-    | 'Insurance enquiry'
-    | 'Complaint'
-    | 'Security concern'
-    | 'FX quote';
-  message: string;
-  consent: boolean;
-  status?: ('new' | 'in-progress' | 'closed') | null;
-  /**
-   * Customer-visible reply. Do not include internal or confidential notes.
-   */
-  reply?: string | null;
-  createdBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedAt: string;
-  createdAt: string;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "otp-challenges".
- */
-export interface OtpChallenge {
-  id: number;
-  user: number | User;
-  channel: 'email' | 'phone';
-  destination: string;
-  codeHash: string;
-  expiresAt: string;
-  attempts?: number | null;
-  consumedAt?: string | null;
-  createdBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedAt: string;
-  createdAt: string;
+  registerFirstUser: {
+    email: string;
+    password: string;
+  };
+  unlock: {
+    email: string;
+    password: string;
+  };
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
@@ -819,21 +369,228 @@ export interface Account {
   activatedAt?: string | null;
   createdBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedBy?:
     | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
         relationTo: 'admins';
         value: number | Admin;
-      } | null)
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "users".
+ */
+export interface User {
+  id: number;
+  /**
+   * Verification level: sets the customer's per-payment and daily outflow limits. Changed by compliance on the staff queue.
+   */
+  kycLevel?: ('basic' | 'standard' | 'enhanced') | null;
+  kycReviewedBy?: (number | null) | Admin;
+  kycReviewedAt?: string | null;
+  name: string;
+  emailVerifiedAt?: string | null;
+  phoneVerifiedAt?: string | null;
+  verifiedPhone?: string | null;
+  contactAddress?: string | null;
+  contactCity?: string | null;
+  contactProvince?: string | null;
+  emailAlerts?: boolean | null;
+  marketingConsent?: boolean | null;
+  appPinHash?: string | null;
+  appPinFails?: number | null;
+  passkeys?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  pushEnabled?: boolean | null;
+  /**
+   * Ngwee. Customer is alerted when a balance falls below this.
+   */
+  lowBalanceThreshold?: number | null;
+  createdBy?:
     | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+  email: string;
+  resetPasswordToken?: string | null;
+  resetPasswordExpiration?: string | null;
+  salt?: string | null;
+  hash?: string | null;
+  resetPasswordRequestedAt?: string | null;
+  loginAttempts?: number | null;
+  lockUntil?: string | null;
+  sessions?:
+    | {
+        id: string;
+        createdAt?: string | null;
+        expiresAt: string;
+        refreshCount?: number | null;
+        refreshedAt?: string | null;
+        label?: string | null;
+        type?: string | null;
+        metadata?:
+          | {
+              [k: string]: unknown;
+            }
+          | unknown[]
+          | string
+          | number
+          | boolean
+          | null;
+      }[]
+    | null;
+  password?: string | null;
+  collection: 'users';
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "admins".
+ */
+export interface Admin {
+  id: number;
+  /**
+   * Controls what this employee can do. Only a super admin can change it. Accounts created before roles existed keep full access.
+   */
+  role?: ('super-admin' | 'operations' | 'teller' | 'compliance' | 'support' | 'hr') | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+  email: string;
+  resetPasswordToken?: string | null;
+  resetPasswordExpiration?: string | null;
+  salt?: string | null;
+  hash?: string | null;
+  resetPasswordRequestedAt?: string | null;
+  loginAttempts?: number | null;
+  lockUntil?: string | null;
+  sessions?:
+    | {
+        id: string;
+        createdAt?: string | null;
+        expiresAt: string;
+        refreshCount?: number | null;
+        refreshedAt?: string | null;
+        label?: string | null;
+        type?: string | null;
+        metadata?:
+          | {
+              [k: string]: unknown;
+            }
+          | unknown[]
+          | string
+          | number
+          | boolean
+          | null;
+      }[]
+    | null;
+  password?: string | null;
+  collection: 'admins';
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "applications".
+ */
+export interface Application {
+  id: number;
+  owner: number | User;
+  status?: ('draft' | 'submitted' | 'under-review' | 'needs-information' | 'approved' | 'declined') | null;
+  /**
+   * Application reference. This is not a bank account number.
+   */
+  demoAccountNumber?: string | null;
+  /**
+   * Where the application was started.
+   */
+  channel?: ('web' | 'whatsapp') | null;
+  submittedAt?: string | null;
+  accountType?: ('Everyday' | 'Savings' | 'Business') | null;
+  fullName?: string | null;
+  phone?: string | null;
+  birthDate?: string | null;
+  nationality?: string | null;
+  idNumber?: string | null;
+  address?: string | null;
+  city?: string | null;
+  province?: string | null;
+  employment?: string | null;
+  sourceOfFunds?: string | null;
+  idType?: ('NRC' | 'Passport') | null;
+  monthlyIncome?: number | null;
+  politicallyExposed?: boolean | null;
+  termsAccepted?: boolean | null;
+  privacyAccepted?: boolean | null;
+  /**
+   * Customer-visible review message. Used when asking for more information.
+   */
+  applicantMessage?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedAt: string;
   createdAt: string;
@@ -878,21 +635,21 @@ export interface Transaction {
   status?: 'posted' | null;
   createdBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedAt: string;
   createdAt: string;
@@ -919,12 +676,12 @@ export interface Deposit {
   createdBy?: (number | null) | Admin;
   updatedBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedAt: string;
   createdAt: string;
@@ -956,12 +713,12 @@ export interface CommitmentFee {
   createdBy?: (number | null) | Admin;
   updatedBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedAt: string;
   createdAt: string;
@@ -1004,21 +761,21 @@ export interface WithdrawalRequest {
   hold?: (number | null) | Hold;
   createdBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedAt: string;
   createdAt: string;
@@ -1051,96 +808,21 @@ export interface Hold {
   closedAt?: string | null;
   createdBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
-      } | null);
-  updatedAt: string;
-  createdAt: string;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "notifications".
- */
-export interface Notification {
-  id: number;
-  owner: number | User;
-  title: string;
-  body: string;
-  kind?: ('money' | 'security' | 'account' | 'card' | 'info') | null;
-  readAt?: string | null;
-  createdBy?:
+      } | null)
     | ({
         relationTo: 'admins';
         value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedAt: string;
-  createdAt: string;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "beneficiaries".
- */
-export interface Beneficiary {
-  id: number;
-  owner: number | User;
-  name: string;
-  kind: 'manshya' | 'bank-account' | 'mobile-money';
-  /**
-   * Manshya account number, for Manshya beneficiaries.
-   */
-  accountNumber?: string | null;
-  /**
-   * Masked account holder name confirmed when the beneficiary was added.
-   */
-  holderName?: string | null;
-  /**
-   * Bank name and account number, or mobile money number, for external beneficiaries.
-   */
-  details?: string | null;
-  removedAt?: string | null;
-  createdBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
       } | null);
   updatedAt: string;
   createdAt: string;
@@ -1179,21 +861,21 @@ export interface BillPayment {
   hold?: (number | null) | Hold;
   createdBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedAt: string;
   createdAt: string;
@@ -1237,21 +919,21 @@ export interface Card {
   deliveryNote?: string | null;
   createdBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedAt: string;
   createdAt: string;
@@ -1282,21 +964,565 @@ export interface CashOutCode {
   transaction?: (number | null) | Transaction;
   createdBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedBy?:
     | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
         relationTo: 'admins';
         value: number | Admin;
-      } | null)
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * Card authorisations, captures, reversals and refunds from the card network. Read only.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "card-transactions".
+ */
+export interface CardTransaction {
+  id: number;
+  /**
+   * The network's reference for this message; the same reference is never processed twice.
+   */
+  networkReference: string;
+  kind: 'purchase' | 'refund';
+  card?: (number | null) | Card;
+  account?: (number | null) | Account;
+  owner?: (number | null) | User;
+  /**
+   * Requested amount, in ngwee.
+   */
+  amount: number;
+  capturedAmount?: number | null;
+  /**
+   * Purchases only: total refunded against this purchase.
+   */
+  refundedAmount?: number | null;
+  currency?: string | null;
+  merchantName?: string | null;
+  /**
+   * Merchant category code (MCC).
+   */
+  merchantCategory?: string | null;
+  merchantCountry?: string | null;
+  channel?: ('pos' | 'contactless' | 'online' | 'atm') | null;
+  status: 'authorized' | 'declined' | 'captured' | 'reversed' | 'refunded';
+  declineReason?: string | null;
+  /**
+   * SHA-256 fingerprint of the processor token the message named (the token itself is not stored here). Lets a retry be matched to its original message even when the token named no card.
+   */
+  cardTokenHash?: string | null;
+  hold?: (number | null) | Hold;
+  /**
+   * Refunds only: the purchase being refunded.
+   */
+  originalReference?: string | null;
+  ledgerReference?: string | null;
+  /**
+   * Which card network adapter delivered this message. "mock" is the sandbox simulator.
+   */
+  adapter?: string | null;
+  createdBy?:
     | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * EFT and mobile-money messages from payment providers. Read only.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "gateway-messages".
+ */
+export interface GatewayMessage {
+  id: number;
+  /**
+   * Rail and provider reference. The same reference is never processed twice.
+   */
+  reference: string;
+  rail: 'eft' | 'mobile-money';
+  kind: 'credit' | 'payout-result';
+  providerReference: string;
+  /**
+   * SHA-256 of the message content. A repeated reference must carry the same content.
+   */
+  fingerprint: string;
+  status: 'posted' | 'unmatched' | 'settled' | 'returned';
+  /**
+   * In ngwee.
+   */
+  amount: number;
+  /**
+   * The account number the provider named (credits).
+   */
+  accountNumber?: string | null;
+  account?: (number | null) | Account;
+  payerName?: string | null;
+  narrative?: string | null;
+  withdrawal?: (number | null) | WithdrawalRequest;
+  transaction?: (number | null) | Transaction;
+  /**
+   * Suspense journal for money with no matching account.
+   */
+  journalReference?: string | null;
+  detail?: string | null;
+  adapter?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "adjustments".
+ */
+export interface Adjustment {
+  id: number;
+  account: number | Account;
+  kind: 'fee' | 'refund' | 'reversal' | 'adjustment';
+  /**
+   * Fees always debit and refunds always credit. Choose for reversals and adjustments. Every debit must be approved by a second staff member before it posts.
+   */
+  direction?: ('credit' | 'debit') | null;
+  amountKwacha: number;
+  /**
+   * Shown to the customer.
+   */
+  reason: string;
+  /**
+   * The transaction reference this reverses or refunds.
+   */
+  relatedReference?: string | null;
+  transaction?: (number | null) | Transaction;
+  /**
+   * A debit waits here until a different staff member approves it. Set Posted to approve or Rejected to refuse.
+   */
+  status?: ('posted' | 'pending-approval' | 'rejected') | null;
+  /**
+   * Required when rejecting.
+   */
+  decisionNote?: string | null;
+  approvedBy?: (number | null) | Admin;
+  decidedAt?: string | null;
+  createdBy?: (number | null) | Admin;
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "risk-flags".
+ */
+export interface RiskFlag {
+  id: number;
+  rule: 'large-transfer' | 'rapid-transfers' | 'large-withdrawal' | 'new-beneficiary-large-payment' | 'structuring';
+  account: number | Account;
+  detail?: string | null;
+  transactionReference?: string | null;
+  status?: ('open' | 'cleared' | 'escalated') | null;
+  /**
+   * Internal. Record what you checked and why you cleared or escalated it.
+   */
+  note?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "scheduled-transfers".
+ */
+export interface ScheduledTransfer {
+  id: number;
+  owner: number | User;
+  account: number | Account;
+  toAccountNumber: string;
+  /**
+   * Ngwee (100 ngwee = K1).
+   */
+  amount: number;
+  narrative?: string | null;
+  frequency: 'once' | 'weekly' | 'monthly';
+  nextRunAt: string;
+  endsAt?: string | null;
+  status?: ('active' | 'completed' | 'cancelled' | 'stopped') | null;
+  lastRunAt?: string | null;
+  lastResult?: string | null;
+  failures?: number | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "loan-applications".
+ */
+export interface LoanApplication {
+  id: number;
+  reference?: string | null;
+  owner: number | User;
+  account: number | Account;
+  /**
+   * Ngwee (100 ngwee = K1).
+   */
+  amount: number;
+  amountKwacha?: string | null;
+  termMonths: number;
+  purpose: 'business' | 'education' | 'home' | 'vehicle' | 'emergency' | 'other';
+  /**
+   * Employer or business, and role.
+   */
+  employment: string;
+  /**
+   * Ngwee per month, as stated by the customer. Verify with documents.
+   */
+  monthlyIncome: number;
+  details?: string | null;
+  status?: ('submitted' | 'in-review' | 'approved' | 'declined' | 'disbursed' | 'repaid') | null;
+  /**
+   * Visible to the customer. Required when approving or declining.
+   */
+  staffNote?: string | null;
+  decidedBy?: (number | null) | Admin;
+  /**
+   * Yearly rate in the signed agreement. Set when paying out.
+   */
+  interestRatePct?: number | null;
+  /**
+   * Tick when the signed loan agreement is on file. Required to pay out.
+   */
+  agreementSigned?: boolean | null;
+  /**
+   * Ngwee. Worked out when paid out.
+   */
+  monthlyInstalment?: number | null;
+  /**
+   * Ngwee. Principal plus interest.
+   */
+  totalRepayable?: number | null;
+  /**
+   * Ngwee still to repay.
+   */
+  outstanding?: number | null;
+  disbursedBy?: (number | null) | Admin;
+  disbursedAt?: string | null;
+  disbursementTransaction?: (number | null) | Transaction;
+  decidedAt?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * Names customers are screened against. Changes screen every customer again.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "sanctions-entries".
+ */
+export interface SanctionsEntry {
+  id: number;
+  name: string;
+  /**
+   * Other spellings or names, one per line.
+   */
+  aliases?: string | null;
+  /**
+   * Which published list, and its reference for this entry.
+   */
+  listSource: string;
+  /**
+   * Inactive entries are not screened against.
+   */
+  active?: boolean | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * Possible sanctions matches. Outflows are blocked while a hit is open.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "screening-hits".
+ */
+export interface ScreeningHit {
+  id: number;
+  user: number | User;
+  entry: number | SanctionsEntry;
+  screenedName: string;
+  listedName: string;
+  status: 'open' | 'cleared' | 'confirmed';
+  /**
+   * Required to decide: what you checked (date of birth, nationality, documents...).
+   */
+  decisionNote?: string | null;
+  decidedBy?: (number | null) | Admin;
+  decidedAt?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * Written automatically. Read only.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "compliance-log".
+ */
+export interface ComplianceLog {
+  id: number;
+  kind: 'kyc-level' | 'screening-hit' | 'hit-decision' | 'list-change';
+  user?: (number | null) | User;
+  staff?: (number | null) | Admin;
+  detail: string;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * Teller cash drawers. Managed from the teller page (/staff/teller).
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "teller-drawers".
+ */
+export interface TellerDrawer {
+  id: number;
+  reference: string;
+  teller: number | Admin;
+  branch: string;
+  status: 'open' | 'closing' | 'closed';
+  /**
+   * In ngwee. Changes only with a ledger posting.
+   */
+  expectedCash: number;
+  /**
+   * The teller's count at close, in ngwee.
+   */
+  countedCash?: number | null;
+  /**
+   * Counted minus expected, in ngwee: negative is a shortage.
+   */
+  difference?: number | null;
+  openedAt?: string | null;
+  closeRequestedAt?: string | null;
+  closedAt?: string | null;
+  /**
+   * Who approved the closing count.
+   */
+  closedBy?: (number | null) | Admin;
+  note?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * Counter cash and vault floats. Read only.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "teller-transactions".
+ */
+export interface TellerTransaction {
+  id: number;
+  reference: string;
+  drawer: number | TellerDrawer;
+  teller: number | Admin;
+  kind: 'float-in' | 'float-out' | 'cash-deposit' | 'cash-withdrawal';
+  /**
+   * In ngwee.
+   */
+  amount: number;
+  account?: (number | null) | Account;
+  /**
+   * Which document the teller checked for a withdrawal. The number is not stored.
+   */
+  identityChecked?: ('nrc' | 'passport' | 'driving-licence') | null;
+  status: 'pending-approval' | 'posted' | 'rejected';
+  decidedBy?: (number | null) | Admin;
+  decidedAt?: string | null;
+  ledgerReference?: string | null;
+  note?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedAt: string;
   createdAt: string;
@@ -1357,21 +1583,21 @@ export interface Atm {
   applicationVersion?: string | null;
   createdBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedAt: string;
   createdAt: string;
@@ -1409,21 +1635,21 @@ export interface AtmTransaction {
   note?: string | null;
   createdBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedAt: string;
   createdAt: string;
@@ -1444,21 +1670,21 @@ export interface AtmSession {
   approvedAt?: string | null;
   createdBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedAt: string;
   createdAt: string;
@@ -1523,366 +1749,276 @@ export interface AtmCashEvent {
   journalReference?: string | null;
   createdBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedAt: string;
   createdAt: string;
 }
 /**
- * Card authorisations, captures, reversals and refunds from the card network. Read only.
- *
  * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "card-transactions".
+ * via the `definition` "application-documents".
  */
-export interface CardTransaction {
+export interface ApplicationDocument {
   id: number;
-  /**
-   * The network's reference for this message; the same reference is never processed twice.
-   */
-  networkReference: string;
-  kind: 'purchase' | 'refund';
-  card?: (number | null) | Card;
-  account?: (number | null) | Account;
-  owner?: (number | null) | User;
-  /**
-   * Requested amount, in ngwee.
-   */
-  amount: number;
-  capturedAmount?: number | null;
-  /**
-   * Purchases only: total refunded against this purchase.
-   */
-  refundedAmount?: number | null;
-  currency?: string | null;
-  merchantName?: string | null;
-  /**
-   * Merchant category code (MCC).
-   */
-  merchantCategory?: string | null;
-  merchantCountry?: string | null;
-  channel?: ('pos' | 'contactless' | 'online' | 'atm') | null;
-  status: 'authorized' | 'declined' | 'captured' | 'reversed' | 'refunded';
-  declineReason?: string | null;
-  /**
-   * SHA-256 fingerprint of the processor token the message named (the token itself is not stored here). Lets a retry be matched to its original message even when the token named no card.
-   */
-  cardTokenHash?: string | null;
-  hold?: (number | null) | Hold;
-  /**
-   * Refunds only: the purchase being refunded.
-   */
-  originalReference?: string | null;
-  ledgerReference?: string | null;
-  /**
-   * Which card network adapter delivered this message. "mock" is the sandbox simulator.
-   */
-  adapter?: string | null;
+  owner: number | User;
+  application: number | Application;
+  kind: 'identity' | 'address' | 'supporting' | 'selfie';
   createdBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedBy?:
     | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
         relationTo: 'admins';
         value: number | Admin;
-      } | null)
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+  url?: string | null;
+  thumbnailURL?: string | null;
+  filename?: string | null;
+  mimeType?: string | null;
+  filesize?: number | null;
+  width?: number | null;
+  height?: number | null;
+  _stored?: boolean | null;
+  _transforms?: UploadTransforms;
+  original?: {
+    filename?: string | null;
+    url?: string | null;
+    mimeType?: string | null;
+    filesize?: number | null;
+    width?: number | null;
+    height?: number | null;
+    prefix?: string | null;
+    _objectKey?: string | null;
+    _stored?: boolean | null;
+  };
+  focalX?: number | null;
+  focalY?: number | null;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "support-requests".
+ */
+export interface SupportRequest {
+  id: number;
+  reference?: string | null;
+  owner?: (number | null) | User;
+  name: string;
+  email: string;
+  topic:
+    | 'General enquiry'
+    | 'Application help'
+    | 'Business demo'
+    | 'Insurance enquiry'
+    | 'Complaint'
+    | 'Security concern'
+    | 'FX quote';
+  message: string;
+  consent: boolean;
+  status?: ('new' | 'in-progress' | 'closed') | null;
+  /**
+   * Customer-visible reply. Do not include internal or confidential notes.
+   */
+  reply?: string | null;
+  createdBy?:
     | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedAt: string;
   createdAt: string;
 }
 /**
- * EFT and mobile-money messages from payment providers. Read only.
- *
  * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "gateway-messages".
+ * via the `definition` "notifications".
  */
-export interface GatewayMessage {
+export interface Notification {
   id: number;
+  owner: number | User;
+  title: string;
+  body: string;
+  kind?: ('money' | 'security' | 'account' | 'card' | 'info') | null;
+  readAt?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "beneficiaries".
+ */
+export interface Beneficiary {
+  id: number;
+  owner: number | User;
+  name: string;
+  kind: 'manshya' | 'bank-account' | 'mobile-money';
   /**
-   * Rail and provider reference. The same reference is never processed twice.
-   */
-  reference: string;
-  rail: 'eft' | 'mobile-money';
-  kind: 'credit' | 'payout-result';
-  providerReference: string;
-  /**
-   * SHA-256 of the message content. A repeated reference must carry the same content.
-   */
-  fingerprint: string;
-  status: 'posted' | 'unmatched' | 'settled' | 'returned';
-  /**
-   * In ngwee.
-   */
-  amount: number;
-  /**
-   * The account number the provider named (credits).
+   * Manshya account number, for Manshya beneficiaries.
    */
   accountNumber?: string | null;
-  account?: (number | null) | Account;
-  payerName?: string | null;
-  narrative?: string | null;
-  withdrawal?: (number | null) | WithdrawalRequest;
-  transaction?: (number | null) | Transaction;
   /**
-   * Suspense journal for money with no matching account.
+   * Masked account holder name confirmed when the beneficiary was added.
    */
-  journalReference?: string | null;
-  detail?: string | null;
-  adapter?: string | null;
+  holderName?: string | null;
+  /**
+   * Bank name and account number, or mobile money number, for external beneficiaries.
+   */
+  details?: string | null;
+  removedAt?: string | null;
   createdBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
     | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedAt: string;
   createdAt: string;
 }
 /**
- * Names customers are screened against. Changes screen every customer again.
+ * The bank's general ledger accounts. Balances are on Staff reports > General ledger.
  *
  * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "sanctions-entries".
+ * via the `definition` "gl-accounts".
  */
-export interface SanctionsEntry {
+export interface GlAccount {
   id: number;
+  code: string;
   name: string;
-  /**
-   * Other spellings or names, one per line.
-   */
-  aliases?: string | null;
-  /**
-   * Which published list, and its reference for this entry.
-   */
-  listSource: string;
-  /**
-   * Inactive entries are not screened against.
-   */
-  active?: boolean | null;
+  type: 'asset' | 'liability' | 'equity' | 'income' | 'expense';
+  description?: string | null;
   createdBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
     | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedAt: string;
   createdAt: string;
 }
 /**
- * Possible sanctions matches. Outflows are blocked while a hit is open.
- *
  * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "screening-hits".
+ * via the `definition` "journal-entries".
  */
-export interface ScreeningHit {
-  id: number;
-  user: number | User;
-  entry: number | SanctionsEntry;
-  screenedName: string;
-  listedName: string;
-  status: 'open' | 'cleared' | 'confirmed';
-  /**
-   * Required to decide: what you checked (date of birth, nationality, documents...).
-   */
-  decisionNote?: string | null;
-  decidedBy?: (number | null) | Admin;
-  decidedAt?: string | null;
-  createdBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedAt: string;
-  createdAt: string;
-}
-/**
- * Written automatically. Read only.
- *
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "compliance-log".
- */
-export interface ComplianceLog {
-  id: number;
-  kind: 'kyc-level' | 'screening-hit' | 'hit-decision' | 'list-change';
-  user?: (number | null) | User;
-  staff?: (number | null) | Admin;
-  detail: string;
-  createdBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedAt: string;
-  createdAt: string;
-}
-/**
- * Teller cash drawers. Managed from the teller page (/staff/teller).
- *
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "teller-drawers".
- */
-export interface TellerDrawer {
+export interface JournalEntry {
   id: number;
   reference: string;
-  teller: number | Admin;
-  branch: string;
-  status: 'open' | 'closing' | 'closed';
+  groupId?: string | null;
   /**
-   * In ngwee. Changes only with a ledger posting.
+   * The posting type that created this journal.
    */
-  expectedCash: number;
-  /**
-   * The teller's count at close, in ngwee.
-   */
-  countedCash?: number | null;
-  /**
-   * Counted minus expected, in ngwee: negative is a shortage.
-   */
-  difference?: number | null;
-  openedAt?: string | null;
-  closeRequestedAt?: string | null;
-  closedAt?: string | null;
-  /**
-   * Who approved the closing count.
-   */
-  closedBy?: (number | null) | Admin;
-  note?: string | null;
+  source: string;
+  narrative?: string | null;
+  transaction?: (number | null) | Transaction;
+  lines: {
+    account: number | GlAccount;
+    code: string;
+    /**
+     * Ngwee
+     */
+    debit?: number | null;
+    /**
+     * Ngwee
+     */
+    credit?: number | null;
+    customerAccount?: (number | null) | Account;
+    id?: string | null;
+  }[];
   createdBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
     | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
-      } | null);
-  updatedAt: string;
-  createdAt: string;
-}
-/**
- * Counter cash and vault floats. Read only.
- *
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "teller-transactions".
- */
-export interface TellerTransaction {
-  id: number;
-  reference: string;
-  drawer: number | TellerDrawer;
-  teller: number | Admin;
-  kind: 'float-in' | 'float-out' | 'cash-deposit' | 'cash-withdrawal';
-  /**
-   * In ngwee.
-   */
-  amount: number;
-  account?: (number | null) | Account;
-  /**
-   * Which document the teller checked for a withdrawal. The number is not stored.
-   */
-  identityChecked?: ('nrc' | 'passport' | 'driving-licence') | null;
-  status: 'pending-approval' | 'posted' | 'rejected';
-  decidedBy?: (number | null) | Admin;
-  decidedAt?: string | null;
-  ledgerReference?: string | null;
-  note?: string | null;
-  createdBy?:
+      } | null)
     | ({
         relationTo: 'admins';
         value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
       } | null);
   updatedAt: string;
   createdAt: string;
@@ -1963,109 +2099,138 @@ export interface Leader {
   published?: boolean | null;
   createdBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedAt: string;
   createdAt: string;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "whatsapp-sessions".
+ * via the `definition` "media".
  */
-export interface WhatsappSession {
+export interface Media {
   id: number;
-  phone: string;
-  step: string;
-  data?:
-    | {
-        [k: string]: unknown;
-      }
-    | unknown[]
-    | string
-    | number
-    | boolean
-    | null;
-  user?: (number | null) | User;
-  application?: (number | null) | Application;
-  processedIds?:
-    | {
-        [k: string]: unknown;
-      }
-    | unknown[]
-    | string
-    | number
-    | boolean
-    | null;
-  claimTokenHash?: string | null;
-  claimExpiresAt?: string | null;
-  optedOut?: boolean | null;
-  consentAt?: string | null;
-  lastMessageAt?: string | null;
+  alt: string;
+  _h_folders?: (number | null) | Folder;
+  _h_tags?: (number | Tag)[] | null;
   createdBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
     | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedAt: string;
   createdAt: string;
+  url?: string | null;
+  thumbnailURL?: string | null;
+  filename?: string | null;
+  mimeType?: string | null;
+  filesize?: number | null;
+  width?: number | null;
+  height?: number | null;
+  _stored?: boolean | null;
+  _transforms?: UploadTransforms;
+  original?: {
+    filename?: string | null;
+    url?: string | null;
+    mimeType?: string | null;
+    filesize?: number | null;
+    width?: number | null;
+    height?: number | null;
+    prefix?: string | null;
+    _objectKey?: string | null;
+    _stored?: boolean | null;
+  };
+  focalX?: number | null;
+  focalY?: number | null;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "push-subscriptions".
+ * via the `definition` "folders".
  */
-export interface PushSubscription {
+export interface Folder {
   id: number;
-  owner: number | User;
-  endpoint: string;
-  p256dh: string;
-  auth: string;
+  _h_folders?: (number | null) | Folder;
+  name: string;
   createdBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
     | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedAt: string;
   createdAt: string;
+  _h_slugPath?: string | null;
+  _h_titlePath?: string | null;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "tags".
+ */
+export interface Tag {
+  id: number;
+  _h_tags?: (number | null) | Tag;
+  name: string;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+  _h_slugPath?: string | null;
+  _h_titlePath?: string | null;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
@@ -2160,21 +2325,21 @@ export interface Vacancy {
     | null;
   createdBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedAt: string;
   createdAt: string;
@@ -2307,21 +2472,21 @@ export interface JobApplication {
     | null;
   createdBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedAt: string;
   createdAt: string;
@@ -2352,21 +2517,21 @@ export interface JobApplicationDocument {
   requestNote?: string | null;
   createdBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedAt: string;
   createdAt: string;
@@ -2405,302 +2570,140 @@ export interface CareersAudit {
   detail?: string | null;
   createdBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedAt: string;
   createdAt: string;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "adjustments".
+ * via the `definition` "otp-challenges".
  */
-export interface Adjustment {
+export interface OtpChallenge {
   id: number;
-  account: number | Account;
-  kind: 'fee' | 'refund' | 'reversal' | 'adjustment';
-  /**
-   * Fees always debit and refunds always credit. Choose for reversals and adjustments. Every debit must be approved by a second staff member before it posts.
-   */
-  direction?: ('credit' | 'debit') | null;
-  amountKwacha: number;
-  /**
-   * Shown to the customer.
-   */
-  reason: string;
-  /**
-   * The transaction reference this reverses or refunds.
-   */
-  relatedReference?: string | null;
-  transaction?: (number | null) | Transaction;
-  /**
-   * A debit waits here until a different staff member approves it. Set Posted to approve or Rejected to refuse.
-   */
-  status?: ('posted' | 'pending-approval' | 'rejected') | null;
-  /**
-   * Required when rejecting.
-   */
-  decisionNote?: string | null;
-  approvedBy?: (number | null) | Admin;
-  decidedAt?: string | null;
-  createdBy?: (number | null) | Admin;
-  updatedBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedAt: string;
-  createdAt: string;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "risk-flags".
- */
-export interface RiskFlag {
-  id: number;
-  rule: 'large-transfer' | 'rapid-transfers' | 'large-withdrawal' | 'new-beneficiary-large-payment' | 'structuring';
-  account: number | Account;
-  detail?: string | null;
-  transactionReference?: string | null;
-  status?: ('open' | 'cleared' | 'escalated') | null;
-  /**
-   * Internal. Record what you checked and why you cleared or escalated it.
-   */
-  note?: string | null;
+  user: number | User;
+  channel: 'email' | 'phone';
+  destination: string;
+  codeHash: string;
+  expiresAt: string;
+  attempts?: number | null;
+  consumedAt?: string | null;
   createdBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedAt: string;
   createdAt: string;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "scheduled-transfers".
+ * via the `definition` "whatsapp-sessions".
  */
-export interface ScheduledTransfer {
+export interface WhatsappSession {
+  id: number;
+  phone: string;
+  step: string;
+  data?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  user?: (number | null) | User;
+  application?: (number | null) | Application;
+  processedIds?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  claimTokenHash?: string | null;
+  claimExpiresAt?: string | null;
+  optedOut?: boolean | null;
+  consentAt?: string | null;
+  lastMessageAt?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "push-subscriptions".
+ */
+export interface PushSubscription {
   id: number;
   owner: number | User;
-  account: number | Account;
-  toAccountNumber: string;
-  /**
-   * Ngwee (100 ngwee = K1).
-   */
-  amount: number;
-  narrative?: string | null;
-  frequency: 'once' | 'weekly' | 'monthly';
-  nextRunAt: string;
-  endsAt?: string | null;
-  status?: ('active' | 'completed' | 'cancelled' | 'stopped') | null;
-  lastRunAt?: string | null;
-  lastResult?: string | null;
-  failures?: number | null;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
   createdBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
     | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
-      } | null);
-  updatedAt: string;
-  createdAt: string;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "loan-applications".
- */
-export interface LoanApplication {
-  id: number;
-  reference?: string | null;
-  owner: number | User;
-  account: number | Account;
-  /**
-   * Ngwee (100 ngwee = K1).
-   */
-  amount: number;
-  amountKwacha?: string | null;
-  termMonths: number;
-  purpose: 'business' | 'education' | 'home' | 'vehicle' | 'emergency' | 'other';
-  /**
-   * Employer or business, and role.
-   */
-  employment: string;
-  /**
-   * Ngwee per month, as stated by the customer. Verify with documents.
-   */
-  monthlyIncome: number;
-  details?: string | null;
-  status?: ('submitted' | 'in-review' | 'approved' | 'declined' | 'disbursed' | 'repaid') | null;
-  /**
-   * Visible to the customer. Required when approving or declining.
-   */
-  staffNote?: string | null;
-  decidedBy?: (number | null) | Admin;
-  /**
-   * Yearly rate in the signed agreement. Set when paying out.
-   */
-  interestRatePct?: number | null;
-  /**
-   * Tick when the signed loan agreement is on file. Required to pay out.
-   */
-  agreementSigned?: boolean | null;
-  /**
-   * Ngwee. Worked out when paid out.
-   */
-  monthlyInstalment?: number | null;
-  /**
-   * Ngwee. Principal plus interest.
-   */
-  totalRepayable?: number | null;
-  /**
-   * Ngwee still to repay.
-   */
-  outstanding?: number | null;
-  disbursedBy?: (number | null) | Admin;
-  disbursedAt?: string | null;
-  disbursementTransaction?: (number | null) | Transaction;
-  decidedAt?: string | null;
-  createdBy?:
+      } | null)
     | ({
         relationTo: 'admins';
         value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedAt: string;
-  createdAt: string;
-}
-/**
- * The bank's general ledger accounts. Balances are on Staff reports > General ledger.
- *
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "gl-accounts".
- */
-export interface GlAccount {
-  id: number;
-  code: string;
-  name: string;
-  type: 'asset' | 'liability' | 'equity' | 'income' | 'expense';
-  description?: string | null;
-  createdBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedAt: string;
-  createdAt: string;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "journal-entries".
- */
-export interface JournalEntry {
-  id: number;
-  reference: string;
-  groupId?: string | null;
-  /**
-   * The posting type that created this journal.
-   */
-  source: string;
-  narrative?: string | null;
-  transaction?: (number | null) | Transaction;
-  lines: {
-    account: number | GlAccount;
-    code: string;
-    /**
-     * Ngwee
-     */
-    debit?: number | null;
-    /**
-     * Ngwee
-     */
-    credit?: number | null;
-    customerAccount?: (number | null) | Account;
-    id?: string | null;
-  }[];
-  createdBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
       } | null);
   updatedAt: string;
   createdAt: string;
@@ -2730,42 +2733,6 @@ export interface PayloadLockedDocument {
   id: number;
   document?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'media';
-        value: number | Media;
-      } | null)
-    | ({
-        relationTo: 'folders';
-        value: number | Folder;
-      } | null)
-    | ({
-        relationTo: 'tags';
-        value: number | Tag;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null)
-    | ({
-        relationTo: 'applications';
-        value: number | Application;
-      } | null)
-    | ({
-        relationTo: 'application-documents';
-        value: number | ApplicationDocument;
-      } | null)
-    | ({
-        relationTo: 'support-requests';
-        value: number | SupportRequest;
-      } | null)
-    | ({
-        relationTo: 'otp-challenges';
-        value: number | OtpChallenge;
-      } | null)
-    | ({
         relationTo: 'accounts';
         value: number | Account;
       } | null)
@@ -2786,14 +2753,6 @@ export interface PayloadLockedDocument {
         value: number | WithdrawalRequest;
       } | null)
     | ({
-        relationTo: 'notifications';
-        value: number | Notification;
-      } | null)
-    | ({
-        relationTo: 'beneficiaries';
-        value: number | Beneficiary;
-      } | null)
-    | ({
         relationTo: 'bill-payments';
         value: number | BillPayment;
       } | null)
@@ -2806,22 +2765,6 @@ export interface PayloadLockedDocument {
         value: number | CashOutCode;
       } | null)
     | ({
-        relationTo: 'atms';
-        value: number | Atm;
-      } | null)
-    | ({
-        relationTo: 'atm-transactions';
-        value: number | AtmTransaction;
-      } | null)
-    | ({
-        relationTo: 'atm-sessions';
-        value: number | AtmSession;
-      } | null)
-    | ({
-        relationTo: 'atm-cash-events';
-        value: number | AtmCashEvent;
-      } | null)
-    | ({
         relationTo: 'holds';
         value: number | Hold;
       } | null)
@@ -2832,6 +2775,22 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'gateway-messages';
         value: number | GatewayMessage;
+      } | null)
+    | ({
+        relationTo: 'adjustments';
+        value: number | Adjustment;
+      } | null)
+    | ({
+        relationTo: 'risk-flags';
+        value: number | RiskFlag;
+      } | null)
+    | ({
+        relationTo: 'scheduled-transfers';
+        value: number | ScheduledTransfer;
+      } | null)
+    | ({
+        relationTo: 'loan-applications';
+        value: number | LoanApplication;
       } | null)
     | ({
         relationTo: 'sanctions-entries';
@@ -2854,16 +2813,56 @@ export interface PayloadLockedDocument {
         value: number | TellerTransaction;
       } | null)
     | ({
+        relationTo: 'atms';
+        value: number | Atm;
+      } | null)
+    | ({
+        relationTo: 'atm-transactions';
+        value: number | AtmTransaction;
+      } | null)
+    | ({
+        relationTo: 'atm-sessions';
+        value: number | AtmSession;
+      } | null)
+    | ({
+        relationTo: 'atm-cash-events';
+        value: number | AtmCashEvent;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'applications';
+        value: number | Application;
+      } | null)
+    | ({
+        relationTo: 'application-documents';
+        value: number | ApplicationDocument;
+      } | null)
+    | ({
+        relationTo: 'support-requests';
+        value: number | SupportRequest;
+      } | null)
+    | ({
+        relationTo: 'notifications';
+        value: number | Notification;
+      } | null)
+    | ({
+        relationTo: 'beneficiaries';
+        value: number | Beneficiary;
+      } | null)
+    | ({
+        relationTo: 'gl-accounts';
+        value: number | GlAccount;
+      } | null)
+    | ({
+        relationTo: 'journal-entries';
+        value: number | JournalEntry;
+      } | null)
+    | ({
         relationTo: 'leaders';
         value: number | Leader;
-      } | null)
-    | ({
-        relationTo: 'whatsapp-sessions';
-        value: number | WhatsappSession;
-      } | null)
-    | ({
-        relationTo: 'push-subscriptions';
-        value: number | PushSubscription;
       } | null)
     | ({
         relationTo: 'vacancies';
@@ -2882,38 +2881,42 @@ export interface PayloadLockedDocument {
         value: number | CareersAudit;
       } | null)
     | ({
-        relationTo: 'adjustments';
-        value: number | Adjustment;
+        relationTo: 'admins';
+        value: number | Admin;
       } | null)
     | ({
-        relationTo: 'risk-flags';
-        value: number | RiskFlag;
+        relationTo: 'media';
+        value: number | Media;
       } | null)
     | ({
-        relationTo: 'scheduled-transfers';
-        value: number | ScheduledTransfer;
+        relationTo: 'folders';
+        value: number | Folder;
       } | null)
     | ({
-        relationTo: 'loan-applications';
-        value: number | LoanApplication;
+        relationTo: 'tags';
+        value: number | Tag;
       } | null)
     | ({
-        relationTo: 'gl-accounts';
-        value: number | GlAccount;
+        relationTo: 'otp-challenges';
+        value: number | OtpChallenge;
       } | null)
     | ({
-        relationTo: 'journal-entries';
-        value: number | JournalEntry;
+        relationTo: 'whatsapp-sessions';
+        value: number | WhatsappSession;
+      } | null)
+    | ({
+        relationTo: 'push-subscriptions';
+        value: number | PushSubscription;
       } | null);
   globalSlug?: string | null;
   user:
     | {
-        relationTo: 'admins';
-        value: number | Admin;
-      }
-    | {
         relationTo: 'users';
         value: number | User;
+      }
+    | {
+        relationTo: 'admins';
+        value: number | Admin;
       };
   updatedAt: string;
   createdAt: string;
@@ -2926,12 +2929,12 @@ export interface PayloadPreference {
   id: number;
   user:
     | {
-        relationTo: 'admins';
-        value: number | Admin;
-      }
-    | {
         relationTo: 'users';
         value: number | User;
+      }
+    | {
+        relationTo: 'admins';
+        value: number | Admin;
       };
   key?: string | null;
   value?:
@@ -2970,120 +2973,582 @@ export interface PayloadLlmInstruction {
   systemInstructions?: LexicalRichText<LexicalNodes_3DE324E4> | null;
   createdBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedBy?:
     | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
       } | null);
   updatedAt: string;
   createdAt: string;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "admins_select".
+ * via the `definition` "accounts_select".
  */
-export interface AdminsSelect<T extends boolean = true> {
-  role?: T;
+export interface AccountsSelect<T extends boolean = true> {
+  accountNumber?: T;
+  owner?: T;
+  application?: T;
+  type?: T;
+  openedInApp?: T;
+  businessName?: T;
+  registrationNumber?: T;
+  nickname?: T;
+  lockedUntil?: T;
+  savingsTarget?: T;
+  targetDate?: T;
+  currency?: T;
+  status?: T;
+  balance?: T;
+  balanceDisplay?: T;
+  commitmentAcceptedAt?: T;
+  commitmentTermsVersion?: T;
+  commitmentPaidAt?: T;
+  activatedAt?: T;
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;
   createdAt?: T;
-  email?: T;
-  resetPasswordToken?: T;
-  resetPasswordExpiration?: T;
-  salt?: T;
-  hash?: T;
-  resetPasswordRequestedAt?: T;
-  loginAttempts?: T;
-  lockUntil?: T;
-  sessions?:
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "transactions_select".
+ */
+export interface TransactionsSelect<T extends boolean = true> {
+  reference?: T;
+  account?: T;
+  owner?: T;
+  type?: T;
+  direction?: T;
+  amount?: T;
+  balanceAfter?: T;
+  narrative?: T;
+  counterpartyAccount?: T;
+  counterpartyName?: T;
+  relatedReference?: T;
+  groupId?: T;
+  status?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "deposits_select".
+ */
+export interface DepositsSelect<T extends boolean = true> {
+  account?: T;
+  amountKwacha?: T;
+  method?: T;
+  externalReference?: T;
+  receivedAt?: T;
+  note?: T;
+  transaction?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "commitment-fees_select".
+ */
+export interface CommitmentFeesSelect<T extends boolean = true> {
+  account?: T;
+  amountKwacha?: T;
+  method?: T;
+  externalReference?: T;
+  receivedAt?: T;
+  note?: T;
+  amount?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "withdrawal-requests_select".
+ */
+export interface WithdrawalRequestsSelect<T extends boolean = true> {
+  reference?: T;
+  account?: T;
+  owner?: T;
+  amount?: T;
+  amountKwacha?: T;
+  payoutMethod?: T;
+  payoutDetails?: T;
+  status?: T;
+  staffNote?: T;
+  approvedBy?: T;
+  approvedAt?: T;
+  paidBy?: T;
+  transaction?: T;
+  payoutStatus?: T;
+  hold?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "bill-payments_select".
+ */
+export interface BillPaymentsSelect<T extends boolean = true> {
+  reference?: T;
+  account?: T;
+  owner?: T;
+  category?: T;
+  biller?: T;
+  customerReference?: T;
+  amount?: T;
+  amountKwacha?: T;
+  status?: T;
+  staffNote?: T;
+  approvedBy?: T;
+  paidBy?: T;
+  transaction?: T;
+  hold?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "cards_select".
+ */
+export interface CardsSelect<T extends boolean = true> {
+  reference?: T;
+  owner?: T;
+  account?: T;
+  status?: T;
+  network?: T;
+  processorRef?: T;
+  last4?: T;
+  expiry?: T;
+  onlineEnabled?: T;
+  internationalEnabled?: T;
+  contactlessEnabled?: T;
+  dailyLimit?: T;
+  deliveryNote?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "cash-out-codes_select".
+ */
+export interface CashOutCodesSelect<T extends boolean = true> {
+  reference?: T;
+  account?: T;
+  owner?: T;
+  amount?: T;
+  amountKwacha?: T;
+  channel?: T;
+  codeHash?: T;
+  expiresAt?: T;
+  status?: T;
+  presentedCode?: T;
+  collectedAt?: T;
+  transaction?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "holds_select".
+ */
+export interface HoldsSelect<T extends boolean = true> {
+  reference?: T;
+  account?: T;
+  owner?: T;
+  amount?: T;
+  source?: T;
+  sourceReference?: T;
+  status?: T;
+  expiresAt?: T;
+  closedAt?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "card-transactions_select".
+ */
+export interface CardTransactionsSelect<T extends boolean = true> {
+  networkReference?: T;
+  kind?: T;
+  card?: T;
+  account?: T;
+  owner?: T;
+  amount?: T;
+  capturedAmount?: T;
+  refundedAmount?: T;
+  currency?: T;
+  merchantName?: T;
+  merchantCategory?: T;
+  merchantCountry?: T;
+  channel?: T;
+  status?: T;
+  declineReason?: T;
+  cardTokenHash?: T;
+  hold?: T;
+  originalReference?: T;
+  ledgerReference?: T;
+  adapter?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "gateway-messages_select".
+ */
+export interface GatewayMessagesSelect<T extends boolean = true> {
+  reference?: T;
+  rail?: T;
+  kind?: T;
+  providerReference?: T;
+  fingerprint?: T;
+  status?: T;
+  amount?: T;
+  accountNumber?: T;
+  account?: T;
+  payerName?: T;
+  narrative?: T;
+  withdrawal?: T;
+  transaction?: T;
+  journalReference?: T;
+  detail?: T;
+  adapter?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "adjustments_select".
+ */
+export interface AdjustmentsSelect<T extends boolean = true> {
+  account?: T;
+  kind?: T;
+  direction?: T;
+  amountKwacha?: T;
+  reason?: T;
+  relatedReference?: T;
+  transaction?: T;
+  status?: T;
+  decisionNote?: T;
+  approvedBy?: T;
+  decidedAt?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "risk-flags_select".
+ */
+export interface RiskFlagsSelect<T extends boolean = true> {
+  rule?: T;
+  account?: T;
+  detail?: T;
+  transactionReference?: T;
+  status?: T;
+  note?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "scheduled-transfers_select".
+ */
+export interface ScheduledTransfersSelect<T extends boolean = true> {
+  owner?: T;
+  account?: T;
+  toAccountNumber?: T;
+  amount?: T;
+  narrative?: T;
+  frequency?: T;
+  nextRunAt?: T;
+  endsAt?: T;
+  status?: T;
+  lastRunAt?: T;
+  lastResult?: T;
+  failures?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "loan-applications_select".
+ */
+export interface LoanApplicationsSelect<T extends boolean = true> {
+  reference?: T;
+  owner?: T;
+  account?: T;
+  amount?: T;
+  amountKwacha?: T;
+  termMonths?: T;
+  purpose?: T;
+  employment?: T;
+  monthlyIncome?: T;
+  details?: T;
+  status?: T;
+  staffNote?: T;
+  decidedBy?: T;
+  interestRatePct?: T;
+  agreementSigned?: T;
+  monthlyInstalment?: T;
+  totalRepayable?: T;
+  outstanding?: T;
+  disbursedBy?: T;
+  disbursedAt?: T;
+  disbursementTransaction?: T;
+  decidedAt?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "sanctions-entries_select".
+ */
+export interface SanctionsEntriesSelect<T extends boolean = true> {
+  name?: T;
+  aliases?: T;
+  listSource?: T;
+  active?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "screening-hits_select".
+ */
+export interface ScreeningHitsSelect<T extends boolean = true> {
+  user?: T;
+  entry?: T;
+  screenedName?: T;
+  listedName?: T;
+  status?: T;
+  decisionNote?: T;
+  decidedBy?: T;
+  decidedAt?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "compliance-log_select".
+ */
+export interface ComplianceLogSelect<T extends boolean = true> {
+  kind?: T;
+  user?: T;
+  staff?: T;
+  detail?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "teller-drawers_select".
+ */
+export interface TellerDrawersSelect<T extends boolean = true> {
+  reference?: T;
+  teller?: T;
+  branch?: T;
+  status?: T;
+  expectedCash?: T;
+  countedCash?: T;
+  difference?: T;
+  openedAt?: T;
+  closeRequestedAt?: T;
+  closedAt?: T;
+  closedBy?: T;
+  note?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "teller-transactions_select".
+ */
+export interface TellerTransactionsSelect<T extends boolean = true> {
+  reference?: T;
+  drawer?: T;
+  teller?: T;
+  kind?: T;
+  amount?: T;
+  account?: T;
+  identityChecked?: T;
+  status?: T;
+  decidedBy?: T;
+  decidedAt?: T;
+  ledgerReference?: T;
+  note?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "atms_select".
+ */
+export interface AtmsSelect<T extends boolean = true> {
+  terminalId?: T;
+  displayName?: T;
+  status?: T;
+  location?:
     | T
     | {
-        id?: T;
-        createdAt?: T;
-        expiresAt?: T;
-        refreshCount?: T;
-        refreshedAt?: T;
-        label?: T;
-        type?: T;
-        metadata?: T;
+        address?: T;
+        city?: T;
+        siteType?: T;
       };
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "media_select".
- */
-export interface MediaSelect<T extends boolean = true> {
-  alt?: T;
-  _h_folders?: T;
-  _h_tags?: T;
-  createdBy?: T;
-  updatedBy?: T;
-  updatedAt?: T;
-  createdAt?: T;
-  url?: T;
-  thumbnailURL?: T;
-  filename?: T;
-  mimeType?: T;
-  filesize?: T;
-  width?: T;
-  height?: T;
-  _stored?: T;
-  _transforms?: T;
-  original?:
+  acceptsDeposits?: T;
+  cashRevision?: T;
+  cash?:
     | T
     | {
-        filename?: T;
-        url?: T;
-        mimeType?: T;
-        filesize?: T;
-        width?: T;
-        height?: T;
-        prefix?: T;
-        _objectKey?: T;
-        _stored?: T;
+        notes20?: T;
+        notes50?: T;
+        notes100?: T;
       };
-  focalX?: T;
-  focalY?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "folders_select".
- */
-export interface FoldersSelect<T extends boolean = true> {
-  _h_folders?: T;
-  name?: T;
+  newTerminalKey?: T;
+  keyHash?: T;
+  cashTotal?: T;
+  cashLevel?: T;
+  connection?: T;
+  failedCodeAttempts?: T;
+  codeLockedUntil?: T;
+  lastHeartbeatAt?: T;
+  applicationVersion?: T;
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;
   createdAt?: T;
-  _h_slugPath?: T;
-  _h_titlePath?: T;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "tags_select".
+ * via the `definition` "atm-transactions_select".
  */
-export interface TagsSelect<T extends boolean = true> {
-  _h_tags?: T;
-  name?: T;
+export interface AtmTransactionsSelect<T extends boolean = true> {
+  reference?: T;
+  terminal?: T;
+  type?: T;
+  status?: T;
+  account?: T;
+  owner?: T;
+  amount?: T;
+  amountKwacha?: T;
+  notes?: T;
+  ledgerReference?: T;
+  note?: T;
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;
   createdAt?: T;
-  _h_slugPath?: T;
-  _h_titlePath?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "atm-sessions_select".
+ */
+export interface AtmSessionsSelect<T extends boolean = true> {
+  codeHash?: T;
+  tokenHash?: T;
+  terminal?: T;
+  status?: T;
+  owner?: T;
+  account?: T;
+  expiresAt?: T;
+  approvedAt?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "atm-cash-events_select".
+ */
+export interface AtmCashEventsSelect<T extends boolean = true> {
+  reference?: T;
+  atm?: T;
+  kind?: T;
+  notes?:
+    | T
+    | {
+        notes20?: T;
+        notes50?: T;
+        notes100?: T;
+      };
+  valueKwacha?: T;
+  reason?: T;
+  status?: T;
+  decisionNote?: T;
+  requestedBy?: T;
+  decidedBy?: T;
+  decidedAt?: T;
+  before?:
+    | T
+    | {
+        notes20?: T;
+        notes50?: T;
+        notes100?: T;
+      };
+  after?:
+    | T
+    | {
+        notes20?: T;
+        notes50?: T;
+        notes100?: T;
+      };
+  cashRevision?: T;
+  differenceNgwee?: T;
+  differenceKwacha?: T;
+  journalReference?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
@@ -3222,134 +3687,6 @@ export interface SupportRequestsSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "otp-challenges_select".
- */
-export interface OtpChallengesSelect<T extends boolean = true> {
-  user?: T;
-  channel?: T;
-  destination?: T;
-  codeHash?: T;
-  expiresAt?: T;
-  attempts?: T;
-  consumedAt?: T;
-  createdBy?: T;
-  updatedBy?: T;
-  updatedAt?: T;
-  createdAt?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "accounts_select".
- */
-export interface AccountsSelect<T extends boolean = true> {
-  accountNumber?: T;
-  owner?: T;
-  application?: T;
-  type?: T;
-  openedInApp?: T;
-  businessName?: T;
-  registrationNumber?: T;
-  nickname?: T;
-  lockedUntil?: T;
-  savingsTarget?: T;
-  targetDate?: T;
-  currency?: T;
-  status?: T;
-  balance?: T;
-  balanceDisplay?: T;
-  commitmentAcceptedAt?: T;
-  commitmentTermsVersion?: T;
-  commitmentPaidAt?: T;
-  activatedAt?: T;
-  createdBy?: T;
-  updatedBy?: T;
-  updatedAt?: T;
-  createdAt?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "transactions_select".
- */
-export interface TransactionsSelect<T extends boolean = true> {
-  reference?: T;
-  account?: T;
-  owner?: T;
-  type?: T;
-  direction?: T;
-  amount?: T;
-  balanceAfter?: T;
-  narrative?: T;
-  counterpartyAccount?: T;
-  counterpartyName?: T;
-  relatedReference?: T;
-  groupId?: T;
-  status?: T;
-  createdBy?: T;
-  updatedBy?: T;
-  updatedAt?: T;
-  createdAt?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "deposits_select".
- */
-export interface DepositsSelect<T extends boolean = true> {
-  account?: T;
-  amountKwacha?: T;
-  method?: T;
-  externalReference?: T;
-  receivedAt?: T;
-  note?: T;
-  transaction?: T;
-  createdBy?: T;
-  updatedBy?: T;
-  updatedAt?: T;
-  createdAt?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "commitment-fees_select".
- */
-export interface CommitmentFeesSelect<T extends boolean = true> {
-  account?: T;
-  amountKwacha?: T;
-  method?: T;
-  externalReference?: T;
-  receivedAt?: T;
-  note?: T;
-  amount?: T;
-  createdBy?: T;
-  updatedBy?: T;
-  updatedAt?: T;
-  createdAt?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "withdrawal-requests_select".
- */
-export interface WithdrawalRequestsSelect<T extends boolean = true> {
-  reference?: T;
-  account?: T;
-  owner?: T;
-  amount?: T;
-  amountKwacha?: T;
-  payoutMethod?: T;
-  payoutDetails?: T;
-  status?: T;
-  staffNote?: T;
-  approvedBy?: T;
-  approvedAt?: T;
-  paidBy?: T;
-  transaction?: T;
-  payoutStatus?: T;
-  hold?: T;
-  createdBy?: T;
-  updatedBy?: T;
-  updatedAt?: T;
-  createdAt?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "notifications_select".
  */
 export interface NotificationsSelect<T extends boolean = true> {
@@ -3382,279 +3719,13 @@ export interface BeneficiariesSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "bill-payments_select".
+ * via the `definition` "gl-accounts_select".
  */
-export interface BillPaymentsSelect<T extends boolean = true> {
-  reference?: T;
-  account?: T;
-  owner?: T;
-  category?: T;
-  biller?: T;
-  customerReference?: T;
-  amount?: T;
-  amountKwacha?: T;
-  status?: T;
-  staffNote?: T;
-  approvedBy?: T;
-  paidBy?: T;
-  transaction?: T;
-  hold?: T;
-  createdBy?: T;
-  updatedBy?: T;
-  updatedAt?: T;
-  createdAt?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "cards_select".
- */
-export interface CardsSelect<T extends boolean = true> {
-  reference?: T;
-  owner?: T;
-  account?: T;
-  status?: T;
-  network?: T;
-  processorRef?: T;
-  last4?: T;
-  expiry?: T;
-  onlineEnabled?: T;
-  internationalEnabled?: T;
-  contactlessEnabled?: T;
-  dailyLimit?: T;
-  deliveryNote?: T;
-  createdBy?: T;
-  updatedBy?: T;
-  updatedAt?: T;
-  createdAt?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "cash-out-codes_select".
- */
-export interface CashOutCodesSelect<T extends boolean = true> {
-  reference?: T;
-  account?: T;
-  owner?: T;
-  amount?: T;
-  amountKwacha?: T;
-  channel?: T;
-  codeHash?: T;
-  expiresAt?: T;
-  status?: T;
-  presentedCode?: T;
-  collectedAt?: T;
-  transaction?: T;
-  createdBy?: T;
-  updatedBy?: T;
-  updatedAt?: T;
-  createdAt?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "atms_select".
- */
-export interface AtmsSelect<T extends boolean = true> {
-  terminalId?: T;
-  displayName?: T;
-  status?: T;
-  location?:
-    | T
-    | {
-        address?: T;
-        city?: T;
-        siteType?: T;
-      };
-  acceptsDeposits?: T;
-  cashRevision?: T;
-  cash?:
-    | T
-    | {
-        notes20?: T;
-        notes50?: T;
-        notes100?: T;
-      };
-  newTerminalKey?: T;
-  keyHash?: T;
-  cashTotal?: T;
-  cashLevel?: T;
-  connection?: T;
-  failedCodeAttempts?: T;
-  codeLockedUntil?: T;
-  lastHeartbeatAt?: T;
-  applicationVersion?: T;
-  createdBy?: T;
-  updatedBy?: T;
-  updatedAt?: T;
-  createdAt?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "atm-transactions_select".
- */
-export interface AtmTransactionsSelect<T extends boolean = true> {
-  reference?: T;
-  terminal?: T;
-  type?: T;
-  status?: T;
-  account?: T;
-  owner?: T;
-  amount?: T;
-  amountKwacha?: T;
-  notes?: T;
-  ledgerReference?: T;
-  note?: T;
-  createdBy?: T;
-  updatedBy?: T;
-  updatedAt?: T;
-  createdAt?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "atm-sessions_select".
- */
-export interface AtmSessionsSelect<T extends boolean = true> {
-  codeHash?: T;
-  tokenHash?: T;
-  terminal?: T;
-  status?: T;
-  owner?: T;
-  account?: T;
-  expiresAt?: T;
-  approvedAt?: T;
-  createdBy?: T;
-  updatedBy?: T;
-  updatedAt?: T;
-  createdAt?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "atm-cash-events_select".
- */
-export interface AtmCashEventsSelect<T extends boolean = true> {
-  reference?: T;
-  atm?: T;
-  kind?: T;
-  notes?:
-    | T
-    | {
-        notes20?: T;
-        notes50?: T;
-        notes100?: T;
-      };
-  valueKwacha?: T;
-  reason?: T;
-  status?: T;
-  decisionNote?: T;
-  requestedBy?: T;
-  decidedBy?: T;
-  decidedAt?: T;
-  before?:
-    | T
-    | {
-        notes20?: T;
-        notes50?: T;
-        notes100?: T;
-      };
-  after?:
-    | T
-    | {
-        notes20?: T;
-        notes50?: T;
-        notes100?: T;
-      };
-  cashRevision?: T;
-  differenceNgwee?: T;
-  differenceKwacha?: T;
-  journalReference?: T;
-  createdBy?: T;
-  updatedBy?: T;
-  updatedAt?: T;
-  createdAt?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "holds_select".
- */
-export interface HoldsSelect<T extends boolean = true> {
-  reference?: T;
-  account?: T;
-  owner?: T;
-  amount?: T;
-  source?: T;
-  sourceReference?: T;
-  status?: T;
-  expiresAt?: T;
-  closedAt?: T;
-  createdBy?: T;
-  updatedBy?: T;
-  updatedAt?: T;
-  createdAt?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "card-transactions_select".
- */
-export interface CardTransactionsSelect<T extends boolean = true> {
-  networkReference?: T;
-  kind?: T;
-  card?: T;
-  account?: T;
-  owner?: T;
-  amount?: T;
-  capturedAmount?: T;
-  refundedAmount?: T;
-  currency?: T;
-  merchantName?: T;
-  merchantCategory?: T;
-  merchantCountry?: T;
-  channel?: T;
-  status?: T;
-  declineReason?: T;
-  cardTokenHash?: T;
-  hold?: T;
-  originalReference?: T;
-  ledgerReference?: T;
-  adapter?: T;
-  createdBy?: T;
-  updatedBy?: T;
-  updatedAt?: T;
-  createdAt?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "gateway-messages_select".
- */
-export interface GatewayMessagesSelect<T extends boolean = true> {
-  reference?: T;
-  rail?: T;
-  kind?: T;
-  providerReference?: T;
-  fingerprint?: T;
-  status?: T;
-  amount?: T;
-  accountNumber?: T;
-  account?: T;
-  payerName?: T;
-  narrative?: T;
-  withdrawal?: T;
-  transaction?: T;
-  journalReference?: T;
-  detail?: T;
-  adapter?: T;
-  createdBy?: T;
-  updatedBy?: T;
-  updatedAt?: T;
-  createdAt?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "sanctions-entries_select".
- */
-export interface SanctionsEntriesSelect<T extends boolean = true> {
+export interface GlAccountsSelect<T extends boolean = true> {
+  code?: T;
   name?: T;
-  aliases?: T;
-  listSource?: T;
-  active?: T;
+  type?: T;
+  description?: T;
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;
@@ -3662,75 +3733,24 @@ export interface SanctionsEntriesSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "screening-hits_select".
+ * via the `definition` "journal-entries_select".
  */
-export interface ScreeningHitsSelect<T extends boolean = true> {
-  user?: T;
-  entry?: T;
-  screenedName?: T;
-  listedName?: T;
-  status?: T;
-  decisionNote?: T;
-  decidedBy?: T;
-  decidedAt?: T;
-  createdBy?: T;
-  updatedBy?: T;
-  updatedAt?: T;
-  createdAt?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "compliance-log_select".
- */
-export interface ComplianceLogSelect<T extends boolean = true> {
-  kind?: T;
-  user?: T;
-  staff?: T;
-  detail?: T;
-  createdBy?: T;
-  updatedBy?: T;
-  updatedAt?: T;
-  createdAt?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "teller-drawers_select".
- */
-export interface TellerDrawersSelect<T extends boolean = true> {
+export interface JournalEntriesSelect<T extends boolean = true> {
   reference?: T;
-  teller?: T;
-  branch?: T;
-  status?: T;
-  expectedCash?: T;
-  countedCash?: T;
-  difference?: T;
-  openedAt?: T;
-  closeRequestedAt?: T;
-  closedAt?: T;
-  closedBy?: T;
-  note?: T;
-  createdBy?: T;
-  updatedBy?: T;
-  updatedAt?: T;
-  createdAt?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "teller-transactions_select".
- */
-export interface TellerTransactionsSelect<T extends boolean = true> {
-  reference?: T;
-  drawer?: T;
-  teller?: T;
-  kind?: T;
-  amount?: T;
-  account?: T;
-  identityChecked?: T;
-  status?: T;
-  decidedBy?: T;
-  decidedAt?: T;
-  ledgerReference?: T;
-  note?: T;
+  groupId?: T;
+  source?: T;
+  narrative?: T;
+  transaction?: T;
+  lines?:
+    | T
+    | {
+        account?: T;
+        code?: T;
+        debit?: T;
+        credit?: T;
+        customerAccount?: T;
+        id?: T;
+      };
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;
@@ -3760,41 +3780,6 @@ export interface LeadersSelect<T extends boolean = true> {
   linkedin?: T;
   order?: T;
   published?: T;
-  createdBy?: T;
-  updatedBy?: T;
-  updatedAt?: T;
-  createdAt?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "whatsapp-sessions_select".
- */
-export interface WhatsappSessionsSelect<T extends boolean = true> {
-  phone?: T;
-  step?: T;
-  data?: T;
-  user?: T;
-  application?: T;
-  processedIds?: T;
-  claimTokenHash?: T;
-  claimExpiresAt?: T;
-  optedOut?: T;
-  consentAt?: T;
-  lastMessageAt?: T;
-  createdBy?: T;
-  updatedBy?: T;
-  updatedAt?: T;
-  createdAt?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "push-subscriptions_select".
- */
-export interface PushSubscriptionsSelect<T extends boolean = true> {
-  owner?: T;
-  endpoint?: T;
-  p256dh?: T;
-  auth?: T;
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;
@@ -3994,129 +3979,147 @@ export interface CareersAuditSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "adjustments_select".
+ * via the `definition` "admins_select".
  */
-export interface AdjustmentsSelect<T extends boolean = true> {
-  account?: T;
-  kind?: T;
-  direction?: T;
-  amountKwacha?: T;
-  reason?: T;
-  relatedReference?: T;
-  transaction?: T;
-  status?: T;
-  decisionNote?: T;
-  approvedBy?: T;
-  decidedAt?: T;
+export interface AdminsSelect<T extends boolean = true> {
+  role?: T;
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;
   createdAt?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "risk-flags_select".
- */
-export interface RiskFlagsSelect<T extends boolean = true> {
-  rule?: T;
-  account?: T;
-  detail?: T;
-  transactionReference?: T;
-  status?: T;
-  note?: T;
-  createdBy?: T;
-  updatedBy?: T;
-  updatedAt?: T;
-  createdAt?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "scheduled-transfers_select".
- */
-export interface ScheduledTransfersSelect<T extends boolean = true> {
-  owner?: T;
-  account?: T;
-  toAccountNumber?: T;
-  amount?: T;
-  narrative?: T;
-  frequency?: T;
-  nextRunAt?: T;
-  endsAt?: T;
-  status?: T;
-  lastRunAt?: T;
-  lastResult?: T;
-  failures?: T;
-  createdBy?: T;
-  updatedBy?: T;
-  updatedAt?: T;
-  createdAt?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "loan-applications_select".
- */
-export interface LoanApplicationsSelect<T extends boolean = true> {
-  reference?: T;
-  owner?: T;
-  account?: T;
-  amount?: T;
-  amountKwacha?: T;
-  termMonths?: T;
-  purpose?: T;
-  employment?: T;
-  monthlyIncome?: T;
-  details?: T;
-  status?: T;
-  staffNote?: T;
-  decidedBy?: T;
-  interestRatePct?: T;
-  agreementSigned?: T;
-  monthlyInstalment?: T;
-  totalRepayable?: T;
-  outstanding?: T;
-  disbursedBy?: T;
-  disbursedAt?: T;
-  disbursementTransaction?: T;
-  decidedAt?: T;
-  createdBy?: T;
-  updatedBy?: T;
-  updatedAt?: T;
-  createdAt?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "gl-accounts_select".
- */
-export interface GlAccountsSelect<T extends boolean = true> {
-  code?: T;
-  name?: T;
-  type?: T;
-  description?: T;
-  createdBy?: T;
-  updatedBy?: T;
-  updatedAt?: T;
-  createdAt?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "journal-entries_select".
- */
-export interface JournalEntriesSelect<T extends boolean = true> {
-  reference?: T;
-  groupId?: T;
-  source?: T;
-  narrative?: T;
-  transaction?: T;
-  lines?:
+  email?: T;
+  resetPasswordToken?: T;
+  resetPasswordExpiration?: T;
+  salt?: T;
+  hash?: T;
+  resetPasswordRequestedAt?: T;
+  loginAttempts?: T;
+  lockUntil?: T;
+  sessions?:
     | T
     | {
-        account?: T;
-        code?: T;
-        debit?: T;
-        credit?: T;
-        customerAccount?: T;
         id?: T;
+        createdAt?: T;
+        expiresAt?: T;
+        refreshCount?: T;
+        refreshedAt?: T;
+        label?: T;
+        type?: T;
+        metadata?: T;
       };
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "media_select".
+ */
+export interface MediaSelect<T extends boolean = true> {
+  alt?: T;
+  _h_folders?: T;
+  _h_tags?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+  url?: T;
+  thumbnailURL?: T;
+  filename?: T;
+  mimeType?: T;
+  filesize?: T;
+  width?: T;
+  height?: T;
+  _stored?: T;
+  _transforms?: T;
+  original?:
+    | T
+    | {
+        filename?: T;
+        url?: T;
+        mimeType?: T;
+        filesize?: T;
+        width?: T;
+        height?: T;
+        prefix?: T;
+        _objectKey?: T;
+        _stored?: T;
+      };
+  focalX?: T;
+  focalY?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "folders_select".
+ */
+export interface FoldersSelect<T extends boolean = true> {
+  _h_folders?: T;
+  name?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+  _h_slugPath?: T;
+  _h_titlePath?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "tags_select".
+ */
+export interface TagsSelect<T extends boolean = true> {
+  _h_tags?: T;
+  name?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+  _h_slugPath?: T;
+  _h_titlePath?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "otp-challenges_select".
+ */
+export interface OtpChallengesSelect<T extends boolean = true> {
+  user?: T;
+  channel?: T;
+  destination?: T;
+  codeHash?: T;
+  expiresAt?: T;
+  attempts?: T;
+  consumedAt?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "whatsapp-sessions_select".
+ */
+export interface WhatsappSessionsSelect<T extends boolean = true> {
+  phone?: T;
+  step?: T;
+  data?: T;
+  user?: T;
+  application?: T;
+  processedIds?: T;
+  claimTokenHash?: T;
+  claimExpiresAt?: T;
+  optedOut?: T;
+  consentAt?: T;
+  lastMessageAt?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "push-subscriptions_select".
+ */
+export interface PushSubscriptionsSelect<T extends boolean = true> {
+  owner?: T;
+  endpoint?: T;
+  p256dh?: T;
+  auth?: T;
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;
@@ -4180,6 +4183,36 @@ export interface PayloadLlmInstructionsSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "manshya-welcome_widget".
+ */
+export interface ManshyaWelcomeWidget {
+  data?: {
+    [k: string]: unknown;
+  };
+  width: 'large' | 'x-large' | 'full';
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "manshya-work_widget".
+ */
+export interface ManshyaWorkWidget {
+  data?: {
+    [k: string]: unknown;
+  };
+  width: 'medium' | 'large' | 'x-large' | 'full';
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "manshya-status_widget".
+ */
+export interface ManshyaStatusWidget {
+  data?: {
+    [k: string]: unknown;
+  };
+  width: 'small' | 'medium';
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "welcome_widget".
  */
 export interface WelcomeWidget {
@@ -4206,47 +4239,47 @@ export interface CollectionQueryWidget {
   data?: {
     title?: string | null;
     relatedCollection:
-      | 'admins'
-      | 'media'
-      | 'folders'
-      | 'tags'
-      | 'users'
-      | 'applications'
-      | 'application-documents'
-      | 'support-requests'
       | 'accounts'
       | 'transactions'
       | 'deposits'
       | 'commitment-fees'
       | 'withdrawal-requests'
-      | 'notifications'
-      | 'beneficiaries'
       | 'bill-payments'
       | 'cards'
       | 'cash-out-codes'
-      | 'atms'
-      | 'atm-transactions'
-      | 'atm-sessions'
-      | 'atm-cash-events'
       | 'holds'
       | 'card-transactions'
       | 'gateway-messages'
+      | 'adjustments'
+      | 'risk-flags'
+      | 'scheduled-transfers'
+      | 'loan-applications'
       | 'sanctions-entries'
       | 'screening-hits'
       | 'compliance-log'
       | 'teller-drawers'
       | 'teller-transactions'
+      | 'atms'
+      | 'atm-transactions'
+      | 'atm-sessions'
+      | 'atm-cash-events'
+      | 'users'
+      | 'applications'
+      | 'application-documents'
+      | 'support-requests'
+      | 'notifications'
+      | 'beneficiaries'
+      | 'gl-accounts'
+      | 'journal-entries'
       | 'leaders'
       | 'vacancies'
       | 'job-applications'
       | 'job-application-documents'
       | 'careers-audit'
-      | 'adjustments'
-      | 'risk-flags'
-      | 'scheduled-transfers'
-      | 'loan-applications'
-      | 'gl-accounts'
-      | 'journal-entries';
+      | 'admins'
+      | 'media'
+      | 'folders'
+      | 'tags';
     where?:
       | {
           [k: string]: unknown;
@@ -4270,47 +4303,47 @@ export interface ActivityWidget {
   data?: {
     excludedCollections?:
       | (
-          | 'admins'
-          | 'media'
-          | 'folders'
-          | 'tags'
-          | 'users'
-          | 'applications'
-          | 'application-documents'
-          | 'support-requests'
           | 'accounts'
           | 'transactions'
           | 'deposits'
           | 'commitment-fees'
           | 'withdrawal-requests'
-          | 'notifications'
-          | 'beneficiaries'
           | 'bill-payments'
           | 'cards'
           | 'cash-out-codes'
-          | 'atms'
-          | 'atm-transactions'
-          | 'atm-sessions'
-          | 'atm-cash-events'
           | 'holds'
           | 'card-transactions'
           | 'gateway-messages'
+          | 'adjustments'
+          | 'risk-flags'
+          | 'scheduled-transfers'
+          | 'loan-applications'
           | 'sanctions-entries'
           | 'screening-hits'
           | 'compliance-log'
           | 'teller-drawers'
           | 'teller-transactions'
+          | 'atms'
+          | 'atm-transactions'
+          | 'atm-sessions'
+          | 'atm-cash-events'
+          | 'users'
+          | 'applications'
+          | 'application-documents'
+          | 'support-requests'
+          | 'notifications'
+          | 'beneficiaries'
+          | 'gl-accounts'
+          | 'journal-entries'
           | 'leaders'
           | 'vacancies'
           | 'job-applications'
           | 'job-application-documents'
           | 'careers-audit'
-          | 'adjustments'
-          | 'risk-flags'
-          | 'scheduled-transfers'
-          | 'loan-applications'
-          | 'gl-accounts'
-          | 'journal-entries'
+          | 'admins'
+          | 'media'
+          | 'folders'
+          | 'tags'
         )[]
       | null;
   };
@@ -4322,7 +4355,7 @@ export interface ActivityWidget {
  */
 export interface UploadDropzoneWidget {
   data?: {
-    excludedCollections?: ('media' | 'application-documents' | 'job-application-documents')[] | null;
+    excludedCollections?: ('application-documents' | 'job-application-documents' | 'media')[] | null;
   };
   width: 'x-small' | 'small' | 'medium' | 'large' | 'x-large' | 'full';
 }

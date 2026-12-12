@@ -1,0 +1,158 @@
+/*
+ * Manshya back office: brand theme for the Payload admin.
+ * Payload builds every brand colour (buttons, links, focus rings, selected rows, toggles) from its blue ramp, so the
+ * ramp is replaced with Manshya green. Light and dark themes both read it. White text on --ramp-blue-500..800 meets
+ * WCAG 2.1 AA (4.5:1 or more); the light steps (200..400) are used for tints and for brand text on dark backgrounds.
+ */
+:root,
+:host {
+  --ramp-blue-200: #e7f5ee;
+  --ramp-blue-300: #bfe6d3;
+  --ramp-blue-400: #60dfb4;
+  --ramp-blue-500: #0b7a58;
+  --ramp-blue-600: #087453;
+  --ramp-blue-700: #076648;
+  --ramp-blue-800: #05553c;
+  --ramp-blue-900: #043f2d;
+  --ramp-blue-1000: #022a1e;
+  /* Dark theme surfaces (selected rows, brand tints) come from the pale-blue ramp: deep greens instead. */
+  --ramp-pale-blue-500: #4f8f7a;
+  --ramp-pale-blue-600: #2f6b58;
+  --ramp-pale-blue-700: #245646;
+  --ramp-pale-blue-800: #1b4237;
+  --mb-navy: #0b1f3a;
+  --mb-gold: #c99a2e;
+  --mb-radius: 14px;
+}
+
+/* ---- Dashboard widgets (classes are prefixed mb- so they never collide with Payload's own) ---- */
+.mb-card {
+  height: 100%;
+  border: 1px solid var(--color-border);
+  border-radius: var(--mb-radius);
+  background: var(--color-bg);
+  padding: 20px 22px;
+  box-sizing: border-box;
+}
+.mb-eyebrow {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-text-brand);
+}
+.mb-title { margin: 6px 0 0; font-size: 22px; line-height: 1.25; font-weight: 650; color: var(--color-text); }
+.mb-sub { margin: 6px 0 0; font-size: 13px; line-height: 1.5; color: var(--color-text-secondary); }
+.mb-section-title { margin: 0; font-size: 15px; font-weight: 650; color: var(--color-text); }
+
+/* Greeting band */
+.mb-welcome {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  background: linear-gradient(120deg, var(--mb-navy) 0%, #0f3a4a 55%, var(--ramp-blue-700) 100%);
+  border: 0;
+  color: #fff;
+}
+.mb-welcome .mb-eyebrow { color: #9fe8cb; }
+.mb-welcome .mb-title { color: #fff; }
+.mb-welcome .mb-sub { color: rgba(255, 255, 255, 0.82); }
+.mb-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.mb-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  transition: background 0.15s ease;
+}
+.mb-action:hover { background: rgba(255, 255, 255, 0.22); }
+.mb-action--primary { background: #fff; color: var(--mb-navy); border-color: #fff; }
+.mb-action--primary:hover { background: #e7f5ee; }
+.mb-action:focus-visible, .mb-tile:focus-visible { outline: 2px solid var(--ramp-blue-400); outline-offset: 2px; }
+
+/* "Waiting for you" tiles */
+.mb-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.mb-head a { white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--color-text-brand); text-decoration: none; }
+.mb-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
+.mb-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-secondary);
+  text-decoration: none;
+  color: var(--color-text);
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+.mb-tile:hover { border-color: var(--color-border-selected); transform: translateY(-1px); }
+.mb-tile-count { font-size: 28px; line-height: 1.1; font-weight: 700; font-variant-numeric: tabular-nums; }
+.mb-tile-label { font-size: 13px; font-weight: 600; }
+.mb-tile-hint { font-size: 12px; color: var(--color-text-secondary); }
+.mb-tile--attention { border-color: var(--mb-gold); }
+.mb-tile--attention .mb-tile-count { color: #8a6512; } /* 5.4:1 on the tile */
+html[data-theme='dark'] .mb-tile--attention .mb-tile-count { color: #f0c96a; }
+.mb-tile--urgent { border-color: var(--color-border-danger, #b42330); }
+.mb-tile--urgent .mb-tile-count { color: var(--color-text-danger); }
+.mb-tile--clear .mb-tile-count { color: var(--color-text-secondary); }
+.mb-tile--unread { border-style: dashed; border-color: var(--color-border-danger, #b42330); }
+.mb-tile--unread .mb-tile-count { color: var(--color-text-danger); }
+.mb-empty { margin: 0; font-size: 13px; color: var(--color-text-secondary); }
+
+/* System status */
+.mb-status { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 10px; }
+.mb-status li { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--color-text); }
+.mb-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.mb-pill::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.mb-pill--ok { background: #e7f5ee; color: #076648; }
+html[data-theme='dark'] .mb-pill--ok { background: rgba(96, 223, 180, 0.14); color: #7fe7c3; }
+.mb-pill--warn { background: rgba(201, 154, 46, 0.16); color: #8a6512; }
+.mb-pill--off { background: var(--color-bg-danger-tertiary, #fdecec); color: var(--color-text-danger); }
+.mb-pill--info { background: var(--color-bg-secondary); color: var(--color-text-secondary); }
+html[data-theme='dark'] .mb-pill--warn { color: #f0c96a; }
+.mb-foot { margin: 14px 0 0; font-size: 12px; color: var(--color-text-secondary); }
+.mb-foot a { color: var(--color-text-brand); }
+
+/* Sign-in */
+.mb-logo { display: block; width: 220px; max-width: 70vw; height: auto; }
+.mb-logo--dark { display: none; }
+html[data-theme='dark'] .mb-logo--light { display: none; }
+html[data-theme='dark'] .mb-logo--dark { display: block; }
+.mb-icon { display: block; width: 28px; height: 28px; border-radius: 8px; }
+.mb-login-notice {
+  margin: 0 0 18px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-secondary);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+}
+.mb-login-notice strong { color: var(--color-text); }
+
+@media (prefers-reduced-motion: reduce) {
+  .mb-tile, .mb-action { transition: none; }
+  .mb-tile:hover { transform: none; }
+}

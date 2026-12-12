@@ -8,7 +8,8 @@ import { formatMoney } from '../lib/money'
 /** Journal of everything an ATM did. The money itself lives in the ledger (transactions); this records the machine side. */
 export const ATMTransactions: CollectionConfig = {
   slug: 'atm-transactions',
-  admin: { group: 'ATM network', useAsTitle: 'reference', defaultColumns: ['reference', 'terminal', 'type', 'status', 'amountKwacha', 'createdAt'] },
+  labels: { singular: 'ATM transaction', plural: 'ATM transactions' },
+  admin: { group: 'ATM network', useAsTitle: 'reference', defaultColumns: ['reference', 'terminal', 'type', 'status', 'amount', 'createdAt'] },
   access: { create: () => false, read: hasRole('operations', 'teller', 'compliance', 'support'), update: hasRole('operations'), delete: () => false },
   hooks: {
     /** Staff settle a payout the machine never confirmed. Only that decision can be saved; everything else stays locked. */
@@ -48,7 +49,7 @@ export const ATMTransactions: CollectionConfig = {
     ] },
     { name: 'account', access: { update: noField }, type: 'relationship', relationTo: 'accounts', index: true },
     { name: 'owner', access: { update: noField }, type: 'relationship', relationTo: 'users', index: true },
-    { name: 'amount', access: { update: noField }, type: 'number', min: 0, admin: { description: 'Ngwee (100 ngwee = K1).' } },
+    { name: 'amount', label: 'Amount', access: { update: noField }, type: 'number', min: 0, admin: { components: { Cell: '/components/admin/KwachaCell#KwachaCell' }, description: 'Ngwee (100 ngwee = K1).' } },
     { name: 'amountKwacha', type: 'text', virtual: true, access: { update: noField }, admin: { readOnly: true }, hooks: { afterRead: [({ siblingData }) => (Number(siblingData?.amount ?? 0) / 100).toFixed(2)] } },
     { name: 'notes', access: { update: noField }, type: 'json', admin: { description: 'Notes paid out or accepted, by denomination.' } },
     { name: 'ledgerReference', access: { update: noField }, type: 'text', index: true },

@@ -4,6 +4,7 @@ import { hasRole } from './banking-access'
 /** A customer's short session on one ATM. Started by the terminal, approved by the customer in the Manshya app. */
 export const ATMSessions: CollectionConfig = {
   slug: 'atm-sessions',
+  labels: { singular: 'ATM session', plural: 'ATM sessions' },
   admin: { group: 'ATM network', defaultColumns: ['terminal', 'status', 'owner', 'expiresAt'] },
   access: { create: () => false, read: hasRole('operations', 'compliance'), update: () => false, delete: () => false },
   fields: [
