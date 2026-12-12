@@ -214,7 +214,7 @@ export async function gatewayReport(payload: Payload, since: Date): Promise<Rail
       if (!res.hasNextPage) return docs
     }
   }
-  type Msg = { kind: string; status: string; amount: number; rail: Rail; transaction?: number | string | null; journalReference?: string | null; reference: string }
+  type Msg = { kind: string; status: string; amount: number; rail: Rail; transaction?: number | string | null; journalReference?: string | null; reference: string; withdrawal?: number | string | null; createdAt: string }
   type Wd = { reference: string; amount: number; payoutMethod: string; payoutStatus?: string | null; paidAt: string }
   const messages = await all<Msg>('gateway-messages', { createdAt: { greater_than_equal: since.toISOString() } })
   // Payouts are dated by their posting (when staff released the money), which never changes: editing a note on the
@@ -238,28 +238,59 @@ export async function gatewayReport(payload: Payload, since: Date): Promise<Rail
     const returned = mine.filter(m => m.status === 'returned'), settled = mine.filter(m => m.status === 'settled')
     const released = payouts.filter(p => p.payoutMethod === railPayout[rail])
     const checks: RailReport['checks'] = []
+    // Each message's journal must exist, balance, and sit on the right accounts for the right amounts.
+    const railCode = railAccount(rail)
+    type Line = { code: string; debit?: number | null; credit?: number | null; customerAccount?: unknown }
+    const journalFor = async (where: object) => (await payload.find({ collection: 'journal-entries', overrideAccess: true, depth: 0, limit: 2, where: where as never })).docs
+    const net = (lines: Line[], code: string, customer = false) => lines.filter(l => l.code === code && Boolean(l.customerAccount) === customer).reduce((n, l) => n + (l.debit ?? 0) - (l.credit ?? 0), 0)
+    const customerCredit = (lines: Line[]) => lines.filter(l => l.customerAccount).reduce((n, l) => n + (l.credit ?? 0) - (l.debit ?? 0), 0)
+    const balanced = (lines: Line[]) => lines.reduce((n, l) => n + (l.debit ?? 0), 0) === lines.reduce((n, l) => n + (l.credit ?? 0), 0)
     let missing = 0
     for (const m of posted) {
+      // A credit: the rail is debited and the customer credited, both for the message amount.
       const tx = m.transaction ? await payload.findByID({ collection: 'transactions', id: m.transaction, overrideAccess: true, depth: 0, disableErrors: true }) : null
-      if (!tx || tx.amount !== m.amount || tx.direction !== 'credit') missing++
+      const js = tx ? await journalFor({ transaction: { equals: tx.id } }) : []
+      const lines = (js[0]?.lines ?? []) as Line[]
+      if (!tx || tx.amount !== m.amount || tx.direction !== 'credit' || js.length !== 1 || !balanced(lines) || net(lines, railCode) !== m.amount || customerCredit(lines) !== m.amount) missing++
     }
-    // A return credits the customer (up to the payout), holds the money in suspense (restricted account), or records
-    // that staff had already credited it back in full.
+    // A return: the customer is credited at most the payout, against the rail, with any rest settled against suspense;
+    // or (nothing to credit, or a restricted account) only rail and suspense lines; or nothing at all when staff had
+    // already restored it in full on the rail.
     for (const m of returned) {
+      // Recompute what this return should have moved, from the corrections written before its journal (as the return
+      // saw them; a return that moved nothing is checked against every correction): the
+      // rail restored for the part not yet restored on it, the customer credited at most what was still owed, and the
+      // rest against suspense.
+      const w = m.withdrawal ? await payload.findByID({ collection: 'withdrawal-requests', id: m.withdrawal, overrideAccess: true, depth: 0, disableErrors: true }) : null
+      let lines: Line[] = [], cutoff: number | string | undefined, customer = 0, journals = 1, txOk = true
       if (m.transaction) {
         const tx = await payload.findByID({ collection: 'transactions', id: m.transaction, overrideAccess: true, depth: 0, disableErrors: true })
-        if (!tx || tx.amount > m.amount || tx.direction !== 'credit') missing++
+        const js = tx ? await journalFor({ transaction: { equals: tx.id } }) : []
+        lines = (js[0]?.lines ?? []) as Line[]; journals = js.length; cutoff = js[0]?.id; customer = customerCredit(lines)
+        txOk = !!tx && tx.direction === 'credit' && customer === tx.amount && lines.every(l => l.customerAccount || l.code === railCode || l.code === '1900')
       } else if (m.journalReference) {
-        if ((await payload.count({ collection: 'journal-entries', overrideAccess: true, where: { reference: { equals: m.journalReference } } })).totalDocs !== 1) missing++
+        const js = await journalFor({ reference: { equals: m.journalReference } })
+        lines = (js[0]?.lines ?? []) as Line[]; journals = js.length; cutoff = js[0]?.id
+        txOk = lines.every(l => !l.customerAccount && (l.code === railCode || l.code === '1900'))
       }
+      const so = w ? await reversedSoFar(payload, undefined, `WDR-${w.reference}`, cutoff) : null
+      if (!so) { missing++; continue }
+      const railDue = so.posting.amount - (so.byCode[railCode] ?? 0)
+      const expectedSuspense = -(railDue - customer)
+      const movedNothing = !m.transaction && !m.journalReference
+      const ok = movedNothing ? railDue === 0
+        : journals === 1 && txOk && balanced(lines) && customer <= so.remaining && net(lines, railCode) === railDue && net(lines, '1900') === expectedSuspense
+      if (!ok) missing++
     }
-    checks.push({ name: 'Every credit and return is on the ledger', ok: missing === 0, detail: missing ? `${missing} message(s) without a matching posting or suspense journal` : `${posted.length + returned.length} checked` })
+    checks.push({ name: 'Every credit and return is on the ledger for the right accounts and amounts', ok: missing === 0, detail: missing ? `${missing} message(s) without a matching journal` : `${posted.length + returned.length} checked` })
     let noJournal = 0
     for (const m of unmatched) {
-      const n = m.journalReference ? (await payload.count({ collection: 'journal-entries', overrideAccess: true, where: { reference: { equals: m.journalReference } } })).totalDocs : 0
-      if (n !== 1) noJournal++
+      // Unmatched money: the rail is debited and suspense credited for the message amount, no customer line.
+      const js = m.journalReference ? await journalFor({ reference: { equals: m.journalReference } }) : []
+      const lines = (js[0]?.lines ?? []) as Line[]
+      if (js.length !== 1 || !balanced(lines) || lines.some(l => l.customerAccount) || net(lines, railCode) !== m.amount || net(lines, '1900') !== -m.amount) noJournal++
     }
-    checks.push({ name: 'Every unmatched credit is held in suspense (1900)', ok: noJournal === 0, detail: noJournal ? `${noJournal} without a suspense journal` : `${unmatched.length} checked` })
+    checks.push({ name: 'Every unmatched credit is held in suspense (1900) for its amount', ok: noJournal === 0, detail: noJournal ? `${noJournal} without a matching suspense journal` : `${unmatched.length} checked` })
     reports.push({
       rail, creditsPosted: sum(posted), creditsUnmatched: sum(unmatched), payoutsReleased: sum(released), payoutsSettled: sum(settled), payoutsReturned: sum(returned),
       awaitingResult: released.filter(p => !p.payoutStatus && new Date(p.paidAt).getTime() < stale).map(p => ({ reference: p.reference, amount: p.amount, paidAt: p.paidAt })),

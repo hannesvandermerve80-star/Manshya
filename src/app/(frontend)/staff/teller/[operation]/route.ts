@@ -1,6 +1,8 @@
 import { APIError, getPayload } from 'payload'
 import config from '@payload-config'
 import { checkOrigin, rateLimit, readJsonObject } from '@/lib/request-security'
+import { rateLimitSubject } from '@/lib/rate-limit'
+import { roleOf } from '@/collections/banking-access'
 import { decideDrawerClose, decideTellerTransaction, openDrawer, recordTellerTransaction, requestDrawerClose, type TellerKind } from '@/lib/teller'
 import { parseKwacha } from '@/lib/money'
 
@@ -16,7 +18,8 @@ export async function POST(request: Request, context: { params: Promise<{ operat
     const payload = await getPayload({ config })
     const { user } = await payload.auth({ headers: request.headers })
     if (!user || user.collection !== 'admins') { rateLimit(request, 'teller-auth'); return json({ error: 'Sign in as staff first.' }, 401) }
-    const staff = { id: user.id, role: (user as { role?: string | null }).role }
+    rateLimitSubject(`admin:${user.id}`, 'teller-action')
+    const staff = { id: user.id, role: roleOf({ user }) }
     const { operation } = await context.params
     const body = await readJsonObject(request)
     const text = (v: unknown, max = 300) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
@@ -28,11 +31,13 @@ export async function POST(request: Request, context: { params: Promise<{ operat
       return json({ ok: true, reference: tx.reference, status: tx.status })
     }
     if (operation === 'close') {
-      const counted = parseKwacha(body.countedCash)
-      if (counted === null && String(body.countedCash).trim() !== '0') return json({ error: 'Enter the cash you counted.' }, 400)
-      return json({ ok: true, drawer: await requestDrawerClose(payload, staff, { countedCash: counted ?? 0 }) })
+      // A count may be zero (an empty drawer), written as 0, 0.0 or 0.00; anything else must be a valid amount.
+      const raw = typeof body.countedCash === 'number' ? String(body.countedCash) : String(body.countedCash ?? '').trim()
+      const counted = /^0+(\.0{1,2})?$/.test(raw) ? 0 : parseKwacha(raw)
+      if (counted === null) return json({ error: 'Enter the cash you counted.' }, 400)
+      return json({ ok: true, drawer: await requestDrawerClose(payload, staff, { countedCash: counted }) })
     }
-    const decision = body.decision === 'approve' ? 'approve' : body.decision === 'reject' ? 'reject' : null
+    const decision = typeof body.decision === 'string' && (body.decision === 'approve' || body.decision === 'reject') ? body.decision : null
     if (!decision) return json({ error: 'Approve or reject.' }, 400)
     if (operation === 'decide') return json({ ok: true, tx: await decideTellerTransaction(payload, staff, { id: String(body.id ?? ''), decision, note: text(body.note) }) })
     if (operation === 'decide-close') return json({ ok: true, drawer: await decideDrawerClose(payload, staff, { drawerId: String(body.id ?? ''), decision, note: text(body.note) }) })

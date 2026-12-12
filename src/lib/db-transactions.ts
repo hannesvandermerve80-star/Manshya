@@ -56,6 +56,9 @@ export async function prepareSqlite(payload: Payload, databaseUrl: string) {
 /** True when ledger transactions are available on this database. */
 export const ledgerTransactionsReady = (payload: Payload) => (payload.db as unknown as SqliteAdapter).__ledgerGate === true
 
+/** True when the current code runs inside the open ledger transaction (so a nested call must join it, not wait for it). */
+export const insideLedgerTransaction = () => { const store = context.getStore(); return !!store && !!open && store.token === open.token }
+
 /**
  * Run `fn` in one SQLite transaction on the shared connection. The caller must hold the ledger lock.
  * Throws if the database has not been prepared (no transaction is possible).

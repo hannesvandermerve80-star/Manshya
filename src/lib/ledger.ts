@@ -2,9 +2,10 @@ import { randomInt, randomUUID } from 'node:crypto'
 import { APIError, type Payload, type PayloadRequest } from 'payload'
 import { formatMoney, isValidAccountNumber, luhnCheckDigit, maskName } from './money'
 import { addNotification, ownerId as idOf } from './alerts'
-import { inSqliteTransaction, ledgerTransactionsReady } from './db-transactions'
+import { inSqliteTransaction, ledgerTransactionsReady, insideLedgerTransaction } from './db-transactions'
 import { cassetteValueNgwee, compareAndSetBalance, depositAccountFor, ensureChart, reconcile, settlementAccountFor, trialBalance, writeJournal, type GlCode, type JournalLine } from './gl'
 import { looksLikeStructuring, requireOutflowAllowed } from './compliance'
+import { startOfLusakaDay } from './atm'
 export { cashAccountOfPosting } from './gl'
 export { maskName }
 
@@ -56,8 +57,30 @@ export async function payoutRecovery(payload: Payload, req: Partial<PayloadReque
  * its reference (staff corrections, full or partial, and provider returns). A posting can never be reversed for more
  * than its amount, so a payout returned by a provider and a staff reversal can never both credit it back in full.
  */
-export async function reversedSoFar(payload: Payload, req: Partial<PayloadRequest> | undefined, reference: string) {
-  const find = (where: object) => payload.find({ collection: 'transactions', req: req as PayloadRequest, depth: 0, limit: 500, pagination: false, overrideAccess: true, where: where as never })
+/** Corrections can be corrected, but no deeper than this, so every accepted chain can be read in full. */
+const MAX_CORRECTION_DEPTH = 8
+
+/** The posting a correction chain starts from (following relatedReference through reversals and adjustments), and how deep the given one sits. */
+async function correctionRoot(payload: Payload, req: Partial<PayloadRequest> | undefined, reference: string) {
+  const find = async (r: string) => (await payload.find({ collection: 'transactions', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: r } } })).docs[0]
+  const accountOf = (t: { account?: unknown }) => String(t.account && typeof t.account === 'object' ? (t.account as { id: unknown }).id : t.account)
+  let ref = reference, depth = 0
+  for (;;) {
+    const tx = await find(ref)
+    if (!tx || !(tx.type === 'reversal' || tx.type === 'adjustment') || !tx.relatedReference || depth > MAX_CORRECTION_DEPTH + 2) return { root: ref, depth }
+    // A chain stays on one account (as restoration is counted): a correction quoting a posting on another account
+    // starts its own chain.
+    const parent = await find(tx.relatedReference)
+    // A link in the same direction (a further debit quoting a debit) is not a correction of it: counted restoration
+    // only follows alternating links, so the chain stops there too.
+    if (!parent || accountOf(parent) !== accountOf(tx) || parent.direction === tx.direction) return { root: ref, depth }
+    ref = tx.relatedReference; depth++
+  }
+}
+
+export async function reversedSoFar(payload: Payload, req: Partial<PayloadRequest> | undefined, reference: string, beforeJournalId?: number | string) {
+  // Every matching row (no page limit), so a long correction history is never cut short.
+  const find = (where: object) => payload.find({ collection: 'transactions', req: req as PayloadRequest, depth: 0, limit: 0, pagination: false, overrideAccess: true, where: where as never })
   const tx = (await find({ reference: { equals: reference } })).docs[0]
   if (!tx) return null
   const account = typeof tx.account === 'object' && tx.account ? tx.account.id : tx.account
@@ -69,11 +92,14 @@ export async function reversedSoFar(payload: Payload, req: Partial<PayloadReques
   // The chain: corrections quoting the posting (reversals or adjustments in the restoring direction), corrections of
   // those corrections (cancellations), and so on, each step in the opposite direction to the one before.
   const walk = async (parentRef: string, direction: 'credit' | 'debit', depth: number) => {
-    if (depth > 10) throw new APIError('This posting has too many layers of corrections to work out what was restored. Ask operations to review it.', 409)
+    if (depth > MAX_CORRECTION_DEPTH + 2) throw new APIError('This posting has too many layers of corrections to work out what was restored. Ask operations to review it.', 409)
     const rows = await find({ and: [{ relatedReference: { equals: parentRef } }, { type: { in: ['reversal', 'adjustment'] } }, { direction: { equals: direction } }, { account: { equals: account } }] })
     for (const row of rows.docs) {
-      reversed += direction === restoring ? row.amount ?? 0 : -(row.amount ?? 0)
       const journal = (await payload.find({ collection: 'journal-entries', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { transaction: { equals: row.id } } })).docs[0]
+      // `beforeJournalId`: only corrections whose journal was written before that journal (reconciliation recomputes
+      // what a return should have moved). Journal ids follow commit order under the ledger lock, unlike clock times.
+      if (beforeJournalId !== undefined && journal && Number(journal.id) >= Number(beforeJournalId)) continue
+      reversed += direction === restoring ? row.amount ?? 0 : -(row.amount ?? 0)
       for (const l of journal?.lines ?? []) if (!l.customerAccount) byCode[l.code as GlCode] = (byCode[l.code as GlCode] ?? 0) + (l.debit ?? 0) - (l.credit ?? 0)
       await walk(row.reference, direction === 'credit' ? 'debit' : 'credit', depth + 1)
     }
@@ -240,6 +266,9 @@ const titles: Record<Entry['type'], string> = { deposit: 'Deposit received', wit
  * out of step, so money never moves on a database that cannot roll back.
  */
 export async function inLedgerTransaction<T>(payload: Payload, existing: Partial<PayloadRequest> | undefined, fn: (req: Partial<PayloadRequest>) => Promise<T>): Promise<T> {
+  // Called from inside the open ledger transaction (for example a collection hook during a staff decision): join it.
+  // Waiting for the lock here would wait for ourselves.
+  if (insideLedgerTransaction()) return fn(existing ?? {})
   return exclusive(async () => {
     if (existing?.transactionID) return fn(existing)
     if (payload.db.name === 'sqlite') {
@@ -326,7 +355,13 @@ async function capturableHold(payload: Payload, req: Partial<PayloadRequest>, ho
 /** Compliance at payout: the account owner's KYC limits and screening, excluding the reservation being spent. */
 async function payoutAllowed(payload: Payload, req: Partial<PayloadRequest>, accountId: number | string, amount: number, capturedHold: number | string | undefined) {
   const account = await payload.findByID({ collection: 'accounts', id: accountId, req: req as PayloadRequest, depth: 0, overrideAccess: true })
-  await requireOutflowAllowed(payload, req, typeof account.owner === 'object' ? account.owner.id : account.owner, amount, capturedHold)
+  const owner = typeof account.owner === 'object' ? account.owner.id : account.owner
+  await requireOutflowAllowed(payload, req, owner, amount, capturedHold)
+  // Monitoring sees payouts posted later too: cash codes, ATM cash, and requests paid on a later day than they were
+  // made. A request reserved today was already monitored when it was made, so it is not counted again.
+  const hold = capturedHold !== undefined ? await payload.findByID({ collection: 'holds', id: capturedHold, req: req as PayloadRequest, depth: 0, overrideAccess: true }) : null
+  const monitoredToday = hold !== null && hold.createdAt >= startOfLusakaDay()
+  if (!monitoredToday && await looksLikeStructuring(payload, req, owner, amount, riskLimits().largeAmount, capturedHold)) await raiseFlag(payload, req, account.id, 'structuring', `Several payments out today just under ${formatMoney(riskLimits().largeAmount)}; latest a payout of ${formatMoney(amount)}`)
 }
 
 /** How long a customer's withdrawal or bill payment request keeps its funds reserved while it waits for staff. */
@@ -392,6 +427,18 @@ export async function postAdjustment(payload: Payload, req: Partial<PayloadReque
     if ((input.kind === 'reversal' || input.kind === 'adjustment') && input.relatedReference && !input.then && !input.cassette) {
       const so = await reversedSoFar(payload, request, input.relatedReference)
       if (so && so.posting.direction !== input.direction && input.amount > so.remaining) throw new APIError(so.remaining === 0 ? 'This posting has already been reversed in full.' : `Only ${formatMoney(so.remaining)} of this posting is left to reverse.`, 409)
+      // Correcting a correction (a cancellation, or a correction of a cancellation) also moves the original posting's
+      // restoration: it must stay within the original. And chains stay shallow enough to be read in full.
+      const { root, depth } = await correctionRoot(payload, request, input.relatedReference)
+      if (depth >= MAX_CORRECTION_DEPTH) throw new APIError('This posting has too many layers of corrections already. Correct the customer with a new adjustment against suspense instead.', 409)
+      if (root !== input.relatedReference) {
+        const original = await reversedSoFar(payload, request, root)
+        if (original) {
+          const restores = input.direction !== original.posting.direction
+          if (restores && input.amount > original.remaining) throw new APIError(`Only ${formatMoney(original.remaining)} of the original posting ${root} is left to restore.`, 409)
+          if (!restores && input.amount > original.reversed) throw new APIError(`Only ${formatMoney(original.reversed)} of the original posting ${root} has been restored, so no more can be taken back.`, 409)
+        }
+      }
     }
     // A payout returned while the account was restricted is already on the rail account and held in suspense: the
     // correction allocates it from suspense instead of mirroring the payout.
