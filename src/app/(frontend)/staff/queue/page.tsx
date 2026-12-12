@@ -31,7 +31,7 @@ export default async function StaffQueue() {
     isOps ? payload.find({ collection: 'bill-payments', user, overrideAccess: false, depth: 0, limit: 0, pagination: false, sort: 'createdAt', where: open as never }).then(r => r.docs) : [],
     isCompliance ? payload.find({ collection: 'screening-hits', user, overrideAccess: false, depth: 0, limit: 0, pagination: false, sort: 'createdAt', where: { status: { equals: 'open' } } }).then(r => r.docs) : [],
     isOps ? payload.find({ collection: 'adjustments', user, overrideAccess: false, depth: 1, limit: 0, pagination: false, sort: 'createdAt', where: { status: { equals: 'pending-approval' } } }).then(r => r.docs) : [],
-    payload.find({ collection: 'loan-applications', user, overrideAccess: false, depth: 0, limit: 0, pagination: false, sort: 'createdAt', where: { status: { in: ['submitted', 'in-review', 'approved'] } } }).then(r => r.docs),
+    payload.find({ collection: 'loan-applications', user, overrideAccess: false, depth: 1, limit: 0, pagination: false, sort: 'createdAt', where: { status: { in: ['submitted', 'in-review', 'approved'] } } }).then(r => r.docs),
   ])
   const who = (a: unknown) => (a && typeof a === 'object' ? (a as { email?: string }).email ?? '' : '')
   const loanDecisions = (status: string | null | undefined): [string, string][] => status === 'approved'
@@ -70,7 +70,7 @@ export default async function StaffQueue() {
       <h3 className="mt-6 font-semibold">Debits waiting for a second person</h3>
       {adjustments.length === 0 && <p className="mt-2 text-sm text-[var(--muted)]">Nothing waiting.</p>}
       {adjustments.map(a => <div key={a.id} className={card}>
-        <p className="text-sm">Account <b>{a.account && typeof a.account === 'object' ? a.account.accountNumber : String(a.account)}</b> · <b>{a.kind}</b> · K{Number(a.amountKwacha).toFixed(2)} · {a.reason}{a.relatedReference ? ` · ${a.relatedReference}` : ''} · recorded by {who(a.createdBy)}</p>
+        <p className="text-sm">Account <b>{a.account && typeof a.account === 'object' ? a.account.accountNumber : String(a.account)}</b> · <b>{a.kind}</b> · K{Number(a.amountKwacha).toFixed(2)} · {a.reason}{a.relatedReference ? ` · ${a.relatedReference}` : ''} · recorded by {who(a.createdBy)} · <a className="underline" href={`/admin/collections/adjustments/${a.id}`}>Open the record</a></p>
         <TellerAction base="/staff/queue" operation="adjustment-decision" label="Decide" extra={{ id: String(a.id) }} fields={[{ name: 'decision', label: 'Decision', type: 'select', options: [['approve', 'Approve and post'], ['reject', 'Reject']] }, { name: 'note', label: 'Note', placeholder: 'Required to reject' }]} />
       </div>)}
       <h2 className="mt-10 text-xl font-semibold">Pay out a cash code at the counter</h2>
@@ -82,6 +82,8 @@ export default async function StaffQueue() {
       {loans.length === 0 && <p className="mt-2 text-sm text-[var(--muted)]">Nothing waiting.</p>}
       {loans.map(l => <div key={l.id} className={card}>
         <p className="text-sm"><b>{l.reference}</b> · {formatMoney(l.amount)} over {l.termMonths} months · {l.purpose} · <b>{l.status}</b>{l.staffNote ? ` · ${l.staffNote}` : ''}</p>
+        {/* Who borrows and which account is paid, so the payout officer checks the agreement against the right application. */}
+        <p className="mt-1 text-sm text-[var(--muted)]">Borrower <b>{l.owner && typeof l.owner === 'object' ? `${l.owner.name ?? ''} (${l.owner.email})` : String(l.owner)}</b> · paid into account <b>{l.account && typeof l.account === 'object' ? l.account.accountNumber : String(l.account)}</b> · <a className="underline" href={`/admin/collections/loan-applications/${l.id}`}>Open the application</a></p>
         <TellerAction base="/staff/queue" operation="loan" label="Decide" extra={{ id: String(l.id) }} fields={[
           { name: 'decision', label: 'Decision', type: 'select', options: loanDecisions(l.status) }, { name: 'note', label: 'Note to the customer', placeholder: 'Required to approve or decline' },
           ...(l.status === 'approved' && isOps ? [{ name: 'interestRatePct', label: 'Yearly rate (%)', placeholder: '24' }, { name: 'agreementSigned', label: 'Signed agreement on file', type: 'select' as const, options: [['', 'Not yet'], ['yes', 'Yes']] as [string, string][] }] : []),
