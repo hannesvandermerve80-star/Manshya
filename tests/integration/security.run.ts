@@ -1732,6 +1732,111 @@ await check('the general ledger cut-over runs once only', async () => {
   })
 }
 
+// ---- Branch and teller cash (Phase 8d) ----
+{
+  const tl = await import('../../src/lib/teller')
+  const { postDeposit: dep } = await import('../../src/lib/ledger')
+  const recOk = async () => { const rec = await reconcile(payload); assert.ok(rec.ok, rec.checks.filter(c => !c.ok).map(c => `${c.name}: expected ${c.expected}, got ${c.actual}`).join('; ')) }
+  const glOf = async (code: string) => (await trialBalance(payload)).rows.find(r => r.code === code)?.balance ?? 0
+  const t1 = await mkAdmin('teller', 'drawer-t1'), t2 = await mkAdmin('teller', 'drawer-t2')
+  const T1 = { id: t1.id, role: 'teller' }, T2 = { id: t2.id, role: 'teller' }, OPS1 = { id: ops1.id, role: 'operations' }, OPS2 = { id: ops2.id, role: 'operations' }
+  const kim = await mkUser('counter-k')
+  const ka = await mkAccount(kim.id as number, 911)
+  await dep(payload, undefined, { accountId: ka.id, amount: 500_000, method: 'cash', externalReference: `TLR-K-${run}` })
+  const drawerOf = async (id: unknown) => payload.findByID({ collection: 'teller-drawers', id: id as number, overrideAccess: true, depth: 0 })
+  const threshold = tl.tellerApprovalThreshold()
+  let drawer: { id: number | string }
+
+  await check('a teller opens one drawer at a time; other roles cannot open one', async () => {
+    drawer = await tl.openDrawer(payload, T1, { branch: 'Lusaka Cairo Road' })
+    await denied(tl.openDrawer(payload, T1, { branch: 'Again' }))
+    await denied(tl.openDrawer(payload, OPS1, { branch: 'Ops' }))
+    assert.equal((await drawerOf(drawer.id)).expectedCash, 0)
+  })
+  await check('a vault float waits for a second person; the teller cannot approve it; approval moves 1010 to 1011 with the drawer', async () => {
+    const vault = await glOf('1010'), drawerGl = await glOf('1011')
+    const f = await tl.recordTellerTransaction(payload, T1, { kind: 'float-in', amount: 1_000_000 })
+    assert.equal(f.status, 'pending-approval'); assert.equal((await drawerOf(drawer.id)).expectedCash, 0)
+    await denied(tl.decideTellerTransaction(payload, T1, { id: f.id, decision: 'approve' }))
+    await denied(tl.decideTellerTransaction(payload, { ...T1, role: 'super-admin' }, { id: f.id, decision: 'approve' }))
+    await tl.decideTellerTransaction(payload, OPS1, { id: f.id, decision: 'approve' })
+    await denied(tl.decideTellerTransaction(payload, OPS2, { id: f.id, decision: 'approve' }))
+    assert.equal((await drawerOf(drawer.id)).expectedCash, 1_000_000)
+    assert.equal(await glOf('1011'), drawerGl + 1_000_000); assert.equal(await glOf('1010'), vault - 1_000_000)
+    await recOk()
+  })
+  await check('a small counter deposit posts at once against 1011; a large one waits for approval', async () => {
+    const bal = await balance(ka.id as number)
+    const small = await tl.recordTellerTransaction(payload, T1, { kind: 'cash-deposit', amount: 20_000, accountNumber: ka.accountNumber! })
+    assert.equal(small.status, 'posted')
+    assert.equal(await balance(ka.id as number), bal + 20_000)
+    assert.equal((await drawerOf(drawer.id)).expectedCash, 1_020_000)
+    const tx = (await payload.find({ collection: 'transactions', overrideAccess: true, where: { reference: { equals: small.ledgerReference! } } })).docs[0]
+    const lines = (await payload.find({ collection: 'journal-entries', overrideAccess: true, where: { transaction: { equals: tx.id } } })).docs[0].lines ?? []
+    assert.ok(lines.some(l => l.code === '1011' && l.debit === 20_000) && lines.some(l => l.code === '2010' && l.credit === 20_000))
+    const big = await tl.recordTellerTransaction(payload, T1, { kind: 'cash-deposit', amount: threshold, accountNumber: ka.accountNumber! })
+    assert.equal(big.status, 'pending-approval'); assert.equal(await balance(ka.id as number), bal + 20_000)
+    await tl.decideTellerTransaction(payload, OPS1, { id: big.id, decision: 'reject', note: 'Notes failed the counterfeit check' })
+    assert.equal(await balance(ka.id as number), bal + 20_000)
+    await recOk()
+  })
+  await check('a counter withdrawal needs an identity check, cash in the drawer and available funds', async () => {
+    const bal = await balance(ka.id as number)
+    await denied(tl.recordTellerTransaction(payload, T1, { kind: 'cash-withdrawal', amount: 10_000, accountNumber: ka.accountNumber! }))
+    const w = await tl.recordTellerTransaction(payload, T1, { kind: 'cash-withdrawal', amount: 10_000, accountNumber: ka.accountNumber!, identityChecked: 'nrc' })
+    assert.equal(w.status, 'posted'); assert.equal(await balance(ka.id as number), bal - 10_000)
+    assert.equal((await drawerOf(drawer.id)).expectedCash, 1_010_000)
+    // More than the drawer holds (after approval, since it is large) is refused and nothing moves.
+    const huge = await tl.recordTellerTransaction(payload, T1, { kind: 'cash-withdrawal', amount: 2_000_000, accountNumber: ka.accountNumber!, identityChecked: 'passport' })
+    await denied(tl.decideTellerTransaction(payload, OPS1, { id: huge.id, decision: 'approve' }))
+    await tl.decideTellerTransaction(payload, OPS1, { id: huge.id, decision: 'reject' })
+    assert.equal(await balance(ka.id as number), bal - 10_000)
+    await recOk()
+  })
+  await check('counter withdrawals respect payouts paused and the customer\'s KYC limit', async () => {
+    process.env.PAYOUTS_PAUSED = 'true'
+    try { await assert.rejects(tl.recordTellerTransaction(payload, T1, { kind: 'cash-withdrawal', amount: 1_000, accountNumber: ka.accountNumber!, identityChecked: 'nrc' }), /paused/) }
+    finally { delete process.env.PAYOUTS_PAUSED }
+    await payload.update({ collection: 'users', id: kim.id, overrideAccess: true, data: { kycLevel: 'basic' } as never })
+    await denied(tl.recordTellerTransaction(payload, T1, { kind: 'cash-withdrawal', amount: 150_000, accountNumber: ka.accountNumber!, identityChecked: 'nrc' }))
+    await payload.update({ collection: 'users', id: kim.id, overrideAccess: true, data: { kycLevel: 'standard' } as never })
+    assert.equal((await drawerOf(drawer.id)).expectedCash, 1_010_000)
+  })
+  await check('teller drawers and movements cannot be created or changed through the API, and tellers read only their own', async () => {
+    await denied(payload.create({ collection: 'teller-drawers', ...as({ ...t1, collection: 'admins' }), data: { reference: `X${run}`, teller: t1.id, branch: 'X', status: 'open', expectedCash: 999 } as never }))
+    await denied(payload.update({ collection: 'teller-drawers', id: drawer.id, ...asOps1(), data: { expectedCash: 1 } as never }))
+    await denied(payload.create({ collection: 'teller-transactions', ...as({ ...t1, collection: 'admins' }), data: { reference: `Y${run}`, drawer: drawer.id, teller: t1.id, kind: 'float-in', amount: 1, status: 'posted' } as never }))
+    assert.equal((await payload.find({ collection: 'teller-drawers', ...as({ ...t2, collection: 'admins' }) })).docs.length, 0)
+    assert.equal((await payload.find({ collection: 'teller-drawers', ...as({ ...t1, collection: 'admins' }) })).docs.length, 1)
+    await denied(payload.find({ collection: 'teller-drawers', ...as({ ...support, collection: 'admins' }) }))
+  })
+  await check('closing: refused while a movement waits; the count freezes the drawer; a shortage needs a note; approval empties 1011 into the vault and 1965', async () => {
+    const pendingOut = await tl.recordTellerTransaction(payload, T1, { kind: 'float-out', amount: 500_000 })
+    await denied(tl.requestDrawerClose(payload, T1, { countedCash: 1_010_000 }))
+    await tl.decideTellerTransaction(payload, OPS2, { id: pendingOut.id, decision: 'approve' })
+    assert.equal((await drawerOf(drawer.id)).expectedCash, 510_000)
+    // More cash back to the vault than the drawer holds is refused at approval, and stays waiting until decided.
+    const tooMuch = await tl.recordTellerTransaction(payload, T1, { kind: 'float-out', amount: 600_000 })
+    await denied(tl.decideTellerTransaction(payload, OPS1, { id: tooMuch.id, decision: 'approve' }))
+    await tl.decideTellerTransaction(payload, OPS1, { id: tooMuch.id, decision: 'reject' })
+    // A recount after a rejected count.
+    await tl.requestDrawerClose(payload, T1, { countedCash: 400_000 })
+    await denied(tl.recordTellerTransaction(payload, T1, { kind: 'cash-deposit', amount: 1_000, accountNumber: ka.accountNumber! }))
+    await tl.decideDrawerClose(payload, OPS1, { drawerId: drawer.id, decision: 'reject', note: 'Recount please' })
+    assert.equal((await drawerOf(drawer.id)).status, 'open')
+    const vault = await glOf('1010'), diff = await glOf('1965'), drawerGl = await glOf('1011')
+    await tl.requestDrawerClose(payload, T1, { countedCash: 509_000 })
+    await denied(tl.decideDrawerClose(payload, T1, { drawerId: drawer.id, decision: 'approve', note: 'My own drawer looks fine' }))
+    await denied(tl.decideDrawerClose(payload, OPS1, { drawerId: drawer.id, decision: 'approve' }))
+    await tl.decideDrawerClose(payload, OPS1, { drawerId: drawer.id, decision: 'approve', note: 'K10 short: counted twice, recorded on the shortage log' })
+    const closed = await drawerOf(drawer.id)
+    assert.equal(closed.status, 'closed'); assert.equal(closed.expectedCash, 0); assert.equal(closed.difference, -1_000)
+    assert.equal(await glOf('1011'), drawerGl - 510_000); assert.equal(await glOf('1010'), vault + 509_000); assert.equal(await glOf('1965'), diff + 1_000)
+    await recOk()
+    await tl.openDrawer(payload, T1, { branch: 'Next shift' })
+  })
+}
+
 // Last: it fences the shared connection on purpose, then resets it.
 await check('a rollback that cannot be confirmed fences the database instead of letting work run inside it', async () => {
   const ok = { execute: async (q: unknown) => { if (q === 'BEGIN') return; return } }

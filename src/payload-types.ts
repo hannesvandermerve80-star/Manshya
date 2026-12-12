@@ -186,6 +186,8 @@ export interface Config {
     'sanctions-entries': SanctionsEntry;
     'screening-hits': ScreeningHit;
     'compliance-log': ComplianceLog;
+    'teller-drawers': TellerDrawer;
+    'teller-transactions': TellerTransaction;
     leaders: Leader;
     'whatsapp-sessions': WhatsappSession;
     'push-subscriptions': PushSubscription;
@@ -236,6 +238,8 @@ export interface Config {
     'sanctions-entries': SanctionsEntriesSelect<false> | SanctionsEntriesSelect<true>;
     'screening-hits': ScreeningHitsSelect<false> | ScreeningHitsSelect<true>;
     'compliance-log': ComplianceLogSelect<false> | ComplianceLogSelect<true>;
+    'teller-drawers': TellerDrawersSelect<false> | TellerDrawersSelect<true>;
+    'teller-transactions': TellerTransactionsSelect<false> | TellerTransactionsSelect<true>;
     leaders: LeadersSelect<false> | LeadersSelect<true>;
     'whatsapp-sessions': WhatsappSessionsSelect<false> | WhatsappSessionsSelect<true>;
     'push-subscriptions': PushSubscriptionsSelect<false> | PushSubscriptionsSelect<true>;
@@ -1784,6 +1788,106 @@ export interface ComplianceLog {
   createdAt: string;
 }
 /**
+ * Teller cash drawers. Managed from the teller page (/staff/teller).
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "teller-drawers".
+ */
+export interface TellerDrawer {
+  id: number;
+  reference: string;
+  teller: number | Admin;
+  branch: string;
+  status: 'open' | 'closing' | 'closed';
+  /**
+   * In ngwee. Changes only with a ledger posting.
+   */
+  expectedCash: number;
+  /**
+   * The teller's count at close, in ngwee.
+   */
+  countedCash?: number | null;
+  /**
+   * Counted minus expected, in ngwee: negative is a shortage.
+   */
+  difference?: number | null;
+  openedAt?: string | null;
+  closeRequestedAt?: string | null;
+  closedAt?: string | null;
+  /**
+   * Who approved the closing count.
+   */
+  closedBy?: (number | null) | Admin;
+  note?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * Counter cash and vault floats. Read only.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "teller-transactions".
+ */
+export interface TellerTransaction {
+  id: number;
+  reference: string;
+  drawer: number | TellerDrawer;
+  teller: number | Admin;
+  kind: 'float-in' | 'float-out' | 'cash-deposit' | 'cash-withdrawal';
+  /**
+   * In ngwee.
+   */
+  amount: number;
+  account?: (number | null) | Account;
+  /**
+   * Which document the teller checked for a withdrawal. The number is not stored.
+   */
+  identityChecked?: ('nrc' | 'passport' | 'driving-licence') | null;
+  status: 'pending-approval' | 'posted' | 'rejected';
+  decidedBy?: (number | null) | Admin;
+  decidedAt?: string | null;
+  ledgerReference?: string | null;
+  note?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
  * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "leaders".
  */
@@ -2742,6 +2846,14 @@ export interface PayloadLockedDocument {
         value: number | ComplianceLog;
       } | null)
     | ({
+        relationTo: 'teller-drawers';
+        value: number | TellerDrawer;
+      } | null)
+    | ({
+        relationTo: 'teller-transactions';
+        value: number | TellerTransaction;
+      } | null)
+    | ({
         relationTo: 'leaders';
         value: number | Leader;
       } | null)
@@ -3582,6 +3694,50 @@ export interface ComplianceLogSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "teller-drawers_select".
+ */
+export interface TellerDrawersSelect<T extends boolean = true> {
+  reference?: T;
+  teller?: T;
+  branch?: T;
+  status?: T;
+  expectedCash?: T;
+  countedCash?: T;
+  difference?: T;
+  openedAt?: T;
+  closeRequestedAt?: T;
+  closedAt?: T;
+  closedBy?: T;
+  note?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "teller-transactions_select".
+ */
+export interface TellerTransactionsSelect<T extends boolean = true> {
+  reference?: T;
+  drawer?: T;
+  teller?: T;
+  kind?: T;
+  amount?: T;
+  account?: T;
+  identityChecked?: T;
+  status?: T;
+  decidedBy?: T;
+  decidedAt?: T;
+  ledgerReference?: T;
+  note?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "leaders_select".
  */
 export interface LeadersSelect<T extends boolean = true> {
@@ -4078,6 +4234,8 @@ export interface CollectionQueryWidget {
       | 'sanctions-entries'
       | 'screening-hits'
       | 'compliance-log'
+      | 'teller-drawers'
+      | 'teller-transactions'
       | 'leaders'
       | 'vacancies'
       | 'job-applications'
@@ -4140,6 +4298,8 @@ export interface ActivityWidget {
           | 'sanctions-entries'
           | 'screening-hits'
           | 'compliance-log'
+          | 'teller-drawers'
+          | 'teller-transactions'
           | 'leaders'
           | 'vacancies'
           | 'job-applications'
