@@ -1,0 +1,99 @@
+name: Auto-merge when review and checks pass
+
+# The review loop, final step. Merges a pull request into main (which deploys to production) only when every gate
+# below holds on the pull request's exact latest commit. This is the project owner's standing approval for
+# production deployment (CLAUDE.md, Deployment rules); anything outside these gates still needs the owner.
+#
+# Gates, all required:
+#   - base is main, branch is in this repository, not a draft, no `no-auto-merge` or `needs-human` label;
+#   - CodeRabbit's latest review is APPROVED and was made on the latest commit, and no one else's latest review
+#     requests changes;
+#   - every required check below completed successfully on the latest commit (a skipped or paused CodeRabbit does
+#     not count) and no other check failed;
+#   - the pull request does not touch the pipeline or rulebook (workflows, .coderabbit.yaml, CLAUDE.md, AGENTS.md):
+#     those always need the owner's own merge;
+#   - GitHub reports it mergeable and up to date with main (if behind, it is updated and re-checked first).
+#
+# Runs from main's copy of this file (check_run, workflow_run and schedule events always use the default branch),
+# so a pull request cannot change its own merge rules.
+
+on:
+  check_run:
+    types: [completed]
+  workflow_run:
+    workflows: ['Tests', 'Security scans']
+    types: [completed]
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+  statuses: read
+
+concurrency:
+  group: auto-merge
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    name: Merge pull requests that passed every gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          script: |
+            const { owner, repo } = context.repo
+            const REQUIRED = ['Unit and banking security tests', 'Migration and ledger cut-over on existing data', 'Semgrep', 'CodeQL', 'Trivy', 'CodeRabbit']
+            const PROTECTED = [/^\.github\//, /^\.coderabbit\.ya?ml$/, /^CLAUDE\.md$/, /^AGENTS\.md$/]
+            const CODERABBIT = 'coderabbitai[bot]'
+
+            const prs = await github.paginate(github.rest.pulls.list, { owner, repo, state: 'open', base: 'main', per_page: 100 })
+            for (const listed of prs) {
+              const n = listed.number
+              const why = []
+              const pr = (await github.rest.pulls.get({ owner, repo, pull_number: n })).data
+              const sha = pr.head.sha
+              const labels = pr.labels.map(l => l.name)
+              if (pr.draft) why.push('draft')
+              if (pr.head.repo?.full_name !== `${owner}/${repo}`) why.push('branch outside this repository')
+              if (labels.includes('no-auto-merge') || labels.includes('needs-human')) why.push('labelled for the owner')
+
+              const files = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: n, per_page: 100 })
+              const guarded = files.map(f => f.filename).filter(f => PROTECTED.some(p => p.test(f)))
+              if (guarded.length) why.push(`changes the pipeline or rulebook (${guarded.join(', ')}): owner merges these`)
+
+              const reviews = await github.paginate(github.rest.pulls.listReviews, { owner, repo, pull_number: n, per_page: 100 })
+              const latest = new Map()
+              for (const r of reviews) if (['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state)) latest.set(r.user.login, r)
+              const rabbit = latest.get(CODERABBIT)
+              if (!rabbit || rabbit.state !== 'APPROVED') why.push('CodeRabbit has not approved')
+              else if (rabbit.commit_id !== sha) why.push('CodeRabbit approved an older commit')
+              for (const [who, r] of latest) if (who !== CODERABBIT && r.state === 'CHANGES_REQUESTED') why.push(`${who} requests changes`)
+
+              const runs = await github.paginate(github.rest.checks.listForRef, { owner, repo, ref: sha, per_page: 100 })
+              for (const name of REQUIRED) {
+                const mine = runs.filter(r => r.name === name)
+                if (!mine.length) why.push(`check "${name}" has not run`)
+                else if (mine.some(r => r.status !== 'completed')) why.push(`check "${name}" is still running`)
+                else if (mine.some(r => r.conclusion !== 'success')) why.push(`check "${name}" did not pass (${mine.map(r => r.conclusion).join(', ')})`)
+              }
+              const failed = runs.filter(r => !REQUIRED.includes(r.name) && r.name !== 'Merge pull requests that passed every gate' && r.status === 'completed' && ['failure', 'timed_out', 'action_required', 'cancelled'].includes(r.conclusion))
+              if (failed.length) why.push(`other checks failed: ${failed.map(r => r.name).join(', ')}`)
+
+              if (why.length) { core.info(`#${n}: not merging: ${why.join('; ')}`); continue }
+
+              if (pr.mergeable_state === 'behind') {
+                core.info(`#${n}: behind main, updating the branch; it will be re-checked and re-reviewed`)
+                await github.rest.pulls.updateBranch({ owner, repo, pull_number: n, expected_head_sha: sha })
+                continue
+              }
+              if (pr.mergeable !== true || !['clean', 'has_hooks'].includes(pr.mergeable_state)) { core.info(`#${n}: not merging: GitHub reports ${pr.mergeable_state}`); continue }
+
+              await github.rest.pulls.merge({ owner, repo, pull_number: n, sha, merge_method: 'squash' })
+              await github.rest.issues.createComment({ owner, repo, issue_number: n, body: `Merged automatically into main at ${sha.slice(0, 7)}: CodeRabbit approved this commit and every required check passed. This deploys to production.` })
+              core.info(`#${n}: merged`)
+            }

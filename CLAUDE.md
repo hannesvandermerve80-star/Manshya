@@ -58,7 +58,12 @@ New financial behaviour needs a new check in `tests/integration/security.run.ts`
 - Never use production customer data in testing. Use the seed scripts and throwaway databases.
 - Never expose API keys or secrets in code, logs, chat, issues or pull requests.
 - Never disable, skip or weaken a security check to make a build pass.
-- A production deployment (merging to `main`) needs explicit approval from the project owner.
+- A production deployment (merging to `main`) needs explicit approval from the project owner. The owner has given a standing approval (12 December 2026) for the automated review loop, within its gates only:
+  1. Claude builds on a branch and opens a pull request into `main`.
+  2. CodeRabbit reviews. When it requests changes, `.github/workflows/claude-fix.yml` runs Claude to verify each finding, fix the real ones, run the mandatory tests and push one fix commit (`Auto-fix-round: N`). CodeRabbit reviews again.
+  3. After 5 fix rounds without approval the loop stops, labels the pull request `needs-human` and asks the owner.
+  4. `.github/workflows/auto-merge.yml` merges only when CodeRabbit has approved the exact latest commit, every required check (unit and banking security tests, migration and ledger cut-over, Semgrep, CodeQL, Trivy, CodeRabbit) passed on it, nobody else requests changes, and the pull request does not touch `.github/`, `.coderabbit.yaml`, `CLAUDE.md` or `AGENTS.md` (those always need the owner's own merge).
+  Label a pull request `no-auto-merge` to keep it for the owner, or `no-auto-fix` to stop Claude's fixes on it. The automated fixer never weakens tests or security checks, never pushes to `main`, never merges and never approves.
 
 ## Reporting
 
