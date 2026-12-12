@@ -22,12 +22,15 @@ export interface CardNetworkAdapter {
 const operations = ['authorize', 'capture', 'reverse', 'refund'] as const
 const MAX_SKEW_SECONDS = 300
 
-/** HMAC-SHA256 over "<unix seconds>.<raw body>", hex. Used by the simulator to sign and by the mock adapter to verify. */
-export const signMockMessage = (secret: string, timestamp: number, rawBody: string) => createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex')
+/**
+ * HMAC-SHA256 over "<unix seconds>.<operation>.<raw body>", hex. The operation is signed so a valid authorisation
+ * cannot be replayed as a capture (or any other operation). Used by the simulator to sign and the adapter to verify.
+ */
+export const signMockMessage = (secret: string, timestamp: number, operation: string, rawBody: string) => createHmac('sha256', secret).update(`${timestamp}.${operation}.${rawBody}`).digest('hex')
 
 /**
  * Sandbox simulator adapter. Messages are JSON, signed with CARD_NETWORK_WEBHOOK_SECRET (at least 32 characters) in
- * x-card-signature over x-card-timestamp and the raw body. Refused in production: it is for development and the
+ * x-card-signature over x-card-timestamp, the operation and the raw body. Refused in production: it is for development and the
  * sandbox environment only. Replays are bounded by the timestamp window and made harmless by idempotent references.
  */
 export const mockAdapter: CardNetworkAdapter = {
@@ -38,10 +41,10 @@ export const mockAdapter: CardNetworkAdapter = {
     const ts = Number(headers.get('x-card-timestamp'))
     const sig = headers.get('x-card-signature') ?? ''
     if (!Number.isInteger(ts) || Math.abs(Date.now() / 1000 - ts) > MAX_SKEW_SECONDS) return { ok: false, status: 401, error: 'Invalid signature.' }
-    const expected = Buffer.from(signMockMessage(secret, ts, rawBody), 'hex')
+    if (!(operations as readonly string[]).includes(operation)) return { ok: false, status: 404, error: 'Unknown operation.' }
+    const expected = Buffer.from(signMockMessage(secret, ts, operation, rawBody), 'hex')
     const given = /^[0-9a-f]{64}$/.test(sig) ? Buffer.from(sig, 'hex') : Buffer.alloc(0)
     if (given.length !== expected.length || !timingSafeEqual(given, expected)) return { ok: false, status: 401, error: 'Invalid signature.' }
-    if (!(operations as readonly string[]).includes(operation)) return { ok: false, status: 404, error: 'Unknown operation.' }
     let body: unknown
     try { body = JSON.parse(rawBody) } catch { return { ok: false, status: 400, error: 'The message is not valid JSON.' } }
     if (!body || typeof body !== 'object' || Array.isArray(body)) return { ok: false, status: 400, error: 'The message is not valid.' }

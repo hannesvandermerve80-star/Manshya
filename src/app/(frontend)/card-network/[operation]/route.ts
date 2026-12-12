@@ -2,7 +2,7 @@ import { APIError, getPayload } from 'payload'
 import config from '@payload-config'
 import { activeCardNetwork } from '@/lib/card-network'
 import { authorizeCardPayment, captureCardPayment, refundCardPayment, reverseCardAuthorization, validAuthorize } from '@/lib/card-auth'
-import { rateLimit } from '@/lib/request-security'
+import { rateLimit, readBody } from '@/lib/request-security'
 
 /**
  * Inbound card network messages: authorize, capture, reverse, refund. Accepted only through the active network
@@ -17,8 +17,8 @@ export async function POST(request: Request, context: { params: Promise<{ operat
     const adapter = activeCardNetwork()
     if (!adapter) return json({ error: 'The card network is not configured.' }, 503)
     const { operation } = await context.params
-    const raw = await request.text()
-    if (raw.length > MAX_BODY) return json({ error: 'The message is too large.' }, 413)
+    // Bounded read: refuses an oversized Content-Length and stops reading past the limit, before any authentication work.
+    const raw = (await readBody(request, MAX_BODY)).toString('utf8')
     const parsed = adapter.parse(operation, raw, request.headers)
     if (!parsed.ok) {
       if (parsed.status === 401) rateLimit(request, 'card-network-auth')

@@ -8,9 +8,9 @@ if (secret.length < 32) { console.error('Set CARD_NETWORK_WEBHOOK_SECRET (32+ ch
 let passed = 0, failed = 0
 const check = async (name, fn) => { try { await fn(); passed++; console.log(`PASS  ${name}`) } catch (e) { failed++; console.log(`FAIL  ${name}\n      ${e.message}`) } }
 const expect = (ok, msg) => { if (!ok) throw new Error(msg) }
-async function send(op, body, { key = secret, ts = Math.floor(Date.now() / 1000), tamper = false } = {}) {
+async function send(op, body, { key = secret, ts = Math.floor(Date.now() / 1000), tamper = false, signedFor = op } = {}) {
   const raw = JSON.stringify(body)
-  const sig = createHmac('sha256', key).update(`${ts}.${raw}`).digest('hex')
+  const sig = createHmac('sha256', key).update(`${ts}.${signedFor}.${raw}`).digest('hex')
   const res = await fetch(`${base}/card-network/${op}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-card-timestamp': String(ts), 'x-card-signature': sig }, body: tamper ? raw.replace('1000', '9000') : raw })
   return { status: res.status, body: await res.json().catch(() => null) }
 }
@@ -22,6 +22,12 @@ await check('a message signed with the wrong key, tampered with, or too old is r
   expect((await send('authorize', m, { key: 'x'.repeat(40) })).status === 401, 'wrong key accepted')
   expect((await send('authorize', m, { tamper: true })).status === 401, 'tampered body accepted')
   expect((await send('authorize', m, { ts: Math.floor(Date.now() / 1000) - 3600 })).status === 401, 'stale message accepted')
+  expect((await send('capture', { networkReference: m.networkReference, amount: 1000 }, { signedFor: 'authorize' })).status === 401, 'a message signed for authorize was accepted as a capture')
+})
+await check('an oversized message is refused before it is read in full', async () => {
+  const big = 'x'.repeat(20_000)
+  const res = await fetch(`${base}/card-network/authorize`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: big })
+  expect(res.status === 413, `expected 413, got ${res.status}`)
 })
 await check('authorise, then capture less than authorised, then refund part', async () => {
   const m = purchase(25_000)

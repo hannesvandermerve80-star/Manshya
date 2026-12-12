@@ -3,23 +3,36 @@ import { MigrateUpArgs, MigrateDownArgs, sql } from '@payloadcms/db-sqlite'
 type Db = MigrateUpArgs['db']
 
 /**
- * Run every statement of this migration as one unit. Payload transactions are off for SQLite in this project, so the
- * runner gives no transaction: without this, a failure part-way would leave tables behind and block a retry.
+ * Run every statement of this migration as one write transaction. Payload transactions are off for SQLite in this
+ * project, so the runner gives none: without this, a failure part-way would leave tables behind and block a retry.
+ * BEGIN IMMEDIATE takes the write lock first, so checks made inside cannot be overtaken by another writer before the
+ * changes; inside an existing transaction a savepoint is used instead.
  */
 async function atomically(db: Db, statements: () => Promise<void>) {
-  await db.run(sql`SAVEPOINT card_holds;`)
+  let own = true
+  try { await db.run(sql`BEGIN IMMEDIATE;`) } catch { own = false; await db.run(sql`SAVEPOINT card_holds;`) }
   try {
     await statements()
-    await db.run(sql`RELEASE SAVEPOINT card_holds;`)
+    await db.run(own ? sql`COMMIT;` : sql`RELEASE SAVEPOINT card_holds;`)
   } catch (error) {
-    await db.run(sql`ROLLBACK TO SAVEPOINT card_holds;`)
-    await db.run(sql`RELEASE SAVEPOINT card_holds;`)
+    if (own) await db.run(sql`ROLLBACK;`)
+    else { await db.run(sql`ROLLBACK TO SAVEPOINT card_holds;`); await db.run(sql`RELEASE SAVEPOINT card_holds;`) }
     throw error
   }
 }
 
+const tableExists = async (db: Db, name: string) => (await db.all<{ n: number }>(sql`SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = ${name};`))[0]?.n > 0
+const created = ['holds', 'holds_rels', '_holds_v', '_holds_v_rels', 'card_transactions', 'card_transactions_rels', '_card_transactions_v', '_card_transactions_v_rels']
+
 export async function up({ db }: MigrateUpArgs): Promise<void> {
   await atomically(db, async () => {
+  // The schema commits before the runner records the migration. If that record was lost, a retry finds every table
+  // already here: accept the completed schema instead of failing on CREATE TABLE. (A partial schema cannot exist: the
+  // statements below commit together.)
+  const present = await Promise.all(created.map(t => tableExists(db, t)))
+  if (present.every(Boolean)) return
+  if (present.some(Boolean)) throw new Error('The card tables are partly present. Restore the database from backup before retrying.')
+
   await db.run(sql`CREATE TABLE \`holds\` (
   	\`id\` integer PRIMARY KEY NOT NULL,
   	\`reference\` text NOT NULL,
@@ -238,12 +251,21 @@ export async function up({ db }: MigrateUpArgs): Promise<void> {
 }
 
 export async function down({ db }: MigrateDownArgs): Promise<void> {
-  // Holds and card transactions are financial records tied to journals and customer balances: never dropped while any exist.
+  await atomically(db, async () => {
+  // Already rolled back (the runner removes its record after the schema is dropped, and that step can fail): nothing to do.
+  if (!(await tableExists(db, 'holds')) && !(await tableExists(db, 'card_transactions'))) return
+  // Checked inside the write transaction, so a card authorisation cannot commit between the check and the drops.
+  // Holds, card transactions and card journals are financial records: never dropped while any exist.
   for (const table of ['holds', 'card_transactions']) {
     const rows = await db.all<{ n: number }>(sql.raw(`SELECT COUNT(*) AS n FROM \`${table}\`;`))
     if (Number(rows[0]?.n ?? 0) > 0) throw new Error(`Refusing to roll back: the ${table} table has ${rows[0].n} record(s). Roll forward with a fix instead.`)
   }
-  await atomically(db, async () => {
+  const cardLines = await db.all<{ n: number }>(sql`SELECT COUNT(*) AS n FROM \`journal_entries_lines\` WHERE \`code\` = '2400';`)
+  if (Number(cardLines[0]?.n ?? 0) > 0) throw new Error('Refusing to roll back: journals post to card scheme settlement payable (2400). Roll forward with a fix instead.')
+  // Remove the unused 2400 account this release added, so the earlier release finds exactly its own chart of accounts.
+  await db.run(sql`DELETE FROM \`payload_locked_documents_rels\` WHERE \`gl_accounts_id\` IN (SELECT \`id\` FROM \`gl_accounts\` WHERE \`code\` = '2400');`)
+  await db.run(sql`DELETE FROM \`_gl_accounts_v\` WHERE \`parent_id\` IN (SELECT \`id\` FROM \`gl_accounts\` WHERE \`code\` = '2400');`)
+  await db.run(sql`DELETE FROM \`gl_accounts\` WHERE \`code\` = '2400';`)
   // First remove the locked-documents links (rebuild that table without the columns), so the drops cannot hit a
   // foreign key. The foreign_keys pragma is not relied on: SQLite ignores it inside a transaction.
   await db.run(sql`CREATE TABLE \`__new_payload_locked_documents_rels\` (

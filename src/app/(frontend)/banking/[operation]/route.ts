@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { checkOrigin, rateLimit, readJsonObject, readMultipart } from '@/lib/request-security'
 import { validateSupport, type SupportValues } from '@/lib/support-validation'
 import { otpRequired, sendOtp, verifyOtp, type Channel } from '@/lib/otp'
-import { heldAmount, isBankingLive, limits, postTransfer, maskName, requireBankingLive } from '@/lib/ledger'
+import { heldAmountFor, isBankingLive, limits, postTransfer, maskName, requireBankingLive } from '@/lib/ledger'
 import { formatMoney, isValidAccountNumber, parseKwacha } from '@/lib/money'
 import { handlePost, handlePublic, handleRead, postOperations, readOperations, spendingAccount } from '@/lib/banking-ops'
 import { emailAlert } from '@/lib/alerts'
@@ -51,7 +51,7 @@ export async function GET(_request: Request, context: Context) {
       const dFrom = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('from') ?? '') ? url.searchParams.get('from') : null, dTo = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('to') ?? '') ? url.searchParams.get('to') : null
       const page = Math.max(1, Number(url.searchParams.get('page')) || 1)
       const [transactions, withdrawals] = account ? await Promise.all([
-        payload.find({ collection: 'transactions', overrideAccess: false, user, depth: 0, limit: 20, page, sort: '-createdAt', where: { and: [{ account: { equals: account.id } }, ...(type && ['deposit', 'withdrawal', 'transfer-in', 'transfer-out', 'own-transfer-in', 'own-transfer-out', 'payment', 'fee', 'refund', 'reversal', 'interest', 'loan-disbursement', 'loan-repayment'].includes(type) ? [{ type: { equals: type } }] : []), ...(q ? [{ narrative: { contains: q } }] : []), ...(min ? [{ amount: { greater_than_equal: min } }] : []), ...(max2 ? [{ amount: { less_than_equal: max2 } }] : []), ...(dFrom ? [{ createdAt: { greater_than_equal: `${dFrom}T00:00:00+02:00` } }] : []), ...(dTo ? [{ createdAt: { less_than_equal: `${dTo}T23:59:59+02:00` } }] : [])] } }),
+        payload.find({ collection: 'transactions', overrideAccess: false, user, depth: 0, limit: 20, page, sort: '-createdAt', where: { and: [{ account: { equals: account.id } }, ...(type && ['deposit', 'withdrawal', 'transfer-in', 'transfer-out', 'own-transfer-in', 'own-transfer-out', 'payment', 'fee', 'refund', 'reversal', 'interest', 'loan-disbursement', 'loan-repayment', 'card-purchase', 'card-refund'].includes(type) ? [{ type: { equals: type } }] : []), ...(q ? [{ narrative: { contains: q } }] : []), ...(min ? [{ amount: { greater_than_equal: min } }] : []), ...(max2 ? [{ amount: { less_than_equal: max2 } }] : []), ...(dFrom ? [{ createdAt: { greater_than_equal: `${dFrom}T00:00:00+02:00` } }] : []), ...(dTo ? [{ createdAt: { less_than_equal: `${dTo}T23:59:59+02:00` } }] : [])] } }),
         payload.find({ collection: 'withdrawal-requests', overrideAccess: false, user, depth: 0, limit: 10, sort: '-createdAt', where: { account: { equals: account.id } } }),
       ]) : [null, null]
       const since = new Date(); since.setUTCDate(1); since.setUTCMonth(since.getUTCMonth() - 5); since.setUTCHours(0, 0, 0, 0)
@@ -67,14 +67,19 @@ export async function GET(_request: Request, context: Context) {
       const spendTracker = { month: thisMonth ?? null, previousTotal: cashflow.find(c => c.month === lastMonth)?.spending ?? 0, categories: [...byCategory.entries()].map(([name, amount]) => ({ name, amount })).sort((a, b) => b.amount - a.amount) }
       const max = limits()
       // Funds reserved by pending card payments: shown so "available" never includes money that is already spoken for.
-      const held = new Map<string, number>(await Promise.all(accounts.docs.map(async a => [String(a.id), await heldAmount(payload, undefined, a.id)] as [string, number])))
+      // Holds are read first and balances after: a capture that commits in between lowers the balance and closes its
+      // hold together, so the figure shown can only err low (briefly), never show money that is reserved.
+      const held = new Map<string, number>(await Promise.all(accounts.docs.map(async a => [String(a.id), await heldAmountFor(payload, user, a.id)] as [string, number])))
+      const fresh = new Map((await payload.find({ collection: 'accounts', overrideAccess: false, user, depth: 0, limit: 50, pagination: false, select: { balance: true }, where: { id: { in: accounts.docs.map(a => a.id) } } })).docs.map(a => [String(a.id), a.balance ?? 0]))
+      for (const a of accounts.docs) a.balance = fresh.get(String(a.id)) ?? a.balance
+      if (account) account.balance = fresh.get(String(account.id)) ?? account.balance
       return json({
         cashflow, spendTracker,
         live: isBankingLive(), limits: { perTransfer: max.perTransfer, perDay: max.perDay },
         depositInstructions: process.env.DEPOSIT_INSTRUCTIONS || null,
         commitment: account && account.type !== 'Savings' ? { feeNgwee: commitmentFeeNgwee(), termsVersion: COMMITMENT_TERMS_VERSION, points: commitmentPoints(formatMoney(commitmentFeeNgwee())), phrase: COMMITMENT_PHRASE, acceptedAt: account.commitmentAcceptedAt ?? null, paidAt: account.commitmentPaidAt ?? null, instructions: process.env.COMMITMENT_INSTRUCTIONS || process.env.DEPOSIT_INSTRUCTIONS || null } : null,
         accounts: accounts.docs.map(a => ({ accountNumber: a.accountNumber, type: a.type, nickname: a.nickname ?? null, status: a.status, balance: a.balance ?? 0, held: held.get(String(a.id)) ?? 0, savingsTarget: a.savingsTarget ?? null, lockedUntil: a.lockedUntil ?? null, targetDate: a.targetDate ?? null })),
-        account: account ? { accountNumber: account.accountNumber, type: account.type, nickname: account.nickname ?? null, status: account.status, balance: account.balance ?? 0, held: held.get(String(account.id)) ?? (await heldAmount(payload, undefined, account.id)), currency: 'ZMW', activatedAt: account.activatedAt ?? null, savingsTarget: account.savingsTarget ?? null, targetDate: account.targetDate ?? null } : null,
+        account: account ? { accountNumber: account.accountNumber, type: account.type, nickname: account.nickname ?? null, status: account.status, balance: account.balance ?? 0, held: held.get(String(account.id)) ?? 0, currency: 'ZMW', activatedAt: account.activatedAt ?? null, savingsTarget: account.savingsTarget ?? null, targetDate: account.targetDate ?? null } : null,
         transactions: transactions?.docs.map(r => ({ id: r.id, createdAt: r.createdAt, reference: r.reference, type: r.type, direction: r.direction, amount: r.amount, balanceAfter: r.balanceAfter, narrative: r.narrative, counterpartyAccount: r.counterpartyAccount ?? null, counterpartyName: r.counterpartyName ?? null })) ?? [],
         totalPages: transactions?.totalPages ?? 0, page,
         withdrawals: withdrawals?.docs.map(r => ({ id: r.id, reference: r.reference, amount: r.amount, status: r.status, payoutMethod: r.payoutMethod, createdAt: r.createdAt, staffNote: r.staffNote ?? null })) ?? [],
@@ -196,7 +201,7 @@ export async function POST(request: Request, context: Context) {
       }
       const method = body.payoutMethod, details = typeof body.payoutDetails === 'string' ? body.payoutDetails.trim() : ''
       if (!['bank-account', 'mobile-money'].includes(String(method)) || details.length < 6 || details.length > 200) return json({ error: 'Tell us where to send the money.', errors: { payoutDetails: 'Enter the bank account or mobile money number (6-200 characters).' } }, 400)
-      if (amount > (mine.balance ?? 0) - await heldAmount(payload, undefined, mine.id)) return json({ error: 'Insufficient funds.', errors: { amount: 'More than your available balance.' } }, 409)
+      if (amount > (mine.balance ?? 0) - await heldAmountFor(payload, user, mine.id)) return json({ error: 'Insufficient funds.', errors: { amount: 'More than your available balance.' } }, 409)
       const open = await payload.count({ collection: 'withdrawal-requests', overrideAccess: true, where: { and: [{ account: { equals: mine.id } }, { status: { in: ['pending', 'approved'] } }] } })
       if (open.totalDocs >= 3) return json({ error: 'You already have 3 withdrawal requests waiting. Please wait for them to be processed.' }, 409)
       const reference = `WD-${randomUUID().slice(0, 8).toUpperCase()}`

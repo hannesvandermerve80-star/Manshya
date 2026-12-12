@@ -976,7 +976,7 @@ await check('the general ledger cut-over runs once only', async () => {
 // ---- Cards and holds (Phase 7) ----
 {
   const { authorizeCardPayment, captureCardPayment, reverseCardAuthorization, refundCardPayment } = await import('../../src/lib/card-auth')
-  const { availableBalance, heldAmount, postDeposit: dep } = await import('../../src/lib/ledger')
+  const { availableBalance, heldAmount, heldAmountFor, postDeposit: dep } = await import('../../src/lib/ledger')
   const { mockAdapter, signMockMessage, activeCardNetwork } = await import('../../src/lib/card-network')
   const recOk = async () => { const rec = await reconcile(payload); assert.ok(rec.ok, rec.checks.filter(c => !c.ok).map(c => `${c.name}: expected ${c.expected}, got ${c.actual}`).join('; ')) }
   const glOf = async (code: string) => (await trialBalance(payload)).rows.find(r => r.code === code)?.balance ?? 0
@@ -1096,6 +1096,21 @@ await check('the general ledger cut-over runs once only', async () => {
     await denied(payload.delete({ collection: 'holds', id: h.id, ...asOps1() }))
     await reverseCardAuthorization(payload, { networkReference: r.networkReference })
   })
+  await check('the held total covers every page of holds (more than 200), and customers read only their own holds', async () => {
+    const eve = await mkUser('cardholder-e'), ea = await mkAccount(eve.id as number, 873)
+    await dep(payload, undefined, { accountId: ea.id, amount: 1_000_000, method: 'cash', externalReference: `EF-${run}` })
+    const eveCard = await mkCard(eve.id, ea.id, `tok_e_${run}`, { dailyLimit: 10_000_000 })
+    let expected = 0
+    for (let i = 1; i <= 205; i++) {
+      const r = await authorizeCardPayment(payload, { networkReference: ref(), cardToken: eveCard.processorRef!, amount: i, currency: 'ZMW', merchant: { name: 'Many', country: 'ZM' }, channel: 'pos', adapter: 'test' })
+      assert.equal(r.approved, true); expected += i
+    }
+    assert.equal(await heldAmount(payload, undefined, ea.id), expected)
+    assert.equal(await heldAmountFor(payload, { ...eve, collection: 'users' }, ea.id), expected)
+    assert.equal(await heldAmountFor(payload, { ...carol, collection: 'users' }, ea.id), 0)
+    assert.equal(await availableBalance(payload, undefined, ea.id), 1_000_000 - expected)
+    await assert.rejects(postWithdrawal(payload, undefined, { accountId: ea.id, amount: 1_000_000 - expected + 1, reference: `EW-${run}`, payout: 'cash' }), /reserved for pending card payments/)
+  })
   await check('the mock card network adapter accepts only correctly signed, fresh messages, and never in production', async () => {
     const body = JSON.stringify({ networkReference: 'abc123456' })
     const now = Math.floor(Date.now() / 1000)
@@ -1105,12 +1120,18 @@ await check('the general ledger cut-over runs once only', async () => {
       delete process.env.CARD_NETWORK_WEBHOOK_SECRET
       assert.equal(mockAdapter.parse('reverse', body, h(now, 'a'.repeat(64))).ok, false)
       process.env.CARD_NETWORK_WEBHOOK_SECRET = 's'.repeat(40)
-      const good = signMockMessage(process.env.CARD_NETWORK_WEBHOOK_SECRET, now, body)
+      const key = process.env.CARD_NETWORK_WEBHOOK_SECRET
+      const good = signMockMessage(key, now, 'reverse', body)
       assert.equal(mockAdapter.parse('reverse', body, h(now, good)).ok, true)
       assert.equal(mockAdapter.parse('reverse', body + ' ', h(now, good)).ok, false)
-      assert.equal(mockAdapter.parse('reverse', body, h(now - 600, signMockMessage(process.env.CARD_NETWORK_WEBHOOK_SECRET, now - 600, body))).ok, false)
-      assert.equal(mockAdapter.parse('reverse', body, h(now, signMockMessage('t'.repeat(40), now, body))).ok, false)
-      assert.equal(mockAdapter.parse('steal', body, h(now, signMockMessage(process.env.CARD_NETWORK_WEBHOOK_SECRET, now, body))).ok, false)
+      assert.equal(mockAdapter.parse('reverse', body, h(now - 600, signMockMessage(key, now - 600, 'reverse', body))).ok, false)
+      assert.equal(mockAdapter.parse('reverse', body, h(now, signMockMessage('t'.repeat(40), now, 'reverse', body))).ok, false)
+      assert.equal(mockAdapter.parse('steal', body, h(now, signMockMessage(key, now, 'steal', body))).ok, false)
+      // A signed authorisation replayed to another operation (for example capture) is refused: the operation is signed.
+      const authBody = JSON.stringify({ networkReference: 'abc123456', amount: 1000 })
+      const authSig = signMockMessage(key, now, 'authorize', authBody)
+      assert.equal(mockAdapter.parse('authorize', authBody, h(now, authSig)).ok, true)
+      for (const op of ['capture', 'reverse', 'refund']) assert.equal(mockAdapter.parse(op, authBody, h(now, authSig)).ok, false)
       process.env.CARD_NETWORK = 'mock'
       assert.equal(activeCardNetwork()?.name, 'mock')
       ;(process.env as Record<string, string>).NODE_ENV = 'production'

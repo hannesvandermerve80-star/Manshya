@@ -37,7 +37,7 @@ export function rateLimit(request: Request, operation: string) {
   if (windows.size > 2000) windows.delete(windows.keys().next().value!)
   if (value.count > limit) throw new APIError('Too many requests. Please wait a few minutes and try again.', 429)
 }
-async function readBody(request: Request, maxBytes: number) {
+export async function readBody(request: Request, maxBytes: number) {
   const length = request.headers.get('content-length')
   if (length && (!/^\d+$/.test(length) || Number(length) > maxBytes)) throw new APIError('The request is too large.', 413)
   if (!request.body) throw new APIError('The request body is missing.', 400)

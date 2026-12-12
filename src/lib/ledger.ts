@@ -674,9 +674,21 @@ export async function recordHeartbeat(payload: Payload, atmId: number | string, 
 
 /** Funds reserved on an account by active, unexpired holds, in ngwee. */
 export async function heldAmount(payload: Payload, req: Partial<PayloadRequest> | undefined, accountId: number | string) {
+  return sumHolds(payload, accountId, { req: req as PayloadRequest, overrideAccess: true })
+}
+
+/** Funds held on an account, read on behalf of a signed-in customer (collection access applies: own holds only). */
+export async function heldAmountFor(payload: Payload, user: unknown, accountId: number | string) {
+  return sumHolds(payload, accountId, { user: user as never, overrideAccess: false })
+}
+
+async function sumHolds(payload: Payload, accountId: number | string, access: { req?: PayloadRequest; user?: never; overrideAccess: boolean }) {
+  // One cut-off for the whole scan: a hold expiring mid-scan must not shift the pages and hide a live hold. A hold that
+  // expires during the scan is still counted, which errs on the side of keeping funds reserved.
+  const cutoff = new Date().toISOString()
   let total = 0
   for (let page = 1; ; page++) {
-    const res = await payload.find({ collection: 'holds', req: req as PayloadRequest, depth: 0, limit: 200, page, overrideAccess: true, select: { amount: true }, where: { and: [{ account: { equals: accountId } }, { status: { equals: 'active' } }, { expiresAt: { greater_than: new Date().toISOString() } }] } })
+    const res = await payload.find({ collection: 'holds', ...access, depth: 0, limit: 200, page, sort: 'id', select: { amount: true }, where: { and: [{ account: { equals: accountId } }, { status: { equals: 'active' } }, { expiresAt: { greater_than: cutoff } }] } })
     for (const h of res.docs) total += h.amount ?? 0
     if (!res.hasNextPage) break
   }
