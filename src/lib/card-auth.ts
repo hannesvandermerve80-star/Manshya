@@ -29,6 +29,8 @@ export const declineCodes = [
 
 const holdDays = () => Math.min(Math.max(Number(process.env.CARD_HOLD_DAYS || 7), 1), 30)
 const idOf = (v: unknown) => (v && typeof v === 'object' ? (v as { id: number | string }).id : (v as number | string))
+// `approved` and `code` are the first decision, which never changes; `status` is where the payment stands now (for
+// example "reversed" after an approved authorisation was reversed). A sender must read both.
 const outcome = (tx: { status?: string | null; declineReason?: string | null; networkReference: string }): CardOutcome =>
   ({ approved: tx.status !== 'declined', code: tx.status === 'declined' ? (tx.declineReason ?? 'declined') : 'approved', networkReference: tx.networkReference, status: tx.status ?? 'declined' })
 
@@ -55,7 +57,7 @@ export function validAuthorize(input: Partial<AuthorizeInput>): input is Authori
     && typeof input.currency === 'string' && /^[A-Z]{3}$/.test(input.currency)
     && !!input.merchant && typeof input.merchant.name === 'string' && input.merchant.name.trim().length > 0
     && typeof input.merchant.country === 'string' && /^[A-Z]{2}$/.test(input.merchant.country)
-    && (input.merchant.category === undefined || /^\d{4}$/.test(input.merchant.category))
+    && (input.merchant.category === undefined || (typeof input.merchant.category === 'string' && /^\d{4}$/.test(input.merchant.category)))
     && ['pos', 'contactless', 'online', 'atm'].includes(String(input.channel))
 }
 

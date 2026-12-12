@@ -17,6 +17,27 @@ async function send(op, body, { key = secret, ts = Math.floor(Date.now() / 1000)
 const ref = () => `SIM-${randomUUID()}`
 const purchase = (amount, extra = {}) => ({ networkReference: ref(), cardToken: 'tok_sim_cardholder_01', amount, currency: 'ZMW', merchant: { name: 'Simulated Merchant', category: '5411', country: 'ZM' }, channel: 'pos', ...extra })
 
+// The customer app must not accept a cash code or bill payment request against funds held for card payments.
+let cookie = ''
+const app = async (op, body) => {
+  const res = await fetch(`${base}/banking/${op}`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base, cookie }, body: JSON.stringify(body) })
+  const set = res.headers.get('set-cookie'); if (set) cookie = set.split(/,(?=\s*[a-zA-Z0-9_-]+=)/).map(c => c.split(';')[0]).join('; ')
+  return { status: res.status, body: await res.json().catch(() => null) }
+}
+await check('cash codes and bill payments are refused against funds held for card payments, and allowed within available balance', async () => {
+  const login = await app('login', { email: 'card-sim@test.local', password: 'Test-pass-123456!' })
+  expect(login.status === 200, `login: ${JSON.stringify(login)}`)
+  const hold = purchase(30_000)
+  expect((await send('authorize', hold)).body.approved === true, 'hold not placed')
+  const base_ = { password: 'Test-pass-123456!', accountNumber: '10990000019' }
+  for (const [op, extra] of [['bill-pay', { category: 'electricity', biller: 'ZESCO', customerReference: 'METER-001' }], ['cashout-request', {}]]) {
+    const refused = await app(op, { ...base_, ...extra, amount: '800' })
+    expect(refused.status === 409, `${op} K800 with K700 available: ${JSON.stringify(refused)}`)
+    const ok = await app(op, { ...base_, ...extra, amount: '700' })
+    expect(ok.status === 200, `${op} K700: ${JSON.stringify(ok)}`)
+  }
+  expect((await send('reverse', { networkReference: hold.networkReference })).body.reversed === true, 'hold not released')
+})
 await check('a message signed with the wrong key, tampered with, or too old is refused', async () => {
   const m = purchase(1000)
   expect((await send('authorize', m, { key: 'x'.repeat(40) })).status === 401, 'wrong key accepted')

@@ -1149,6 +1149,18 @@ await check('the general ledger cut-over runs once only', async () => {
     assert.equal((await authorizeCardPayment(payload, unknown)).code, 'unknown_card')
     assert.ok(late.id)
   })
+  await check('a numeric merchant category is rejected; an empty token save cannot clear a token being claimed', async () => {
+    const { validAuthorize } = await import('../../src/lib/card-auth')
+    const good = { networkReference: 'NETREF-0001', cardToken: 'tok_abcdef', amount: 100, currency: 'ZMW', merchant: { name: 'M', country: 'ZM', category: '5411' }, channel: 'pos' as const, adapter: 'x' }
+    assert.equal(validAuthorize(good), true)
+    assert.equal(validAuthorize({ ...good, merchant: { ...good.merchant, category: 5411 as never } }), false)
+    const blank = await payload.create({ collection: 'cards', overrideAccess: true, data: { reference: `CRDE${run}`, owner: dave.id, account: da.id, status: 'requested' } as never })
+    await Promise.allSettled([
+      payload.update({ collection: 'cards', id: blank.id, overrideAccess: true, data: { processorRef: `tok_keep_${run}` } as never }),
+      payload.update({ collection: 'cards', id: blank.id, overrideAccess: true, data: { processorRef: '', deliveryNote: 'collect at branch' } as never }),
+    ])
+    assert.equal((await payload.findByID({ collection: 'cards', id: blank.id, overrideAccess: true })).processorRef, `tok_keep_${run}`)
+  })
   await check('card purchases and refunds cannot be reversed by staff adjustment (no double credit around the refund cap)', async () => {
     const r = await auth(3_000)
     const c = await captureCardPayment(payload, { networkReference: r.networkReference, amount: 3_000 })

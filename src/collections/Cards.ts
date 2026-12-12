@@ -30,6 +30,8 @@ export const Cards: CollectionConfig = {
         const updating = operation === 'update' && originalDoc?.id !== undefined
         const was = updating ? (originalDoc?.processorRef ?? null) : null
         if (was && next !== was) throw new APIError('The card processor reference cannot be changed once set. Cancel this card and issue a new one.', 400)
+        // Saving "no token" never writes: it must not clear a token another save has just claimed.
+        if (!next) delete data.processorRef
         if (!was && next) {
           const taken = await req.payload.count({ collection: 'cards', req, overrideAccess: true, where: { and: [{ processorRef: { equals: next } }, ...(updating ? [{ id: { not_equals: originalDoc!.id } }] : [])] } })
           if (taken.totalDocs) throw new APIError('Another card already has this processor reference.', 409)
