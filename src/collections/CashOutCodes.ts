@@ -9,7 +9,7 @@ import { noField, ownerOrStaff, staffField } from './banking-access'
  */
 export const CashOutCodes: CollectionConfig = {
   slug: 'cash-out-codes',
-  admin: { group: 'Banking operations', useAsTitle: 'reference', defaultColumns: ['reference', 'account', 'amountKwacha', 'status', 'expiresAt'] },
+  admin: { group: 'Banking operations', useAsTitle: 'reference', defaultColumns: ['reference', 'account', 'amount', 'status', 'expiresAt'] },
   // Codes are paid out at the counter or an ATM and cancelled through src/lib/staff-money.ts, where the debit, the notes
   // and the code's state commit in one ledger transaction. A new code always starts ready.
   access: { create: () => false, read: ownerOrStaff, update: () => false, delete: () => false },
@@ -25,7 +25,7 @@ export const CashOutCodes: CollectionConfig = {
     { name: 'reference', type: 'text', unique: true, index: true, access: { create: noField, update: noField }, admin: { readOnly: true } },
     { name: 'account', type: 'relationship', relationTo: 'accounts', required: true, index: true, access: { update: noField } },
     { name: 'owner', type: 'relationship', relationTo: 'users', required: true, index: true, access: { update: noField } },
-    { name: 'amount', type: 'number', required: true, access: { update: noField }, admin: { description: 'Ngwee (100 ngwee = K1).' } },
+    { name: 'amount', label: 'Amount', type: 'number', required: true, access: { update: noField }, admin: { components: { Cell: '/components/admin/KwachaCell#KwachaCell' }, description: 'Ngwee (100 ngwee = K1).' } },
     { name: 'amountKwacha', type: 'text', virtual: true, admin: { readOnly: true }, hooks: { afterRead: [({ siblingData }) => (Number(siblingData?.amount ?? 0) / 100).toFixed(2)] } },
     { name: 'channel', type: 'select', defaultValue: 'counter', options: [{ label: 'Counter / agent', value: 'counter' }, { label: 'ATM (when an ATM partner is connected)', value: 'atm' }], access: { create: noField, update: noField } },
     { name: 'codeHash', type: 'text', required: true, access: { read: () => false, create: noField, update: noField }, admin: { hidden: true } },

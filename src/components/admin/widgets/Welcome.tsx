@@ -1,0 +1,41 @@
+import type { WidgetServerProps } from 'payload'
+import { roleOf, type StaffRole } from '@/collections/banking-access'
+import '../theme.css'
+
+const roleName: Record<StaffRole, string> = { 'super-admin': 'Super admin', operations: 'Operations', teller: 'Teller', compliance: 'Compliance', support: 'Customer support', hr: 'People and careers' }
+
+type Action = { href: string; label: string; roles: StaffRole[] }
+// The staff pages each role works from; a super admin sees all of them.
+const actions: Action[] = [
+  { href: '/staff/queue', label: 'Staff queue', roles: ['operations', 'compliance'] },
+  { href: '/staff/teller', label: 'Teller desk', roles: ['teller', 'operations'] },
+  { href: '/staff/reports/ledger', label: 'Ledger and reconciliation', roles: ['operations', 'compliance'] },
+  { href: '/staff/reports/compliance', label: 'Compliance report', roles: ['compliance'] },
+  { href: '/staff/reports/gateway', label: 'Payment gateway', roles: ['operations'] },
+  { href: '/staff/reports', label: 'Operations summary', roles: ['operations', 'compliance'] },
+  { href: '/admin/collections/support-requests', label: 'Customer enquiries', roles: ['support'] },
+  { href: '/admin/collections/vacancies', label: 'Vacancies', roles: ['hr'] },
+]
+
+const greeting = (hour: number) => (hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening')
+
+/** Greeting band with the date in Lusaka and the staff pages for this person's role. */
+export function WelcomeWidget({ req, user }: WidgetServerProps) {
+  const role = roleOf({ user: user as never }) ?? 'support'
+  const now = new Date()
+  const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Lusaka', hour: 'numeric', hourCycle: 'h23' }).format(now))
+  const today = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Lusaka', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(now)
+  const u = user as { name?: string | null; email?: string } | null
+  const name = u?.name?.trim() || u?.email?.split('@')[0] || 'colleague'
+  const mine = actions.filter(a => role === 'super-admin' || a.roles.includes(role)).filter(a => req?.payload?.collections?.vacancies || a.href !== '/admin/collections/vacancies')
+  return <section className="mb-card mb-welcome" aria-label="Welcome">
+    <div>
+      <p className="mb-eyebrow">Manshya back office · {roleName[role]}</p>
+      <h2 className="mb-title">{greeting(hour)}, {name}</h2>
+      <p className="mb-sub">{today} (Lusaka). Every decision you take here is recorded with its money movement.</p>
+    </div>
+    {mine.length > 0 && <nav className="mb-actions" aria-label="Your staff pages">
+      {mine.map((a, i) => <a key={a.href} className={`mb-action${i === 0 ? ' mb-action--primary' : ''}`} href={a.href}>{a.label}</a>)}
+    </nav>}
+  </section>
+}
