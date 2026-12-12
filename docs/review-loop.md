@@ -63,7 +63,8 @@ pull request, every gate that is not yet met.
 - The pull request does not change `.github/`, `.coderabbit.yaml`, `CLAUDE.md`, `AGENTS.md`, `package.json` or
   `pnpm-lock.yaml`, at either end of a rename.
 - It does not reduce the number of tests: checks in `tests/integration/security.run.ts` and `api-probe.mjs`, and unit
-  tests, compared with `main`. Comments and the text inside strings (test titles, fixtures) are ignored, the number of
+  tests, compared with `main`. A small JavaScript lexer ignores comments and the contents of strings, nested template
+  literals and regular expressions (test titles, fixtures, patterns); a file it cannot fully read holds the merge; the number of
   `skip` / `todo` / `only` markers may not grow, and if a count cannot be read it does not merge. This is a static count of the source, a guard rather than
   proof: CI's test run and CodeRabbit's review are what judge whether the tests still test the right thing.
 - GitHub reports it mergeable and up to date with `main`. A branch that is behind is reported in the merge log, not
