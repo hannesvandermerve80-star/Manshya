@@ -41,8 +41,18 @@ jobs:
       - name: Type check
         run: pnpm exec tsc --noEmit -p .
 
+      # Same tests as `pnpm test`, with a TAP copy of the results: a skipped or todo test fails the job, so a test can
+      # not be switched off without the change showing up here (the auto-merge test counts are only a static tripwire).
       - name: Unit tests
-        run: pnpm test
+        run: |
+          node --test --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=tap --test-reporter-destination=unit.tap tests/*.test.mjs
+          skipped=$(sed -n 's/^# skipped //p' unit.tap | tail -1); todo=$(sed -n 's/^# todo //p' unit.tap | tail -1)
+          echo "Skipped: ${skipped:-?}, todo: ${todo:-?}"
+          if [ "${skipped:-x}" != 0 ] || [ "${todo:-x}" != 0 ]; then
+            echo "::error::Unit tests must not be skipped or marked todo (skipped ${skipped:-unknown}, todo ${todo:-unknown})."
+            exit 1
+          fi
 
       # Authentication, authorisation, account isolation, transaction integrity,
       # duplicate transactions and race conditions, ledger consistency.

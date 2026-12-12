@@ -66,8 +66,10 @@ pull request, every gate that is not yet met.
   tests, compared with `main`. A small JavaScript lexer ignores comments and the contents of strings, nested template
   literals and regular expressions (test titles, fixtures, patterns); a file it cannot fully read holds the merge.
   Skip markers are also counted a second, plain way (comments removed, strings kept) and the merge holds if either count
-  grows: a lexer mistake can hold a merge for you (for example a new test title containing `skip:`) but cannot let an
-  added skip through; the number of
+  grows, so an ordinary mistake in the lexer holds a merge for you (for example a new test title containing `skip:`).
+  These counts are a static tripwire against accidental weakening, for example by the automated fixer; source written
+  deliberately to confuse them can get past them. The firm guard for unit tests is at run time: the Tests workflow fails
+  when any unit test is skipped or marked todo; the number of
   `skip` / `todo` / `only` markers may not grow, and if a count cannot be read it does not merge. This is a static count of the source, a guard rather than
   proof: CI's test run and CodeRabbit's review are what judge whether the tests still test the right thing.
 - GitHub reports it mergeable and up to date with `main`. A branch that is behind is reported in the merge log, not

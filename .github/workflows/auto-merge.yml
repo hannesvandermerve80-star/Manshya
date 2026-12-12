@@ -150,10 +150,10 @@ jobs:
               for (const p of paths) { const c = await countIn(p, ref, re); if (c === null) return null; n += c }
               return n
             }
-            const unitTests = async ref => total(await unitFiles(ref), ref, /^\s*(?:test|it)\(/gm)
+            const unitTests = async ref => total(await unitFiles(ref), ref, /^[ \t]*(?:test|it)\(/gm)
             // Ways to switch a registered test off without removing it: { skip: … } / { todo: … } / { only: … } options,
             // and .skip( / .todo( / .only( calls (test.skip, describe.skip, t.skip, …). Their number may not grow.
-            const SKIP = /\b(?:skip|todo|only)\s*:(?!\s*false\b)|\.(?:skip|todo|only)\s*\(/g
+            const SKIP = /\b(?:skip|todo|only)[ \t]*:(?![ \t]*false\b)|\.(?:skip|todo|only)[ \t]*\(/g
             const skips = async ref => {
               const files = await unitFiles(ref)
               return files === null ? null : total([...files, ...COUNTED.map(([p]) => p)], ref, SKIP)
@@ -161,7 +161,15 @@ jobs:
             // Second opinion for skips that does not depend on the lexer: whole-line // and /* */ comments removed,
             // strings kept. The gate holds when either count grows, so a lexer mistake can hold a merge for the owner
             // (for example a new test title containing "skip:") but can never let an added skip through.
-            const plain = src => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+            // Linear-time: block comments cut with indexOf, line comments matched within one line ([ \t], not \s).
+            const plain = src => {
+              let out = '', i = 0
+              for (let s = src.indexOf('/*'); s >= 0; s = src.indexOf('/*', i)) {
+                const e = src.indexOf('*/', s + 2)
+                out += src.slice(i, s); i = e < 0 ? src.length : e + 2
+              }
+              return (out + src.slice(i)).replace(/^[ \t]*\/\/[^\n]*$/gm, '')
+            }
             const plainSkips = async ref => {
               const files = await unitFiles(ref)
               if (files === null) return null
