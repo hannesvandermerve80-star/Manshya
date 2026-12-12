@@ -270,6 +270,12 @@ export async function postAdjustment(payload: Payload, req: Partial<PayloadReque
     const cassette = input.cassette
     const atmNet = [{ code: contra, side: input.direction === 'credit' ? 'debit' : 'credit', amount: input.amount } as JournalLine, ...extraLines].filter(l => l.code === '1020').reduce((n, l) => n + (l.side === 'debit' ? l.amount : -l.amount), 0)
     const touchesAtm = atmNet !== 0 || (input.kind === 'reversal' && input.relatedReference ? await postingMovedAtmCash(payload, request, input.relatedReference) : false)
+    // The machine's "cash not paid" refund returns notes: once per payout, checked inside this transaction, so a retry
+    // or a machine report racing a staff settlement cannot credit the customer and add the notes twice.
+    if (cassette && input.kind === 'reversal' && input.relatedReference) {
+      const earlier = await payload.count({ collection: 'transactions', req: request as PayloadRequest, overrideAccess: true, where: { and: [{ type: { equals: 'reversal' } }, { relatedReference: { equals: input.relatedReference } }] } })
+      if (earlier.totalDocs) throw new APIError('This ATM payout has already been refunded.', 409)
+    }
     if (touchesAtm && !cassette) throw new APIError('ATM cash postings are not reversed by adjustment. Correct the customer with an adjustment (it goes to suspense), and settle the machine cash with an ATM cash count.', 409)
     return post(payload, request, {
       accountId: input.accountId, direction: input.direction, amount: input.amount, type: input.kind, relatedReference: input.relatedReference, contra, extraLines, cassette,

@@ -908,6 +908,12 @@ await check('the general ledger cut-over runs once only', async () => {
     await payload.create({ collection: 'atm-transactions', overrideAccess: true, depth: 0, data: { reference: `NPT-${run}`, terminal: atm.id, type: 'withdrawal', status: 'reversed', account: a.id, owner: alice.id, amount: 2_000, notes: { 20: 1 }, ledgerReference: w.reference } as never })
     const refund = await postAdjustment(payload, undefined, { accountId: a.id, kind: 'reversal', direction: 'credit', amount: 2_000, reason: 'ATM cash was not paid out', contra: '1020', relatedReference: w.reference, cassette: { atmId: atm.id, notes: { 20: 1 }, direction: 'add' } })
     assert.deepEqual(await cassetteOf(atm.id), c0); assert.equal(await balance(a.id as number), before)
+    // The same refund again (a retry, or the machine and staff settling at once): refused, nothing doubled.
+    const again = () => postAdjustment(payload, undefined, { accountId: a.id, kind: 'reversal', direction: 'credit', amount: 2_000, reason: 'ATM cash was not paid out', contra: '1020', relatedReference: w.reference, cassette: { atmId: atm.id, notes: { 20: 1 }, direction: 'add' } })
+    const raced = await Promise.allSettled([again(), again()])
+    assert.equal(raced.filter(r => r.status === 'fulfilled').length, 0)
+    assert.ok(raced.every(r => r.status === 'rejected' && /already been refunded/.test(String((r.reason as Error).message))))
+    assert.deepEqual(await cassetteOf(atm.id), c0); assert.equal(await balance(a.id as number), before)
     await assert.rejects(postAdjustment(payload, undefined, { accountId: a.id, kind: 'reversal', direction: 'debit', amount: 2_000, reason: 'refund in error', relatedReference: refund.reference }), /ATM cash postings are not reversed by adjustment/)
     assert.deepEqual(await cassetteOf(atm.id), c0); assert.equal(await balance(a.id as number), before)
     await payload.update({ collection: 'atms', id: atm.id, overrideAccess: true, data: { status: 'maintenance' } as never })
