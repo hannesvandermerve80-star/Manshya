@@ -1,10 +1,11 @@
 import { APIError, type CollectionConfig } from 'payload'
 import { hasRole, noField, ownerOrStaff, staffField } from './banking-access'
-import { postWithdrawal } from '../lib/ledger'
+import { postWithdrawal, releaseRequestHold } from '../lib/ledger'
 
 /**
- * A customer asks to move money out. One staff member approves it and a different one pays it out; marking it "paid" posts the debit.
- * "rejected" leaves the balance untouched. Paid and rejected requests cannot be changed.
+ * A customer asks to move money out; the amount is reserved (held) from that moment. One staff member approves it and
+ * a different one pays it out; marking it "paid" posts the debit, spending the hold. "rejected" releases the hold and
+ * leaves the balance untouched. Paid and rejected requests cannot be changed.
  */
 export const WithdrawalRequests: CollectionConfig = {
   slug: 'withdrawal-requests',
@@ -26,10 +27,13 @@ export const WithdrawalRequests: CollectionConfig = {
         if (!req.user || String(approver) === String(req.user.id)) throw new APIError('A different staff member must release this payment. You approved it, so you cannot also pay it.', 403)
         data.paidBy = req.user.id
         const accountId = typeof originalDoc.account === 'object' ? originalDoc.account.id : originalDoc.account
-        const entry = await postWithdrawal(req.payload, req, { accountId, amount: originalDoc.amount, reference: originalDoc.reference, payout: originalDoc.payoutMethod })
+        const entry = await postWithdrawal(req.payload, req, { accountId, amount: originalDoc.amount, reference: originalDoc.reference, payout: originalDoc.payoutMethod, holdId: idOf(originalDoc.hold) })
         data.transaction = entry.id
       }
-      if (data.status === 'rejected' && !String(data.staffNote ?? originalDoc.staffNote ?? '').trim()) throw new APIError('Add a note for the customer explaining why the request was rejected.', 400)
+      if (data.status === 'rejected') {
+        if (!String(data.staffNote ?? originalDoc.staffNote ?? '').trim()) throw new APIError('Add a note for the customer explaining why the request was rejected.', 400)
+        await releaseRequestHold(req.payload, req, idOf(originalDoc.hold))
+      }
       return data
     }],
   },
@@ -47,5 +51,8 @@ export const WithdrawalRequests: CollectionConfig = {
     { name: 'approvedAt', type: 'date', access: { create: noField, update: noField }, admin: { readOnly: true } },
     { name: 'paidBy', type: 'relationship', relationTo: 'admins', access: { create: noField, update: noField }, admin: { readOnly: true } },
     { name: 'transaction', type: 'relationship', relationTo: 'transactions', access: { create: noField, update: noField }, admin: { readOnly: true } },
+    { name: 'hold', type: 'relationship', relationTo: 'holds', access: { create: noField, update: noField }, admin: { readOnly: true, description: 'The funds reserved when the customer asked. Paying spends them; rejecting releases them.' } },
   ],
 }
+
+const idOf = (v: unknown) => (v && typeof v === 'object' ? (v as { id: number | string }).id : (v as number | string | null | undefined)) ?? null

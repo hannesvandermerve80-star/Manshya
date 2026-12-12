@@ -994,8 +994,8 @@ await check('the general ledger cut-over runs once only', async () => {
     const r = await auth(30_000)
     assert.equal(r.approved, true)
     assert.equal(await balance(ca.id as number), 100_000); assert.equal(await heldAmount(payload, undefined, ca.id), 30_000); assert.equal(await availableBalance(payload, undefined, ca.id), 70_000)
-    await assert.rejects(postWithdrawal(payload, undefined, { accountId: ca.id, amount: 80_000, reference: `HW-${run}`, payout: 'cash' }), /reserved for pending card payments/)
-    await assert.rejects(postTransfer(payload, { fromAccountNumber: ca.accountNumber!, toAccountNumber: da.accountNumber!, amount: 70_001, narrative: 'test', idempotencyKey: `HT-${run}`, ownerId: carol.id }), /reserved for pending card payments|Insufficient/)
+    await assert.rejects(postWithdrawal(payload, undefined, { accountId: ca.id, amount: 80_000, reference: `HW-${run}`, payout: 'cash' }), /reserved for pending payments/)
+    await assert.rejects(postTransfer(payload, { fromAccountNumber: ca.accountNumber!, toAccountNumber: da.accountNumber!, amount: 70_001, narrative: 'test', idempotencyKey: `HT-${run}`, ownerId: carol.id }), /reserved for pending payments|Insufficient/)
     assert.equal(await balance(ca.id as number), 100_000)
     await reverseCardAuthorization(payload, { networkReference: r.networkReference })
     assert.equal(await availableBalance(payload, undefined, ca.id), 100_000)
@@ -1203,7 +1203,7 @@ await check('the general ledger cut-over runs once only', async () => {
     assert.equal(await heldAmountFor(payload, { ...eve, collection: 'users' }, ea.id), expected)
     assert.equal(await heldAmountFor(payload, { ...carol, collection: 'users' }, ea.id), 0)
     assert.equal(await availableBalance(payload, undefined, ea.id), 1_000_000 - expected)
-    await assert.rejects(postWithdrawal(payload, undefined, { accountId: ea.id, amount: 1_000_000 - expected + 1, reference: `EW-${run}`, payout: 'cash' }), /reserved for pending card payments/)
+    await assert.rejects(postWithdrawal(payload, undefined, { accountId: ea.id, amount: 1_000_000 - expected + 1, reference: `EW-${run}`, payout: 'cash' }), /reserved for pending payments/)
   })
   await check('the mock card network adapter accepts only correctly signed, fresh messages, and never in production', async () => {
     const body = JSON.stringify({ networkReference: 'abc123456' })
@@ -1236,6 +1236,124 @@ await check('the general ledger cut-over runs once only', async () => {
     } finally {
       for (const k of ['CARD_NETWORK', 'CARD_NETWORK_WEBHOOK_SECRET', 'NODE_ENV']) { if (prev[k] === undefined) delete process.env[k]; else (process.env as Record<string, string>)[k] = prev[k]! }
     }
+  })
+}
+
+// ---- Holds on withdrawal requests and bill payments (Phase 8a) ----
+{
+  const { availableBalance, createHeldRequest, heldAmount, postDeposit: dep } = await import('../../src/lib/ledger')
+  const recOk = async () => { const rec = await reconcile(payload); assert.ok(rec.ok, rec.checks.filter(c => !c.ok).map(c => `${c.name}: expected ${c.expected}, got ${c.actual}`).join('; ')) }
+  const erin = await mkUser('payout-e'), fay = await mkUser('payout-f')
+  const ea = await mkAccount(erin.id as number, 881), fa = await mkAccount(fay.id as number, 882)
+  await dep(payload, undefined, { accountId: ea.id, amount: 100_000, method: 'cash', externalReference: `PH-E-${run}` })
+  await dep(payload, undefined, { accountId: fa.id, amount: 10_000, method: 'cash', externalReference: `PH-F-${run}` })
+  let n = 0
+  const wd = (accountId: unknown, owner: unknown, amount: number) => createHeldRequest(payload, { collection: 'withdrawal-requests', accountId: accountId as number, amount, reference: `PHW-${run}-${++n}`, data: { owner, payoutMethod: 'bank-account', payoutDetails: 'Test bank 000111' } })
+  const bp = (accountId: unknown, owner: unknown, amount: number) => createHeldRequest(payload, { collection: 'bill-payments', accountId: accountId as number, amount, reference: `PHB-${run}-${++n}`, data: { owner, category: 'electricity', biller: 'Test power', customerReference: 'M-1' } })
+  const setStatus = (collection: 'withdrawal-requests' | 'bill-payments', id: unknown, u: unknown, data: Record<string, unknown>) => payload.update({ collection, id: id as number, ...as({ ...(u as object), collection: 'admins' }), data: data as never })
+  const holdOf = async (collection: 'withdrawal-requests' | 'bill-payments', id: unknown) => {
+    const doc = await payload.findByID({ collection, id: id as number, overrideAccess: true, depth: 0 })
+    return payload.findByID({ collection: 'holds', id: doc.hold as number, overrideAccess: true, depth: 0 })
+  }
+
+  await check('a withdrawal request reserves its amount at once: available balance falls, the balance does not', async () => {
+    const w = await wd(ea.id, erin.id, 30_000)
+    const hold = await holdOf('withdrawal-requests', w.id)
+    assert.equal(hold.status, 'active'); assert.equal(hold.source, 'withdrawal'); assert.equal(hold.amount, 30_000); assert.equal(hold.sourceReference, w.reference)
+    assert.equal(await balance(ea.id as number), 100_000)
+    assert.equal(await availableBalance(payload, undefined, ea.id), 70_000)
+  })
+  await check('reserved request funds cannot be spent by a transfer, a second request or a bill payment', async () => {
+    await assert.rejects(postTransfer(payload, { fromAccountNumber: ea.accountNumber!, toAccountNumber: fa.accountNumber!, amount: 70_001, narrative: 'test', idempotencyKey: `PHT-${run}`, ownerId: erin.id as number }), /reserved for pending payments|Insufficient/)
+    await denied(wd(ea.id, erin.id, 70_001))
+    await denied(bp(ea.id, erin.id, 70_001))
+    assert.equal(await balance(ea.id as number), 100_000)
+  })
+  await check('concurrent requests can never reserve more than the available balance', async () => {
+    const before = await availableBalance(payload, undefined, fa.id)
+    const tries = await Promise.allSettled([1, 2, 3, 4].map(() => wd(fa.id, fay.id, Math.floor(before * 0.6))))
+    assert.equal(tries.filter(t => t.status === 'fulfilled').length, 1)
+    assert.ok(await availableBalance(payload, undefined, fa.id) >= 0)
+    assert.ok(await heldAmount(payload, undefined, fa.id) <= await balance(fa.id as number))
+  })
+  await check('paying a held withdrawal spends its hold: debited once, hold captured, available unchanged, ledger balanced', async () => {
+    const w = await wd(ea.id, erin.id, 5_000)
+    const balBefore = await balance(ea.id as number), availBefore = await availableBalance(payload, undefined, ea.id)
+    await setStatus('withdrawal-requests', w.id, ops1, { status: 'approved' })
+    await setStatus('withdrawal-requests', w.id, ops2, { status: 'paid' })
+    assert.equal(await balance(ea.id as number), balBefore - 5_000)
+    assert.equal(await availableBalance(payload, undefined, ea.id), availBefore, 'the reserved amount is what was spent')
+    assert.equal((await holdOf('withdrawal-requests', w.id)).status, 'captured')
+    await setStatus('withdrawal-requests', w.id, ops2, { status: 'paid' }).catch(() => {})
+    assert.equal(await balance(ea.id as number), balBefore - 5_000, 'paying again cannot debit twice')
+    const tx = (await payload.find({ collection: 'transactions', overrideAccess: true, where: { reference: { equals: `WDR-${w.reference}` } } })).docs
+    assert.equal(tx.length, 1)
+    const je = (await payload.find({ collection: 'journal-entries', overrideAccess: true, where: { transaction: { equals: tx[0].id } } })).docs[0]
+    const lines = je.lines ?? []
+    assert.equal(lines.reduce((t, l) => t + (l.debit ?? 0), 0), lines.reduce((t, l) => t + (l.credit ?? 0), 0))
+    assert.ok(lines.some(l => l.code === '1030' && l.credit === 5_000), 'bank payout credits settlement bank (1030)')
+    await recOk()
+  })
+  await check('rejecting a held withdrawal releases its funds and moves no money', async () => {
+    const w = await wd(ea.id, erin.id, 7_000)
+    const balBefore = await balance(ea.id as number), availBefore = await availableBalance(payload, undefined, ea.id)
+    await denied(setStatus('withdrawal-requests', w.id, ops1, { status: 'rejected' }))
+    assert.equal((await holdOf('withdrawal-requests', w.id)).status, 'active', 'a refused rejection (no note) keeps the hold')
+    await setStatus('withdrawal-requests', w.id, ops1, { status: 'rejected', staffNote: 'Payout details could not be verified.' })
+    assert.equal((await holdOf('withdrawal-requests', w.id)).status, 'released')
+    assert.equal(await balance(ea.id as number), balBefore)
+    assert.equal(await availableBalance(payload, undefined, ea.id), availBefore + 7_000)
+    await recOk()
+  })
+  await check('a held bill payment: paid spends its hold, failed releases it', async () => {
+    const p1 = await bp(ea.id, erin.id, 2_500), p2 = await bp(ea.id, erin.id, 1_500)
+    const balBefore = await balance(ea.id as number), availBefore = await availableBalance(payload, undefined, ea.id)
+    await setStatus('bill-payments', p1.id, ops1, { status: 'approved' }); await setStatus('bill-payments', p1.id, ops2, { status: 'paid' })
+    await setStatus('bill-payments', p2.id, ops1, { status: 'failed', staffNote: 'Biller rejected the meter number.' })
+    assert.equal((await holdOf('bill-payments', p1.id)).status, 'captured'); assert.equal((await holdOf('bill-payments', p2.id)).status, 'released')
+    assert.equal(await balance(ea.id as number), balBefore - 2_500)
+    assert.equal(await availableBalance(payload, undefined, ea.id), availBefore + 1_500)
+    await recOk()
+  })
+  await check('customers and staff cannot create, change or remove a request hold through the API', async () => {
+    const w = await wd(ea.id, erin.id, 1_000)
+    const hold = await holdOf('withdrawal-requests', w.id)
+    await denied(payload.update({ collection: 'holds', id: hold.id, ...asOps1(), data: { status: 'released' } as never }))
+    await denied(payload.delete({ collection: 'holds', id: hold.id, ...asOps1() }))
+    await denied(payload.create({ collection: 'holds', ...as({ ...erin, collection: 'users' }), data: { reference: `X-${run}`, account: ea.id, owner: erin.id, amount: 1, source: 'withdrawal', status: 'active', expiresAt: new Date(Date.now() + 86_400_000).toISOString() } as never }))
+    // The request's link to its hold is server-owned: staff cannot repoint it to a different hold.
+    await setStatus('withdrawal-requests', w.id, ops1, { hold: null, staffNote: 'note' }).catch(() => {})
+    assert.equal(String((await payload.findByID({ collection: 'withdrawal-requests', id: w.id, overrideAccess: true, depth: 0 })).hold), String(hold.id))
+    await setStatus('withdrawal-requests', w.id, ops1, { status: 'rejected', staffNote: 'Test clean-up.' })
+  })
+  await check('a request whose hold has expired is paid only from the available balance', async () => {
+    const w = await wd(fa.id, fay.id, 1_000)
+    const hold = await holdOf('withdrawal-requests', w.id)
+    await payload.update({ collection: 'holds', id: hold.id, overrideAccess: true, data: { expiresAt: new Date(Date.now() - 1000).toISOString() } as never })
+    const bal = await balance(fa.id as number)
+    await setStatus('withdrawal-requests', w.id, ops1, { status: 'approved' }); await setStatus('withdrawal-requests', w.id, ops2, { status: 'paid' })
+    assert.equal(await balance(fa.id as number), bal - 1_000)
+    assert.equal((await holdOf('withdrawal-requests', w.id)).status, 'active', 'an expired hold is not captured (it no longer reserves anything)')
+    await recOk()
+  })
+  await check('a withdrawal paid while the account is reserved elsewhere still cannot overdraw available funds (no hold)', async () => {
+    // A request from before holds existed has none: paying it must still respect every other hold.
+    const legacy = await payload.create({ collection: 'withdrawal-requests', overrideAccess: true, data: { reference: `PHL-${run}`, account: ea.id, owner: erin.id, amount: await availableBalance(payload, undefined, ea.id) + 1, payoutMethod: 'bank-account', payoutDetails: 'Test bank 123', status: 'pending' } as never })
+    await setStatus('withdrawal-requests', legacy.id, ops1, { status: 'approved' })
+    const bal = await balance(ea.id as number)
+    await denied(setStatus('withdrawal-requests', legacy.id, ops2, { status: 'paid' }))
+    assert.equal(await balance(ea.id as number), bal)
+  })
+  await check('payouts paused: a held request is not paid, but it can still be rejected (releasing its funds)', async () => {
+    const w = await wd(ea.id, erin.id, 900)
+    await setStatus('withdrawal-requests', w.id, ops1, { status: 'approved' })
+    process.env.PAYOUTS_PAUSED = 'true'
+    try {
+      await assert.rejects(setStatus('withdrawal-requests', w.id, ops2, { status: 'paid' }), /paused/)
+      assert.equal((await holdOf('withdrawal-requests', w.id)).status, 'active')
+      await setStatus('withdrawal-requests', w.id, ops2, { status: 'rejected', staffNote: 'Payouts paused for maintenance.' })
+      assert.equal((await holdOf('withdrawal-requests', w.id)).status, 'released')
+    } finally { delete process.env.PAYOUTS_PAUSED }
   })
 }
 

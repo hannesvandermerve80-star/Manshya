@@ -9,7 +9,7 @@ import { appAuth } from './app-auth'
 import { readJsonObject } from './request-security'
 import { addNotification, emailAlert } from './alerts'
 import { checkOtp, otpRequired, sendOtp, verifyOtp } from './otp'
-import { generateAccountNumber, heldAmountFor, isBankingLive, limits, loanOutstanding, postLoanRepayment, raiseFlag, requireBankingLive, riskLimits } from './ledger'
+import { createHeldRequest, generateAccountNumber, heldAmountFor, isBankingLive, limits, loanOutstanding, postLoanRepayment, raiseFlag, requireBankingLive, riskLimits } from './ledger'
 import { formatMoney, isValidAccountNumber, maskName, parseKwacha } from './money'
 import { COMMITMENT_PHRASE, COMMITMENT_TERMS_VERSION, commitmentFeeNgwee } from './commitment'
 import { billCategories } from '../collections/BillPayments'
@@ -288,7 +288,8 @@ export async function handlePost(operation: string, request: Request, payload: P
     const pending = await payload.count({ collection: 'bill-payments', overrideAccess: true, where: { and: [{ account: { equals: account.id } }, { status: { in: ['pending', 'approved'] } }] } })
     if (pending.totalDocs >= 5) return json({ error: 'You have 5 payments waiting. Please wait for them to be processed.' }, 409)
     const reference = `BP-${randomUUID().slice(0, 8).toUpperCase()}`
-    await payload.create({ collection: 'bill-payments', overrideAccess: true, depth: 0, data: { reference, account: account.id, owner: user.id, category: category as 'other', biller, customerReference, amount: amount!, status: 'pending' } })
+    // The amount is reserved now, atomically with the availability check; paying it spends the hold, failing releases it.
+    await createHeldRequest(payload, { collection: 'bill-payments', accountId: account.id, amount: amount!, reference, data: { owner: user.id, category: category as 'other', biller, customerReference } })
     return json({ ok: true, reference, message: `Payment ${reference} to ${biller} received. We will pay it and update your balance.` })
   }
 
@@ -413,7 +414,7 @@ export async function handlePost(operation: string, request: Request, payload: P
     await confirm(user, body)
     const account = await spendingAccount(payload, user, body.accountNumber)
     if (account.type === 'Savings') return json({ error: 'Cash codes use your everyday account. Move money out of savings first.' }, 409)
-    // Funds reserved for pending card payments cannot back a cash code: the code must be payable when presented.
+    // Funds reserved for pending payments cannot back a cash code: the code must be payable when presented.
     if (amount > (account.balance ?? 0) - await heldAmountFor(payload, user, account.id)) return json({ error: 'Insufficient funds.', errors: { amount: 'More than your available balance.' } }, 409)
     const now = new Date().toISOString()
     const open = await payload.count({ collection: 'cash-out-codes', overrideAccess: true, where: { and: [{ account: { equals: account.id } }, { status: { equals: 'ready' } }, { expiresAt: { greater_than: now } }] } })

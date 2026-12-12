@@ -976,6 +976,57 @@ export interface WithdrawalRequest {
   approvedAt?: string | null;
   paidBy?: (number | null) | Admin;
   transaction?: (number | null) | Transaction;
+  /**
+   * The funds reserved when the customer asked. Paying spends them; rejecting releases them.
+   */
+  hold?: (number | null) | Hold;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * Funds reserved by card authorisations, withdrawal requests and bill payments. Managed by the ledger only.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "holds".
+ */
+export interface Hold {
+  id: number;
+  reference: string;
+  account: number | Account;
+  owner: number | User;
+  /**
+   * In ngwee.
+   */
+  amount: number;
+  source: 'card' | 'withdrawal' | 'bill-payment';
+  /**
+   * The card transaction, withdrawal request or bill payment that placed this hold.
+   */
+  sourceReference?: string | null;
+  status: 'active' | 'captured' | 'released' | 'expired';
+  /**
+   * After this the funds are no longer reserved and the hold cannot be captured.
+   */
+  expiresAt: string;
+  closedAt?: string | null;
   createdBy?:
     | ({
         relationTo: 'admins';
@@ -1100,6 +1151,10 @@ export interface BillPayment {
   approvedBy?: (number | null) | Admin;
   paidBy?: (number | null) | Admin;
   transaction?: (number | null) | Transaction;
+  /**
+   * The funds reserved when the customer asked. Paying spends them; rejecting releases them.
+   */
+  hold?: (number | null) | Hold;
   createdBy?:
     | ({
         relationTo: 'admins';
@@ -1444,53 +1499,6 @@ export interface AtmCashEvent {
   differenceNgwee?: number | null;
   differenceKwacha?: string | null;
   journalReference?: string | null;
-  createdBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedBy?:
-    | ({
-        relationTo: 'admins';
-        value: number | Admin;
-      } | null)
-    | ({
-        relationTo: 'users';
-        value: number | User;
-      } | null);
-  updatedAt: string;
-  createdAt: string;
-}
-/**
- * Funds reserved by card authorisations. Managed by the ledger only.
- *
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "holds".
- */
-export interface Hold {
-  id: number;
-  reference: string;
-  account: number | Account;
-  owner: number | User;
-  /**
-   * In ngwee.
-   */
-  amount: number;
-  source: 'card';
-  /**
-   * The card transaction that placed this hold.
-   */
-  sourceReference?: string | null;
-  status: 'active' | 'captured' | 'released' | 'expired';
-  /**
-   * After this the funds are no longer reserved and the hold cannot be captured.
-   */
-  expiresAt: string;
-  closedAt?: string | null;
   createdBy?:
     | ({
         relationTo: 'admins';
@@ -3009,6 +3017,7 @@ export interface WithdrawalRequestsSelect<T extends boolean = true> {
   approvedAt?: T;
   paidBy?: T;
   transaction?: T;
+  hold?: T;
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;
@@ -3064,6 +3073,7 @@ export interface BillPaymentsSelect<T extends boolean = true> {
   approvedBy?: T;
   paidBy?: T;
   transaction?: T;
+  hold?: T;
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;

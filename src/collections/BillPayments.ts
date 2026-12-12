@@ -1,14 +1,15 @@
 import { APIError, type CollectionConfig } from 'payload'
 import { hasRole, noField, ownerOrStaff, staffField } from './banking-access'
-import { postPayment } from '../lib/ledger'
+import { postPayment, releaseRequestHold } from '../lib/ledger'
 import { addNotification, emailAlert, ownerId } from '../lib/alerts'
 import { formatMoney } from '../lib/money'
 
 export const billCategories = ['electricity', 'water', 'internet', 'school-fees', 'retail', 'other'] as const
 
 /**
- * A customer asks us to pay a bill. Staff pay the biller and mark it "paid", which posts the debit.
- * "failed" leaves the balance untouched. There is no direct biller integration yet.
+ * A customer asks us to pay a bill; the amount is reserved (held) from that moment. Staff pay the biller and mark it
+ * "paid", which posts the debit, spending the hold. "failed" releases the hold and leaves the balance untouched.
+ * There is no direct biller integration yet.
  */
 export const BillPayments: CollectionConfig = {
   slug: 'bill-payments',
@@ -29,10 +30,13 @@ export const BillPayments: CollectionConfig = {
         if (!req.user || String(approver) === String(req.user.id)) throw new APIError('A different staff member must release this payment. You approved it, so you cannot also pay it.', 403)
         data.paidBy = req.user.id
         const accountId = typeof originalDoc.account === 'object' ? originalDoc.account.id : originalDoc.account
-        const entry = await postPayment(req.payload, req, { accountId, amount: originalDoc.amount, reference: originalDoc.reference, narrative: `Payment ${originalDoc.reference}: ${originalDoc.biller} (${originalDoc.customerReference})` })
+        const entry = await postPayment(req.payload, req, { accountId, amount: originalDoc.amount, reference: originalDoc.reference, narrative: `Payment ${originalDoc.reference}: ${originalDoc.biller} (${originalDoc.customerReference})`, holdId: idOf(originalDoc.hold) })
         data.transaction = entry.id
       }
-      if (data.status === 'failed' && !String(data.staffNote ?? originalDoc.staffNote ?? '').trim()) throw new APIError('Add a note for the customer explaining why the payment failed.', 400)
+      if (data.status === 'failed') {
+        if (!String(data.staffNote ?? originalDoc.staffNote ?? '').trim()) throw new APIError('Add a note for the customer explaining why the payment failed.', 400)
+        await releaseRequestHold(req.payload, req, idOf(originalDoc.hold))
+      }
       return data
     }],
     afterChange: [async ({ doc, previousDoc, req }) => {
@@ -58,5 +62,8 @@ export const BillPayments: CollectionConfig = {
     { name: 'approvedBy', type: 'relationship', relationTo: 'admins', access: { create: noField, update: noField }, admin: { readOnly: true } },
     { name: 'paidBy', type: 'relationship', relationTo: 'admins', access: { create: noField, update: noField }, admin: { readOnly: true } },
     { name: 'transaction', type: 'relationship', relationTo: 'transactions', access: { create: noField, update: noField }, admin: { readOnly: true } },
+    { name: 'hold', type: 'relationship', relationTo: 'holds', access: { create: noField, update: noField }, admin: { readOnly: true, description: 'The funds reserved when the customer asked. Paying spends them; rejecting releases them.' } },
   ],
 }
+
+const idOf = (v: unknown) => (v && typeof v === 'object' ? (v as { id: number | string }).id : (v as number | string | null | undefined)) ?? null

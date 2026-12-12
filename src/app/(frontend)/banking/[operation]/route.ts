@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { checkOrigin, rateLimit, readJsonObject, readMultipart } from '@/lib/request-security'
 import { validateSupport, type SupportValues } from '@/lib/support-validation'
 import { otpRequired, sendOtp, verifyOtp, type Channel } from '@/lib/otp'
-import { heldAmountFor, isBankingLive, limits, postTransfer, maskName, requireBankingLive } from '@/lib/ledger'
+import { createHeldRequest, heldAmountFor, isBankingLive, limits, postTransfer, maskName, requireBankingLive } from '@/lib/ledger'
 import { formatMoney, isValidAccountNumber, parseKwacha } from '@/lib/money'
 import { handlePost, handlePublic, handleRead, postOperations, readOperations, spendingAccount } from '@/lib/banking-ops'
 import { emailAlert } from '@/lib/alerts'
@@ -66,7 +66,7 @@ export async function GET(_request: Request, context: Context) {
       for (const r of flowRows) { if (r.direction !== 'debit' || String(r.type).startsWith('own-transfer')) continue; if (monthKey(new Date(r.createdAt)) !== thisMonth) continue; const k = spendLabel[String(r.type)] ?? 'Other'; byCategory.set(k, (byCategory.get(k) ?? 0) + r.amount) }
       const spendTracker = { month: thisMonth ?? null, previousTotal: cashflow.find(c => c.month === lastMonth)?.spending ?? 0, categories: [...byCategory.entries()].map(([name, amount]) => ({ name, amount })).sort((a, b) => b.amount - a.amount) }
       const max = limits()
-      // Funds reserved by pending card payments: shown so "available" never includes money that is already spoken for.
+      // Funds reserved by pending payments (card authorisations, withdrawal requests, bill payments): shown so "available" never includes money that is already spoken for.
       // Holds are read first and balances after: a capture that commits in between lowers the balance and closes its
       // hold together, so the figure shown can only err low (briefly), never show money that is reserved.
       const held = new Map<string, number>(await Promise.all(accounts.docs.map(async a => [String(a.id), await heldAmountFor(payload, user, a.id)] as [string, number])))
@@ -205,7 +205,8 @@ export async function POST(request: Request, context: Context) {
       const open = await payload.count({ collection: 'withdrawal-requests', overrideAccess: true, where: { and: [{ account: { equals: mine.id } }, { status: { in: ['pending', 'approved'] } }] } })
       if (open.totalDocs >= 3) return json({ error: 'You already have 3 withdrawal requests waiting. Please wait for them to be processed.' }, 409)
       const reference = `WD-${randomUUID().slice(0, 8).toUpperCase()}`
-      await payload.create({ collection: 'withdrawal-requests', overrideAccess: true, depth: 0, data: { reference, account: mine.id, owner: user.id, amount, payoutMethod: method as 'bank-account' | 'mobile-money', payoutDetails: details, status: 'pending' } })
+      // The amount is reserved now, atomically with the availability check; paying it spends the hold, rejecting releases it.
+      await createHeldRequest(payload, { collection: 'withdrawal-requests', accountId: mine.id, amount, reference, data: { owner: user.id, payoutMethod: method as 'bank-account' | 'mobile-money', payoutDetails: details } })
       if (amount >= riskLimits().largeAmount) await raiseFlag(payload, {}, mine.id, 'large-withdrawal', `${formatMoney(amount)} withdrawal requested (${reference})`, reference)
       return json({ ok: true, reference, message: `Withdrawal request ${reference} received. We will pay it out and update your balance.` })
     }
