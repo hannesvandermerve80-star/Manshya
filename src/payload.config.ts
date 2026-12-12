@@ -53,6 +53,7 @@ import { ComplianceLog } from './collections/ComplianceLog'
 import { TellerDrawers } from './collections/TellerDrawers'
 import { TellerTransactions } from './collections/TellerTransactions'
 import { prepareSqlite } from './lib/db-transactions'
+import { isFigmaHosted } from './lib/hosting'
 
 const filename = fileURLToPath(import.meta.url)
 const dirname = path.dirname(filename)
@@ -65,12 +66,7 @@ const dirname = path.dirname(filename)
  *    supported for money services: ledger postings need a transaction on one connection, so they refuse (503) there
  *    plus PAYLOAD_SECRET. Admin signs in with email and password.
  */
-const onFigma = Boolean(
-  process.env.FIGMA_EID ||
-    process.env.FIGMA_CONTENT_API_ACCESS_KEY ||
-    process.env.FIGMA_CONTENT_API_CONTENT_SYSTEM_ID ||
-    process.env.FIGMA_PROJECT_ID,
-)
+const onFigma = isFigmaHosted()
 
 // In production the secret must come from the environment. Payload refuses to start
 // without one, but the build step loads this file before any secret exists, so do not throw here.
