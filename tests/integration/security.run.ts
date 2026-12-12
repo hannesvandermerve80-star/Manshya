@@ -1482,13 +1482,42 @@ await check('the general ledger cut-over runs once only', async () => {
     assert.equal(await statusOf(w.id), 'returned')
     await recOk()
   })
-  await check('after a partial staff correction, a provider return credits back only the rest', async () => {
+  await check('after a partial staff correction, a provider return credits back only the rest and restores 1030 in full, clearing suspense', async () => {
+    const bank0 = await glOf('1030'), susp0 = await glOf('1900')
     const w = await paidWithdrawal('bank-account', 1_000)
     await postAdjustment(payload, undefined, { accountId: ga.id, kind: 'reversal', direction: 'credit', amount: 300, reason: 'Fee taken by receiving bank refunded', relatedReference: `WDR-${w.reference}` })
     const before = await balance(ga.id as number)
     await result(w.reference!, 'returned')
     assert.equal(await balance(ga.id as number), before + 700)
+    assert.equal(await glOf('1030'), bank0, 'the settlement bank is back where it was before the payout')
+    assert.equal(await glOf('1900'), susp0, 'the suspense correction is cleared')
     await denied(postAdjustment(payload, undefined, { accountId: ga.id, kind: 'reversal', direction: 'credit', amount: 1, reason: 'One more', relatedReference: `WDR-${w.reference}` }))
+    await recOk()
+  })
+  await check('a correction that was cancelled does not count as restored: the return credits the full payout', async () => {
+    const bank0 = await glOf('1030'), susp0 = await glOf('1900')
+    const w = await paidWithdrawal('bank-account', 1_000)
+    const start = await balance(ga.id as number)
+    const correction = await postAdjustment(payload, undefined, { accountId: ga.id, kind: 'reversal', direction: 'credit', amount: 300, reason: 'Partial correction', relatedReference: `WDR-${w.reference}` })
+    await postAdjustment(payload, undefined, { accountId: ga.id, kind: 'reversal', direction: 'debit', amount: 300, reason: 'Correction made in error', relatedReference: correction.reference })
+    assert.equal(await balance(ga.id as number), start)
+    await result(w.reference!, 'returned')
+    assert.equal(await balance(ga.id as number), start + 1_000)
+    assert.equal(await glOf('1030'), bank0); assert.equal(await glOf('1900'), susp0)
+    await recOk()
+  })
+  await check('freeze, return, reactivate, then a staff correction: allocated from suspense, 1030 not counted twice', async () => {
+    const bank0 = await glOf('1030'), susp0 = await glOf('1900')
+    const w = await paidWithdrawal('bank-account', 500)
+    const start = await balance(ga.id as number)
+    await payload.update({ collection: 'accounts', id: ga.id, overrideAccess: true, data: { status: 'frozen' } as never })
+    try { await result(w.reference!, 'returned') }
+    finally { await payload.update({ collection: 'accounts', id: ga.id, overrideAccess: true, data: { status: 'active' } as never }) }
+    assert.equal(await balance(ga.id as number), start)
+    assert.equal(await glOf('1030'), bank0); assert.equal(await glOf('1900'), susp0 - 500)
+    await postAdjustment(payload, undefined, { accountId: ga.id, kind: 'reversal', direction: 'credit', amount: 500, reason: 'Returned payout allocated after reactivation', relatedReference: `WDR-${w.reference}` })
+    assert.equal(await balance(ga.id as number), start + 500)
+    assert.equal(await glOf('1030'), bank0, '1030 is not restored a second time'); assert.equal(await glOf('1900'), susp0, 'suspense is allocated to the customer')
     await recOk()
   })
   await check('a payout returned to a frozen or closed account goes to suspense, and the account stays restricted', async () => {

@@ -56,12 +56,42 @@ export async function payoutRecovery(payload: Payload, req: Partial<PayloadReque
  * than its amount, so a payout returned by a provider and a staff reversal can never both credit it back in full.
  */
 export async function reversedSoFar(payload: Payload, req: Partial<PayloadRequest> | undefined, reference: string) {
-  const tx = (await payload.find({ collection: 'transactions', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: reference } } })).docs[0]
+  const find = (where: object) => payload.find({ collection: 'transactions', req: req as PayloadRequest, depth: 0, limit: 500, pagination: false, overrideAccess: true, where: where as never })
+  const tx = (await find({ reference: { equals: reference } })).docs[0]
   if (!tx) return null
   const account = typeof tx.account === 'object' && tx.account ? tx.account.id : tx.account
-  const rows = await payload.find({ collection: 'transactions', req: req as PayloadRequest, depth: 0, limit: 500, pagination: false, overrideAccess: true, select: { amount: true }, where: { and: [{ relatedReference: { equals: reference } }, { type: { equals: 'reversal' } }, { direction: { equals: tx.direction === 'debit' ? 'credit' : 'debit' } }, { account: { equals: account } }] } })
-  const reversed = rows.docs.reduce((n, r) => n + (r.amount ?? 0), 0)
-  return { posting: tx, reversed, remaining: Math.max(0, tx.amount - reversed) }
+  const opposite = tx.direction === 'debit' ? 'credit' : 'debit'
+  let reversed = 0
+  // Net bank-side effect of the corrections, per general ledger account (debit minus credit): which account each
+  // correction drew on (the rail, when it mirrored the posting; suspense otherwise), net of any cancellations.
+  const byCode: Partial<Record<GlCode, number>> = {}
+  const addJournal = async (row: { id: number | string }) => {
+    const journal = (await payload.find({ collection: 'journal-entries', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { transaction: { equals: row.id } } })).docs[0]
+    for (const l of journal?.lines ?? []) if (!l.customerAccount) byCode[l.code as GlCode] = (byCode[l.code as GlCode] ?? 0) + (l.debit ?? 0) - (l.credit ?? 0)
+  }
+  const corrections = await find({ and: [{ relatedReference: { equals: reference } }, { type: { equals: 'reversal' } }, { direction: { equals: opposite } }, { account: { equals: account } }] })
+  for (const c of corrections.docs) {
+    reversed += c.amount ?? 0
+    await addJournal(c)
+    // A correction can itself be cancelled (a staff debit, approved by a second person, quoting the correction).
+    const cancels = await find({ and: [{ relatedReference: { equals: c.reference } }, { type: { in: ['reversal', 'adjustment'] } }, { direction: { equals: tx.direction } }, { account: { equals: account } }] })
+    for (const k of cancels.docs) { reversed -= k.amount ?? 0; await addJournal(k) }
+  }
+  reversed = Math.max(0, reversed)
+  return { posting: tx, reversed, remaining: Math.max(0, tx.amount - reversed), byCode }
+}
+
+/**
+ * Whether a paid withdrawal was returned by its provider while the account was restricted: the returned money was
+ * held in suspense (1900) and the customer not credited. A later staff correction of that payout must draw on
+ * suspense, not mirror the payout again (which would count the rail receipt twice).
+ */
+export async function returnHeldInSuspense(payload: Payload, req: Partial<PayloadRequest> | undefined, payoutReference: string) {
+  if (!payoutReference.startsWith('WDR-')) return false
+  const w = (await payload.find({ collection: 'withdrawal-requests', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: payoutReference.slice(4) } } })).docs[0]
+  if (!w) return false
+  const n = await payload.count({ collection: 'gateway-messages', req: req as PayloadRequest, overrideAccess: true, where: { and: [{ withdrawal: { equals: w.id } }, { status: { equals: 'returned' } }, { journalReference: { exists: true } }, { transaction: { exists: false } }] } })
+  return n.totalDocs > 0
 }
 
 export const limits = () => ({
@@ -337,7 +367,10 @@ export async function postAdjustment(payload: Payload, req: Partial<PayloadReque
       const so = await reversedSoFar(payload, request, input.relatedReference)
       if (so && so.posting.direction !== input.direction && input.amount > so.remaining) throw new APIError(so.remaining === 0 ? 'This posting has already been reversed in full.' : `Only ${formatMoney(so.remaining)} of this posting is left to reverse.`, 409)
     }
-    if (input.kind === 'reversal' && !input.contra && input.relatedReference) {
+    // A payout returned while the account was restricted is already on the rail account and held in suspense: the
+    // correction allocates it from suspense instead of mirroring the payout.
+    const fromSuspense = input.kind === 'reversal' && !input.contra && input.relatedReference ? await returnHeldInSuspense(payload, request, input.relatedReference) : false
+    if (input.kind === 'reversal' && !input.contra && input.relatedReference && !fromSuspense) {
       const mirror = await mirrorOfPosting(payload, request, input.relatedReference, input.accountId, input.direction, input.amount)
       if (mirror) { contra = mirror.contra; extraLines = mirror.extraLines }
     }
@@ -799,9 +832,9 @@ export async function releaseHold(payload: Payload, req: Partial<PayloadRequest>
  * crediting the customer back). The contra is the rail's account (settlement bank 1030 or mobile money 1040). Call
  * only inside a ledger transaction: the gateway code (src/lib/payment-gateway.ts) owns that.
  */
-export async function postGatewayEntry(payload: Payload, req: Partial<PayloadRequest>, input: { kind: 'credit' | 'return'; accountId: number | string; amount: number; contra: GlCode; reference: string; relatedReference?: string; narrative: string }) {
+export async function postGatewayEntry(payload: Payload, req: Partial<PayloadRequest>, input: { kind: 'credit' | 'return'; accountId: number | string; amount: number; contra: GlCode; reference: string; relatedReference?: string; narrative: string; extraLines?: JournalLine[] }) {
   if (input.contra !== '1030' && input.contra !== '1040') throw new APIError('A gateway entry posts against the settlement bank or mobile money account only.', 500)
-  return post(payload, req, {
+  return post(payload, req, { extraLines: input.extraLines,
     accountId: input.accountId, direction: 'credit', amount: input.amount, type: input.kind === 'credit' ? 'deposit' : 'reversal', contra: input.contra, allowApproved: input.kind === 'credit',
     relatedReference: input.relatedReference, narrative: input.narrative.slice(0, 200), groupId: randomUUID(), reference: input.reference,
   })

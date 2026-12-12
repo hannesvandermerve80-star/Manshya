@@ -112,21 +112,31 @@ export async function receivePayoutResult(payload: Payload, input: PayoutResultI
       const so = await reversedSoFar(payload, req, payoutRef)
       if (!so) throw new APIError('The payout posting for this request was not found.', 409)
       const account = await payload.findByID({ collection: 'accounts', id: idOf(w.account), req: req as PayloadRequest, depth: 0, overrideAccess: true })
+      const rail = railAccount(input.rail)
       const what = `Payout ${w.reference} returned by the ${input.rail === 'eft' ? 'bank' : 'mobile money provider'}${input.reason ? `: ${input.reason}` : ''}`
-      if (so.remaining === 0) {
-        // Already restored in full by staff: record the provider's return, credit nothing more.
-        detail = `${input.reason ?? 'Returned'} (already credited back in full by staff)`.slice(0, 200)
-      } else if (account.status === 'active' || account.status === 'approved') {
-        const tx = await postGatewayEntry(payload, req, { kind: 'return', accountId: account.id, amount: so.remaining, contra: railAccount(input.rail), reference: `GW-RET-${input.rail}-${input.providerReference}`, relatedReference: payoutRef, narrative: what })
+      // The provider returns the whole payout to the rail account. Corrections staff already made to the customer drew
+      // either on the rail (a mirrored reversal: the rail is already restored for them) or on suspense (then the money
+      // now arriving clears that suspense debit). Only the part not yet restored is credited to the customer.
+      const suspenseUsed = Math.max(0, so.byCode['1900'] ?? 0)
+      const clearSuspense = suspenseUsed > 0 ? [{ code: rail, side: 'debit' as const, amount: suspenseUsed }, { code: '1900' as const, side: 'credit' as const, amount: suspenseUsed }] : []
+      const notes: string[] = []
+      if (so.reversed > 0) notes.push(`${so.reversed} ngwee already credited back by staff`)
+      if (suspenseUsed > 0) notes.push(`${suspenseUsed} ngwee of suspense cleared`)
+      if (so.remaining > 0 && (account.status === 'active' || account.status === 'approved')) {
+        const tx = await postGatewayEntry(payload, req, { kind: 'return', accountId: account.id, amount: so.remaining, contra: rail, reference: `GW-RET-${input.rail}-${input.providerReference}`, relatedReference: payoutRef, narrative: what, extraLines: clearSuspense })
         transaction = tx.id as number
-        if (so.remaining < w.amount) detail = `${input.reason ?? 'Returned'} (${so.remaining} ngwee credited; the rest was already corrected by staff)`.slice(0, 200)
       } else {
-        // The account is frozen or closed: keep its restriction and hold the returned money in suspense for operations.
-        journalReference = `GW-RET-UNM-${input.rail}-${input.providerReference}`
-        await writeJournal(payload, req, { reference: journalReference, groupId: randomUUID(), source: 'gateway-return-restricted', narrative: `${what}: account ${account.accountNumber} is ${account.status}, held in suspense`,
-          lines: [{ code: railAccount(input.rail), side: 'debit', amount: so.remaining }, { code: '1900', side: 'credit', amount: so.remaining }] })
-        detail = `${input.reason ?? 'Returned'} (account ${account.status}: ${so.remaining} ngwee held in suspense)`.slice(0, 200)
+        // Nothing left for the customer, or the account is frozen or closed (it keeps its restriction): the returned
+        // money not owed to the customer now, plus any suspense to clear, is booked rail -> suspense.
+        const held = account.status === 'active' || account.status === 'approved' ? 0 : so.remaining
+        if (held > 0) notes.push(`account ${account.status}: ${held} ngwee held in suspense`)
+        if (held + suspenseUsed > 0) {
+          journalReference = `GW-RET-UNM-${input.rail}-${input.providerReference}`
+          await writeJournal(payload, req, { reference: journalReference, groupId: randomUUID(), source: held > 0 ? 'gateway-return-restricted' : 'gateway-return-suspense', narrative: `${what}${held > 0 ? `: account ${account.accountNumber} is ${account.status}, held in suspense` : ': clears earlier suspense corrections'}`,
+            lines: [{ code: rail, side: 'debit', amount: held + suspenseUsed }, { code: '1900', side: 'credit', amount: held + suspenseUsed }] })
+        }
       }
+      if (notes.length) detail = `${input.reason ?? 'Returned'} (${notes.join('; ')})`.slice(0, 200)
     }
     await payload.create({ collection: 'gateway-messages', req: req as PayloadRequest, depth: 0, overrideAccess: true, data: { ...base, status: input.result, transaction, journalReference, detail } })
     await payload.update({ collection: 'withdrawal-requests', id: w.id, req: req as PayloadRequest, depth: 0, overrideAccess: true, context: { gateway: true }, data: { payoutStatus: input.result } })
