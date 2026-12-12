@@ -24,6 +24,18 @@ await check('a message signed with the wrong key, tampered with, or too old is r
   expect((await send('authorize', m, { ts: Math.floor(Date.now() / 1000) - 3600 })).status === 401, 'stale message accepted')
   expect((await send('capture', { networkReference: m.networkReference, amount: 1000 }, { signedFor: 'authorize' })).status === 401, 'a message signed for authorize was accepted as a capture')
 })
+await check('a streamed message is cut off as soon as it passes the size limit, before the upload ends', async () => {
+  let keepOpen
+  const stream = new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('x'.repeat(20_000))); keepOpen = c } })
+  const started = Date.now()
+  const res = await Promise.race([
+    fetch(`${base}/card-network/authorize`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: stream, duplex: 'half' }),
+    new Promise((_, no) => setTimeout(() => no(new Error('no answer within 10 s while the upload was still open')), 10_000)),
+  ])
+  expect(res.status === 413, `expected 413, got ${res.status}`)
+  expect(Date.now() - started < 10_000, 'answered only after the upload ended')
+  try { keepOpen.close() } catch { /* the server already closed it */ }
+})
 await check('an oversized message is refused before it is read in full', async () => {
   const big = 'x'.repeat(20_000)
   const res = await fetch(`${base}/card-network/authorize`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: big })

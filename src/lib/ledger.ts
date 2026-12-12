@@ -298,6 +298,10 @@ export async function postAdjustment(payload: Payload, req: Partial<PayloadReque
         return earlier
       }
     }
+    // Card postings (purchases and refunds against 2400) are corrected through the card network, which keeps the card
+    // record and its refund cap in step, or with an adjustment against suspense. A mirrored reversal would bypass both.
+    const touchesCard = contra === '2400' || extraLines.some(l => l.code === '2400') || (input.kind === 'reversal' && input.relatedReference ? await postingTouches(payload, request, input.relatedReference, '2400') : false)
+    if (touchesCard) throw new APIError('Card payments and card refunds are not reversed by adjustment. Use a card refund from the card network, or correct the customer with an adjustment (it goes to suspense).', 409)
     if (touchesAtm && !cassette) throw new APIError('ATM cash postings are not reversed by adjustment. Correct the customer with an adjustment (it goes to suspense), and settle the machine cash with an ATM cash count.', 409)
     const entry = await post(payload, request, {
       accountId: input.accountId, direction: input.direction, amount: input.amount, type: input.kind, relatedReference: input.relatedReference, contra, extraLines, cassette,
@@ -308,13 +312,15 @@ export async function postAdjustment(payload: Payload, req: Partial<PayloadReque
   })
 }
 
-/** Whether a posting's journal touched cash in ATMs (1020): a payout (credit) or a deposit (debit). */
-async function postingMovedAtmCash(payload: Payload, req: Partial<PayloadRequest>, reference: string) {
+/** Whether a posting's journal has a line on the given general ledger account. */
+async function postingTouches(payload: Payload, req: Partial<PayloadRequest>, reference: string, code: GlCode) {
   const tx = (await payload.find({ collection: 'transactions', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: reference } } })).docs[0]
   if (!tx) return false
   const journal = (await payload.find({ collection: 'journal-entries', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { transaction: { equals: tx.id } } })).docs[0]
-  return (journal?.lines ?? []).some(l => l.code === '1020')
+  return (journal?.lines ?? []).some(l => l.code === code)
 }
+/** Whether a posting's journal touched cash in ATMs (1020): a payout (credit) or a deposit (debit). */
+const postingMovedAtmCash = (payload: Payload, req: Partial<PayloadRequest>, reference: string) => postingTouches(payload, req, reference, '1020')
 
 /**
  * The journal that undoes a posting: same accounts, sides swapped. Only for a full reversal of a posting on the same

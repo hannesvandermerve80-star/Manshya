@@ -11,8 +11,21 @@ export const Cards: CollectionConfig = {
   admin: { group: 'Banking operations', useAsTitle: 'reference', defaultColumns: ['reference', 'owner', 'status', 'last4', 'expiry'] },
   access: { create: () => false, read: ownerOrStaff, update: hasRole('operations'), delete: () => false },
   hooks: {
-    beforeChange: [({ data, originalDoc, req }) => {
-      if (!originalDoc || req.user?.collection !== 'admins') return data
+    beforeChange: [async ({ data, operation, originalDoc, req }) => {
+      // The processor token is what card payments are authorised against: once set it can never move to another card
+      // (or be changed), and no two cards may share it. Applies to every writer, staff or code.
+      if (data.processorRef !== undefined) {
+        const next = typeof data.processorRef === 'string' ? data.processorRef.trim() : data.processorRef
+        const updating = operation === 'update' && originalDoc?.id !== undefined
+        const was = updating ? (originalDoc?.processorRef ?? null) : null
+        if (was && next !== was) throw new APIError('The card processor reference cannot be changed once set. Cancel this card and issue a new one.', 400)
+        if (!was && next) {
+          const taken = await req.payload.count({ collection: 'cards', req, overrideAccess: true, where: { and: [{ processorRef: { equals: next } }, ...(updating ? [{ id: { not_equals: originalDoc!.id } }] : [])] } })
+          if (taken.totalDocs) throw new APIError('Another card already has this processor reference.', 409)
+          data.processorRef = next
+        }
+      }
+      if (operation !== 'update' || !originalDoc || req.user?.collection !== 'admins') return data
       if (data.status === 'issued' && getCardProcessor() && !(data.processorRef ?? originalDoc.processorRef)) throw new APIError('Enter the card processor reference before marking the card as issued.', 400)
       if (data.status === 'issued' && !((data.last4 ?? originalDoc.last4) && (data.expiry ?? originalDoc.expiry))) throw new APIError('Enter the last 4 digits and the expiry (MM/YY) before marking the card as issued.', 400)
       if (data.status && !['issued', 'cancelled', 'blocked'].includes(data.status) && data.status !== originalDoc.status) throw new APIError('Staff can set issued, blocked or cancelled. Customers activate their own card.', 400)

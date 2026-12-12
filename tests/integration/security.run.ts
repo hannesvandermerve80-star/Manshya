@@ -1096,6 +1096,40 @@ await check('the general ledger cut-over runs once only', async () => {
     await denied(payload.delete({ collection: 'holds', id: h.id, ...asOps1() }))
     await reverseCardAuthorization(payload, { networkReference: r.networkReference })
   })
+  await check('a card token cannot be moved to another card or shared, and a reused network reference cannot borrow an approval', async () => {
+    await denied(payload.update({ collection: 'cards', id: daveCard.id, ...asOps1(), data: { processorRef: card.processorRef } as never }))
+    await denied(payload.update({ collection: 'cards', id: daveCard.id, overrideAccess: true, data: { processorRef: `tok_moved_${run}` } as never }))
+    const spare = await payload.create({ collection: 'cards', overrideAccess: true, data: { reference: `CRDS${run}`, owner: dave.id, account: da.id, status: 'requested' } as never })
+    await denied(payload.update({ collection: 'cards', id: spare.id, overrideAccess: true, data: { processorRef: card.processorRef } as never }))
+    assert.equal((await payload.findByID({ collection: 'cards', id: daveCard.id, overrideAccess: true })).processorRef, daveCard.processorRef)
+    const networkReference = ref()
+    const first = await authorizeCardPayment(payload, { networkReference, cardToken: card.processorRef!, amount: 1_500, currency: 'ZMW', merchant: { name: 'Same', country: 'ZM' }, channel: 'pos', adapter: 'test' })
+    assert.equal(first.approved, true)
+    await assert.rejects(authorizeCardPayment(payload, { networkReference, cardToken: card.processorRef!, amount: 9_000, currency: 'ZMW', merchant: { name: 'Same', country: 'ZM' }, channel: 'pos', adapter: 'test' }), /already used for a different message/)
+    await assert.rejects(authorizeCardPayment(payload, { networkReference, cardToken: daveCard.processorRef!, amount: 1_500, currency: 'ZMW', merchant: { name: 'Same', country: 'ZM' }, channel: 'pos', adapter: 'test' }), /already used for a different message/)
+    assert.equal(await heldAmount(payload, undefined, da.id), 0)
+    await reverseCardAuthorization(payload, { networkReference })
+  })
+  await check('card purchases and refunds cannot be reversed by staff adjustment (no double credit around the refund cap)', async () => {
+    const r = await auth(3_000)
+    const c = await captureCardPayment(payload, { networkReference: r.networkReference, amount: 3_000 })
+    await assert.rejects(postAdjustment(payload, undefined, { accountId: ca.id, kind: 'reversal', direction: 'credit', amount: 3_000, reason: 'chargeback', relatedReference: c.ledgerReference! }), /not reversed by adjustment/)
+    const rf = await refundCardPayment(payload, { networkReference: ref(), originalReference: r.networkReference, amount: 3_000, adapter: 'test' })
+    await assert.rejects(postAdjustment(payload, undefined, { accountId: ca.id, kind: 'reversal', direction: 'debit', amount: 3_000, reason: 'undo refund', relatedReference: rf.ledgerReference! }), /not reversed by adjustment/)
+    await recOk()
+  })
+  await check('while payouts are paused new card authorisations are declined, but captures, reversals and refunds complete', async () => {
+    const open = await auth(2_000), toReverse = await auth(1_000)
+    process.env.PAYOUTS_PAUSED = 'true'
+    try {
+      const r = await auth(1_000)
+      assert.equal(r.approved, false); assert.equal(r.code, 'service_paused')
+      assert.equal((await captureCardPayment(payload, { networkReference: open.networkReference, amount: 2_000 })).captured, true)
+      assert.equal((await reverseCardAuthorization(payload, { networkReference: toReverse.networkReference })).reversed, true)
+      assert.equal((await refundCardPayment(payload, { networkReference: ref(), originalReference: open.networkReference, amount: 2_000, adapter: 'test' })).refunded, true)
+    } finally { delete process.env.PAYOUTS_PAUSED }
+    await recOk()
+  })
   await check('the held total covers every page of holds (more than 200), and customers read only their own holds', async () => {
     const eve = await mkUser('cardholder-e'), ea = await mkAccount(eve.id as number, 873)
     await dep(payload, undefined, { accountId: ea.id, amount: 1_000_000, method: 'cash', externalReference: `EF-${run}` })

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { APIError, type Payload, type PayloadRequest } from 'payload'
 import { startOfLusakaDay } from './atm'
-import { inLedgerTransaction, limits, placeHold, postCardEntry, releaseHold, requireBankingLive } from './ledger'
+import { inLedgerTransaction, limits, payoutsPaused, placeHold, postCardEntry, releaseHold, requireBankingLive } from './ledger'
 
 /**
  * Card payment processing, independent of any card network. A network adapter (src/lib/card-network.ts) turns the
@@ -24,7 +24,7 @@ export type CardOutcome = { approved: boolean; code: string; networkReference: s
 
 export const declineCodes = [
   'invalid_request', 'unknown_card', 'card_not_active', 'account_not_active', 'currency_not_supported', 'atm_not_supported',
-  'online_disabled', 'contactless_disabled', 'international_disabled', 'daily_limit', 'insufficient_funds',
+  'online_disabled', 'contactless_disabled', 'international_disabled', 'daily_limit', 'insufficient_funds', 'service_paused',
 ] as const
 
 const holdDays = () => Math.min(Math.max(Number(process.env.CARD_HOLD_DAYS || 7), 1), 30)
@@ -64,10 +64,16 @@ export async function authorizeCardPayment(payload: Payload, input: AuthorizeInp
   requireBankingLive()
   return inLedgerTransaction(payload, undefined, async req => {
     const r = req as PayloadRequest
-    const existing = await findTx(payload, req, input.networkReference)
-    if (existing) return outcome(existing)
     const cards = (await payload.find({ collection: 'cards', req: r, depth: 0, limit: 2, overrideAccess: true, where: { processorRef: { equals: input.cardToken } } })).docs
     const card = cards.length === 1 ? cards[0] : undefined
+    // A repeated reference gets the first answer only if it is the same purchase (same card and amount). Anything else
+    // reusing the reference is refused: it must not borrow another message's approval.
+    const existing = await findTx(payload, req, input.networkReference)
+    if (existing) {
+      const same = existing.kind === 'purchase' && existing.amount === input.amount && String(idOf(existing.card) ?? '') === String(card?.id ?? '')
+      if (!same) throw new APIError('This network reference was already used for a different message.', 409)
+      return outcome(existing)
+    }
     const base = {
       networkReference: input.networkReference, kind: 'purchase' as const, amount: input.amount, currency: input.currency,
       merchantName: input.merchant.name.trim().slice(0, 120), merchantCategory: input.merchant.category, merchantCountry: input.merchant.country,
@@ -77,6 +83,8 @@ export async function authorizeCardPayment(payload: Payload, input: AuthorizeInp
       outcome(await payload.create({ collection: 'card-transactions', req: r, depth: 0, overrideAccess: true, data: { ...base, status: 'declined', declineReason: code } as never }))
 
     if (!card) return decline('unknown_card')
+    // While payouts are paused no new card commitment is made; captures, reversals and refunds still complete.
+    if (payoutsPaused()) return decline('service_paused')
     if (card.status !== 'active') return decline('card_not_active')
     if (input.currency !== 'ZMW') return decline('currency_not_supported')
     if (input.channel === 'atm') return decline('atm_not_supported')
