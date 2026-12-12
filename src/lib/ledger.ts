@@ -283,13 +283,17 @@ export async function postWithdrawal(payload: Payload, req: Partial<PayloadReque
 }
 
 /** Staff-paid bill. The debit is only posted when staff mark the payment as paid. */
-export async function postPayment(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; reference: string; narrative: string; holdId?: number | string | null }) {
+export async function postPayment(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; reference: string; narrative: string; holdId?: number | string | null; then?: (entry: Awaited<ReturnType<typeof post>>, req: Partial<PayloadRequest>) => Promise<unknown> }) {
   requireBankingLive()
   requirePayoutsOpen()
-  return inLedgerTransaction(payload, req, async request => post(payload, request, {
-    accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'payment', contra: '1030', narrative: input.narrative, groupId: randomUUID(), reference: `PAY-${input.reference}`,
-    captureHold: await capturableHold(payload, request, input.holdId, input.accountId, input.amount),
-  }))
+  return inLedgerTransaction(payload, req, async request => {
+    const entry = await post(payload, request, {
+      accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'payment', contra: '1030', narrative: input.narrative, groupId: randomUUID(), reference: `PAY-${input.reference}`,
+      captureHold: await capturableHold(payload, request, input.holdId, input.accountId, input.amount),
+    })
+    if (input.then) await input.then(entry, request)
+    return entry
+  })
 }
 
 /**

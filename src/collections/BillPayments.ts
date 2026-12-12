@@ -1,6 +1,7 @@
 import { APIError, type CollectionConfig } from 'payload'
 import { hasRole, noField, ownerOrStaff, staffField } from './banking-access'
 import { postPayment, releaseRequestHold } from '../lib/ledger'
+import { claimStatus } from '../lib/gl'
 import { addNotification, emailAlert, ownerId } from '../lib/alerts'
 import { formatMoney } from '../lib/money'
 
@@ -19,9 +20,13 @@ export const BillPayments: CollectionConfig = {
     beforeChange: [async ({ data, originalDoc, req }) => {
       if (!originalDoc || data.status === undefined || data.status === originalDoc.status) return data
       if (['paid', 'failed'].includes(originalDoc.status)) throw new APIError('This payment is already closed.', 409)
+      // Every decision is claimed at the database against the status that was read, so two staff members deciding
+      // the same payment at once can never both win.
+      const stale = () => new APIError('This payment was changed by someone else meanwhile. Reload it.', 409)
       if (data.status === 'approved') {
         if (originalDoc.status !== 'pending') throw new APIError('Only a pending payment can be approved.', 409)
         data.approvedBy = req.user?.id
+        if (!(await claimStatus(req.payload, req, 'bill_payments', originalDoc.id, 'pending', 'approved', { approved_by_id: req.user?.id ?? null }))) throw stale()
         return data
       }
       if (data.status === 'paid') {
@@ -30,19 +35,22 @@ export const BillPayments: CollectionConfig = {
         if (!req.user || String(approver) === String(req.user.id)) throw new APIError('A different staff member must release this payment. You approved it, so you cannot also pay it.', 403)
         data.paidBy = req.user.id
         const accountId = typeof originalDoc.account === 'object' ? originalDoc.account.id : originalDoc.account
-        const entry = await postPayment(req.payload, req, { accountId, amount: originalDoc.amount, reference: originalDoc.reference, narrative: `Payment ${originalDoc.reference}: ${originalDoc.biller} (${originalDoc.customerReference})`, holdId: idOf(originalDoc.hold) })
+        const entry = await postPayment(req.payload, req, { accountId, amount: originalDoc.amount, reference: originalDoc.reference, narrative: `Payment ${originalDoc.reference}: ${originalDoc.biller} (${originalDoc.customerReference})`, holdId: idOf(originalDoc.hold),
+          then: async (posted, request) => { if (!(await claimStatus(req.payload, request, 'bill_payments', originalDoc.id, 'approved', 'paid', { paid_by_id: req.user!.id, transaction_id: posted.id }))) throw stale() } })
         data.transaction = entry.id
       }
       if (data.status === 'failed') {
         const note = String(data.staffNote ?? originalDoc.staffNote ?? '').trim()
         if (!note) throw new APIError('Add a note for the customer explaining why the payment failed.', 400)
         if (note.length > 500) throw new APIError('Keep the note to 500 characters.', 400)
+        if (!(await claimStatus(req.payload, req, 'bill_payments', originalDoc.id, originalDoc.status, 'failed', { staff_note: note }))) throw stale()
       }
       return data
     }],
     afterChange: [async ({ doc, previousDoc, operation, req }) => {
       // The hold is released only after "failed" is saved, so a failed save never frees funds for an open payment.
-      if (operation === 'update' && doc.status === 'failed' && previousDoc?.status !== 'failed') {
+      // Saving the failed payment again retries a release that did not complete.
+      if (operation === 'update' && doc.status === 'failed') {
         try { await releaseRequestHold(req.payload, req, idOf(doc.hold)) }
         catch (error) { console.error('[holds] release after failure failed:', doc.reference, error instanceof Error ? error.message : error) }
       }
