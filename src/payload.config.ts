@@ -12,6 +12,7 @@ import { en as adminLanguage } from '@payloadcms/translations/languages/en'
 import { fileURLToPath } from 'url'
 import { migrations } from './migrations'
 import { Admins } from './collections/Admins'
+import { roleOf } from './collections/banking-access'
 import { Media } from './collections/Media'
 import { Folders } from './collections/Folders'
 import { Tags } from './collections/Tags'
@@ -81,16 +82,51 @@ if (!onFigma && databaseUrl.startsWith('file:')) {
   fs.mkdirSync(path.dirname(path.resolve(databaseUrl.slice('file:'.length))), { recursive: true })
 }
 
+const menuGroups = ['Banking operations', 'Compliance', 'Branch and teller', 'ATM network', 'Banking applications', 'Customer support', 'Finance', 'Website', 'Careers', 'Administration']
+function byMenuGroup<T extends { admin?: { group?: unknown } }>(collections: T[]): T[] {
+  const rank = (c: T) => { const i = menuGroups.indexOf(String(c.admin?.group ?? 'Administration')); return i === -1 ? menuGroups.length : i }
+  return collections.map((c, i) => ({ c, i })).sort((a, b) => rank(a.c) - rank(b.c) || a.i - b.i).map(x => x.c)
+}
+
 const baseConfig: Omit<Config, 'db' | 'editor' | 'secret'> = {
   admin: {
     user: Admins.slug,
     constrainWidth: true,
-    dashboard: {
-      widgets: [],
-      defaultLayout: [
-        { widgetSlug: 'activity', width: 'full' },
-        { widgetSlug: 'collections', width: 'full' },
+    // Built-in avatar: Gravatar would send a hash of each staff email to a third party (and the CSP blocks it).
+    avatar: 'default',
+    // Manshya back office: brand theme, logo and sign-in notice (src/components/admin).
+    components: {
+      graphics: { Logo: '/components/admin/Logo#Logo', Icon: '/components/admin/Icon#Icon' },
+      beforeLogin: ['/components/admin/LoginNotice#LoginNotice'],
+    },
+    meta: {
+      titleSuffix: ' · Manshya back office',
+      robots: 'noindex, nofollow',
+      icons: [
+        { rel: 'icon', type: 'image/svg+xml', url: '/favicon.svg' },
+        { rel: 'icon', type: 'image/png', sizes: '32x32', url: '/favicon-32.png' },
+        { rel: 'apple-touch-icon', sizes: '180x180', url: '/apple-touch-icon.png' },
       ],
+    },
+    dashboard: {
+      widgets: [
+        { slug: 'manshya-welcome', label: 'Welcome', Component: '/components/admin/widgets/Welcome#WelcomeWidget', minWidth: 'large' },
+        { slug: 'manshya-work', label: 'Waiting for you', Component: '/components/admin/widgets/WorkQueue#WorkQueueWidget', minWidth: 'medium' },
+        { slug: 'manshya-status', label: 'System status', Component: '/components/admin/widgets/SystemStatus#SystemStatusWidget', minWidth: 'small', maxWidth: 'medium' },
+      ],
+      // Greeting first, then the work waiting, then (for roles that run money services) the service status.
+      // Each staff member can still rearrange their own dashboard; this is the starting layout.
+      defaultLayout: ({ req }) => {
+        const role = roleOf(req)
+        const runsMoney = role === 'super-admin' || role === 'operations' || role === 'compliance'
+        return [
+          { widgetSlug: 'manshya-welcome', width: 'full' },
+          { widgetSlug: 'manshya-work', width: runsMoney ? 'large' : 'full' },
+          ...(runsMoney ? [{ widgetSlug: 'manshya-status', width: 'small' } as const] : []),
+          { widgetSlug: 'activity', width: 'full' },
+          { widgetSlug: 'collections', width: 'full' },
+        ]
+      },
     },
     importMap: {
       baseDir: path.resolve(dirname),
@@ -100,7 +136,8 @@ const baseConfig: Omit<Config, 'db' | 'editor' | 'secret'> = {
     fallbackLanguage: 'en',
     supportedLanguages: { 'en': adminLanguage },
   },
-  collections: [Admins, Media, Folders, Tags, Users, Applications, ApplicationDocuments, SupportRequests, OtpChallenges, Accounts, Transactions, Deposits, CommitmentFees, WithdrawalRequests, Notifications, Beneficiaries, BillPayments, Cards, CashOutCodes, ATMs, ATMTransactions, ATMSessions, ATMCashEvents, Holds, CardTransactions, GatewayMessages, SanctionsEntries, ScreeningHits, ComplianceLog, TellerDrawers, TellerTransactions, Leaders, WhatsappSessions, PushSubscriptions, ...careersCollections, Adjustments, RiskFlags, ScheduledTransfers, LoanApplications, GlAccounts, JournalEntries],
+  // Menu groups appear in this order (stable within a group): the day-to-day banking work first, administration last.
+  collections: byMenuGroup([Admins, Media, Folders, Tags, Users, Applications, ApplicationDocuments, SupportRequests, OtpChallenges, Accounts, Transactions, Deposits, CommitmentFees, WithdrawalRequests, Notifications, Beneficiaries, BillPayments, Cards, CashOutCodes, ATMs, ATMTransactions, ATMSessions, ATMCashEvents, Holds, CardTransactions, GatewayMessages, SanctionsEntries, ScreeningHits, ComplianceLog, TellerDrawers, TellerTransactions, Leaders, WhatsappSessions, PushSubscriptions, ...careersCollections, Adjustments, RiskFlags, ScheduledTransfers, LoanApplications, GlAccounts, JournalEntries]),
   onInit: async payload => {
     // First: SQLite in WAL mode with a busy timeout, before anything writes.
     await prepareSqlite(payload, databaseUrl)

@@ -13,7 +13,9 @@ export const Admins: CollectionConfig = {
     update: ({ req }) => roleOf(req) === 'super-admin' ? true : req.user?.collection === 'admins' ? { id: { equals: req.user.id } } : false,
   },
   admin: {
+    group: 'Administration',
     useAsTitle: 'email',
+    defaultColumns: ['email', 'role', 'updatedAt'],
   },
   auth: true,
   fields: [

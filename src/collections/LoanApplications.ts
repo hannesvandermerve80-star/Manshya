@@ -11,7 +11,7 @@ import { addNotification, emailAlert, ownerId } from '../lib/alerts'
  */
 export const LoanApplications: CollectionConfig = {
   slug: 'loan-applications',
-  admin: { group: 'Banking operations', useAsTitle: 'reference', defaultColumns: ['reference', 'owner', 'amountKwacha', 'termMonths', 'status', 'createdAt'] },
+  admin: { group: 'Banking operations', useAsTitle: 'reference', defaultColumns: ['reference', 'owner', 'amount', 'termMonths', 'status', 'createdAt'] },
   access: { create: () => false, read: ownerOrStaff, update: hasRole('operations', 'compliance'), delete: () => false },
   hooks: {
     beforeChange: [async ({ data, originalDoc, req, context }) => {
@@ -68,7 +68,7 @@ export const LoanApplications: CollectionConfig = {
     { name: 'reference', type: 'text', unique: true, index: true, access: { create: noField, update: noField }, admin: { readOnly: true } },
     { name: 'owner', type: 'relationship', relationTo: 'users', required: true, index: true, access: { update: noField } },
     { name: 'account', type: 'relationship', relationTo: 'accounts', required: true, access: { update: noField } },
-    { name: 'amount', type: 'number', required: true, access: { update: noField }, admin: { description: 'Ngwee (100 ngwee = K1).' } },
+    { name: 'amount', label: 'Amount', type: 'number', required: true, access: { update: noField }, admin: { components: { Cell: '/components/admin/KwachaCell#KwachaCell' }, description: 'Ngwee (100 ngwee = K1).' } },
     { name: 'amountKwacha', type: 'text', virtual: true, admin: { readOnly: true }, hooks: { afterRead: [({ siblingData }) => (Number(siblingData?.amount ?? 0) / 100).toFixed(2)] } },
     { name: 'termMonths', type: 'number', required: true, min: 3, max: 60, access: { update: noField } },
     { name: 'purpose', type: 'select', required: true, options: ['business', 'education', 'home', 'vehicle', 'emergency', 'other'], access: { update: noField } },

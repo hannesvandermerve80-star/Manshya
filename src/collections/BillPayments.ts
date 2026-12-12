@@ -13,7 +13,7 @@ export const billCategories = ['electricity', 'water', 'internet', 'school-fees'
  */
 export const BillPayments: CollectionConfig = {
   slug: 'bill-payments',
-  admin: { group: 'Banking operations', useAsTitle: 'reference', defaultColumns: ['reference', 'category', 'biller', 'amountKwacha', 'status', 'createdAt'] },
+  admin: { group: 'Banking operations', useAsTitle: 'reference', defaultColumns: ['reference', 'category', 'biller', 'amount', 'status', 'createdAt'] },
   // Nobody edits a payment directly (admin panel or API): staff decide it on the staff queue (/staff/queue), where the
   // decision, the money and the reservation move together in one ledger transaction (src/lib/staff-decisions.ts).
   access: { create: () => false, read: ownerOrStaff, update: () => false, delete: () => false },
@@ -40,7 +40,7 @@ export const BillPayments: CollectionConfig = {
     { name: 'category', type: 'select', required: true, options: [...billCategories], access: { update: noField } },
     { name: 'biller', type: 'text', required: true, maxLength: 100, access: { update: noField } },
     { name: 'customerReference', type: 'text', required: true, maxLength: 80, access: { update: noField }, admin: { description: 'Meter number, account number, student number, phone number...' } },
-    { name: 'amount', type: 'number', required: true, access: { update: noField }, admin: { description: 'Ngwee (100 ngwee = K1).' } },
+    { name: 'amount', label: 'Amount', type: 'number', required: true, access: { update: noField }, admin: { components: { Cell: '/components/admin/KwachaCell#KwachaCell' }, description: 'Ngwee (100 ngwee = K1).' } },
     { name: 'amountKwacha', type: 'text', virtual: true, admin: { readOnly: true }, hooks: { afterRead: [({ siblingData }) => (Number(siblingData?.amount ?? 0) / 100).toFixed(2)] } },
     { name: 'status', type: 'select', defaultValue: 'pending', options: [{ label: 'Pending', value: 'pending' }, { label: 'Approved, waiting for a second person to pay', value: 'approved' }, 'paid', 'failed'], access: { create: noField, update: staffField }, admin: { position: 'sidebar' } },
     { name: 'staffNote', type: 'textarea', maxLength: 500, access: { update: staffField }, admin: { description: 'Visible to the customer. Required when marking failed.' } },
