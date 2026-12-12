@@ -31,8 +31,11 @@ export const ATMCashEvents: CollectionConfig = {
         const notes = { notes20: count(data.notes?.notes20), notes50: count(data.notes?.notes50), notes100: count(data.notes?.notes100) }
         if (data.kind !== 'count' && notes.notes20 + notes.notes50 + notes.notes100 === 0) throw new APIError('Enter the notes moved.', 400)
         if (String(data.reason ?? '').trim().length < 5) throw new APIError('Say what this is for (for example the cash-in-transit slip number).', 400)
-        await req.payload.findByID({ collection: 'atms', id: idOf(data.atm), req, depth: 0, overrideAccess: true }).catch(() => { throw new APIError('Choose the ATM.', 400) })
-        return { atm: idOf(data.atm), kind: data.kind, notes, reason: String(data.reason).trim(), reference: `ACE-${randomBytes(6).toString('hex').toUpperCase()}`, status: 'pending', requestedBy: req.user.id }
+        const atm = await req.payload.findByID({ collection: 'atms', id: idOf(data.atm), req, depth: 0, overrideAccess: true }).catch(() => { throw new APIError('Choose the ATM.', 400) })
+        // A count is bound to the cassettes as they stood when it was recorded: if any cash moves before approval, the
+        // count is stale and must be redone, so a later load is never mistaken for a shortage.
+        const before = data.kind === 'count' ? { notes20: atm.cash?.notes20 ?? 0, notes50: atm.cash?.notes50 ?? 0, notes100: atm.cash?.notes100 ?? 0 } : undefined
+        return { atm: idOf(data.atm), kind: data.kind, notes, reason: String(data.reason).trim(), reference: `ACE-${randomBytes(6).toString('hex').toUpperCase()}`, status: 'pending', requestedBy: req.user.id, before }
       }
       // The decision itself is saved by decideAtmCashEvent inside the ledger transaction; let that save through.
       if (context?.atmCashDecision === true) return data
@@ -71,7 +74,7 @@ export const ATMCashEvents: CollectionConfig = {
     { name: 'requestedBy', type: 'relationship', relationTo: 'admins', access: { create: noField, update: noField }, admin: { readOnly: true } },
     { name: 'decidedBy', type: 'relationship', relationTo: 'admins', access: { create: noField, update: noField }, admin: { readOnly: true } },
     { name: 'decidedAt', type: 'date', access: { create: noField, update: noField }, admin: { readOnly: true } },
-    { name: 'before', type: 'group', access: { create: noField, update: noField }, admin: { readOnly: true, description: 'Cassettes before the event.' }, fields: [
+    { name: 'before', type: 'group', access: { create: noField, update: noField }, admin: { readOnly: true, description: 'Cassettes before the event. For a count, the cassettes when it was recorded: approval is refused if they have changed since.' }, fields: [
       { name: 'notes20', type: 'number' }, { name: 'notes50', type: 'number' }, { name: 'notes100', type: 'number' },
     ] },
     { name: 'after', type: 'group', access: { create: noField, update: noField }, admin: { readOnly: true, description: 'Cassettes after the event.' }, fields: [

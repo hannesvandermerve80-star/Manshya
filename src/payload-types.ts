@@ -1409,7 +1409,7 @@ export interface AtmCashEvent {
   decidedBy?: (number | null) | Admin;
   decidedAt?: string | null;
   /**
-   * Cassettes before the event.
+   * Cassettes before the event. For a count, the cassettes when it was recorded: approval is refused if they have changed since.
    */
   before?: {
     notes20?: number | null;

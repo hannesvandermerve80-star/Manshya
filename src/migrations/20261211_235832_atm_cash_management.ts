@@ -121,6 +121,11 @@ export async function up({ db, payload, req }: MigrateUpArgs): Promise<void> {
 }
 
 export async function down({ db, payload, req }: MigrateDownArgs): Promise<void> {
+  // Cash events are audit records (who recorded and approved each cash movement, and the cassettes before and after).
+  // Their journals stay on the ledger, so dropping the events would leave journals without their approvals. Refuse,
+  // unless the installation has none.
+  const rows = await db.all<{ n: number }>(sql`SELECT COUNT(*) AS n FROM \`atm_cash_events\`;`)
+  if (Number(rows[0]?.n ?? 0) > 0) throw new Error(`Refusing to roll back: ${rows[0].n} ATM cash event(s) would be lost. Export and archive them with their journal references first.`)
   // First remove the locked-documents link to atm_cash_events (rebuild that table without the column), so the drops
   // below cannot hit a foreign key. The pragma is not relied on: SQLite ignores it inside a transaction.
   await db.run(sql`PRAGMA foreign_keys=OFF;`)
