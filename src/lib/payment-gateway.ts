@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 import { APIError, type Payload, type PayloadRequest } from 'payload'
 import { writeJournal, type GlCode } from './gl'
-import { inLedgerTransaction, isBankingLive, postGatewayEntry, postingReversed } from './ledger'
+import { inLedgerTransaction, isBankingLive, postGatewayEntry, reversedSoFar } from './ledger'
 
 /**
  * Payment gateway: money arriving from, and payout results reported by, external payment rails (EFT through the
@@ -16,7 +16,10 @@ import { inLedgerTransaction, isBankingLive, postGatewayEntry, postingReversed }
  * - credit for a known account:   debit 1030 / 1040 (rail), credit the customer's deposit account;
  * - credit with no usable account: debit 1030 / 1040, credit suspense 1900, for operations to allocate (an adjustment
  *   against suspense) or return through the provider;
- * - payout returned:              the paid withdrawal is reversed in full, once: debit 1030 / 1040, credit the customer.
+ * - payout returned:              the part of the paid withdrawal not already restored (staff may have corrected some or
+ *   all of it) is credited back: debit 1030 / 1040, credit the customer. If the account is no longer active (frozen,
+ *   closed), the returned money goes to suspense 1900 instead and the account keeps its restriction. The provider's
+ *   return is always recorded, even when nothing is left to credit.
  */
 
 export type Rail = 'eft' | 'mobile-money'
@@ -103,16 +106,29 @@ export async function receivePayoutResult(payload: Payload, input: PayoutResultI
     if (w.payoutStatus === 'returned') throw new APIError('This payout has already been returned.', 409)
     if (input.result === 'settled' && w.payoutStatus === 'settled') throw new APIError('This payout is already settled under another provider reference.', 409)
     const base = { reference, rail: input.rail, kind: 'payout-result' as const, providerReference: input.providerReference, fingerprint: print, amount: w.amount, account: idOf(w.account) as number, withdrawal: w.id, detail: input.reason, adapter: input.adapter }
-    let transaction: number | undefined
+    let transaction: number | undefined, journalReference: string | undefined, detail = input.reason
     if (input.result === 'returned') {
       const payoutRef = `WDR-${w.reference}`
-      // Once only, whatever corrected it before: a staff reversal of the same payout also counts.
-      if (await postingReversed(payload, req, payoutRef)) throw new APIError('This payout has already been reversed.', 409)
-      const tx = await postGatewayEntry(payload, req, { kind: 'return', accountId: idOf(w.account), amount: w.amount, contra: railAccount(input.rail), reference: `GW-RET-${input.rail}-${input.providerReference}`, relatedReference: payoutRef,
-        narrative: `Payout ${w.reference} returned by the ${input.rail === 'eft' ? 'bank' : 'mobile money provider'}${input.reason ? `: ${input.reason}` : ''}` })
-      transaction = tx.id as number
+      const so = await reversedSoFar(payload, req, payoutRef)
+      if (!so) throw new APIError('The payout posting for this request was not found.', 409)
+      const account = await payload.findByID({ collection: 'accounts', id: idOf(w.account), req: req as PayloadRequest, depth: 0, overrideAccess: true })
+      const what = `Payout ${w.reference} returned by the ${input.rail === 'eft' ? 'bank' : 'mobile money provider'}${input.reason ? `: ${input.reason}` : ''}`
+      if (so.remaining === 0) {
+        // Already restored in full by staff: record the provider's return, credit nothing more.
+        detail = `${input.reason ?? 'Returned'} (already credited back in full by staff)`.slice(0, 200)
+      } else if (account.status === 'active' || account.status === 'approved') {
+        const tx = await postGatewayEntry(payload, req, { kind: 'return', accountId: account.id, amount: so.remaining, contra: railAccount(input.rail), reference: `GW-RET-${input.rail}-${input.providerReference}`, relatedReference: payoutRef, narrative: what })
+        transaction = tx.id as number
+        if (so.remaining < w.amount) detail = `${input.reason ?? 'Returned'} (${so.remaining} ngwee credited; the rest was already corrected by staff)`.slice(0, 200)
+      } else {
+        // The account is frozen or closed: keep its restriction and hold the returned money in suspense for operations.
+        journalReference = `GW-RET-UNM-${input.rail}-${input.providerReference}`
+        await writeJournal(payload, req, { reference: journalReference, groupId: randomUUID(), source: 'gateway-return-restricted', narrative: `${what}: account ${account.accountNumber} is ${account.status}, held in suspense`,
+          lines: [{ code: railAccount(input.rail), side: 'debit', amount: so.remaining }, { code: '1900', side: 'credit', amount: so.remaining }] })
+        detail = `${input.reason ?? 'Returned'} (account ${account.status}: ${so.remaining} ngwee held in suspense)`.slice(0, 200)
+      }
     }
-    await payload.create({ collection: 'gateway-messages', req: req as PayloadRequest, depth: 0, overrideAccess: true, data: { ...base, status: input.result, transaction } })
+    await payload.create({ collection: 'gateway-messages', req: req as PayloadRequest, depth: 0, overrideAccess: true, data: { ...base, status: input.result, transaction, journalReference, detail } })
     await payload.update({ collection: 'withdrawal-requests', id: w.id, req: req as PayloadRequest, depth: 0, overrideAccess: true, context: { gateway: true }, data: { payoutStatus: input.result } })
     return { status: input.result, reference, repeated: false }
   })
@@ -190,9 +206,20 @@ export async function gatewayReport(payload: Payload, since: Date): Promise<Rail
     }
   }
   type Msg = { kind: string; status: string; amount: number; rail: Rail; transaction?: number | string | null; journalReference?: string | null; reference: string }
-  type Wd = { reference: string; amount: number; payoutMethod: string; payoutStatus?: string | null; updatedAt: string }
+  type Wd = { reference: string; amount: number; payoutMethod: string; payoutStatus?: string | null; paidAt: string }
   const messages = await all<Msg>('gateway-messages', { createdAt: { greater_than_equal: since.toISOString() } })
-  const payouts = await all<Wd>('withdrawal-requests', { and: [{ status: { equals: 'paid' } }, { updatedAt: { greater_than_equal: since.toISOString() } }] })
+  // Payouts are dated by their posting (when staff released the money), which never changes: editing a note on the
+  // request, or a late provider result, must not move a payout in or out of the period or the overdue list.
+  const payouts: Wd[] = []
+  for (let page = 1; ; page++) {
+    const res = await payload.find({ collection: 'transactions', overrideAccess: true, depth: 0, limit: 200, page, sort: 'id', select: { reference: true, createdAt: true }, where: { and: [{ type: { equals: 'withdrawal' } }, { reference: { like: 'WDR-' } }, { createdAt: { greater_than_equal: since.toISOString() } }] } })
+    const byTx = new Map(res.docs.map(t => [String(t.id), t.createdAt]))
+    if (byTx.size) {
+      const reqs = await payload.find({ collection: 'withdrawal-requests', overrideAccess: true, depth: 0, limit: 200, pagination: false, where: { and: [{ status: { equals: 'paid' } }, { transaction: { in: [...byTx.keys()] } }] } })
+      for (const w of reqs.docs) payouts.push({ reference: w.reference ?? '', amount: w.amount, payoutMethod: w.payoutMethod, payoutStatus: w.payoutStatus, paidAt: byTx.get(String(idOf(w.transaction))) ?? '' })
+    }
+    if (!res.hasNextPage) break
+  }
   const sum = <T extends { amount: number }>(xs: T[]) => ({ count: xs.length, total: xs.reduce((n, x) => n + (x.amount ?? 0), 0) })
   const stale = Date.now() - 2 * 86_400_000
   const reports: RailReport[] = []
@@ -203,11 +230,21 @@ export async function gatewayReport(payload: Payload, since: Date): Promise<Rail
     const released = payouts.filter(p => p.payoutMethod === railPayout[rail])
     const checks: RailReport['checks'] = []
     let missing = 0
-    for (const m of [...posted, ...returned]) {
+    for (const m of posted) {
       const tx = m.transaction ? await payload.findByID({ collection: 'transactions', id: m.transaction, overrideAccess: true, depth: 0, disableErrors: true }) : null
       if (!tx || tx.amount !== m.amount || tx.direction !== 'credit') missing++
     }
-    checks.push({ name: 'Every credit and return is on the ledger for the same amount', ok: missing === 0, detail: missing ? `${missing} message(s) without a matching posting` : `${posted.length + returned.length} checked` })
+    // A return credits the customer (up to the payout), holds the money in suspense (restricted account), or records
+    // that staff had already credited it back in full.
+    for (const m of returned) {
+      if (m.transaction) {
+        const tx = await payload.findByID({ collection: 'transactions', id: m.transaction, overrideAccess: true, depth: 0, disableErrors: true })
+        if (!tx || tx.amount > m.amount || tx.direction !== 'credit') missing++
+      } else if (m.journalReference) {
+        if ((await payload.count({ collection: 'journal-entries', overrideAccess: true, where: { reference: { equals: m.journalReference } } })).totalDocs !== 1) missing++
+      }
+    }
+    checks.push({ name: 'Every credit and return is on the ledger', ok: missing === 0, detail: missing ? `${missing} message(s) without a matching posting or suspense journal` : `${posted.length + returned.length} checked` })
     let noJournal = 0
     for (const m of unmatched) {
       const n = m.journalReference ? (await payload.count({ collection: 'journal-entries', overrideAccess: true, where: { reference: { equals: m.journalReference } } })).totalDocs : 0
@@ -216,7 +253,7 @@ export async function gatewayReport(payload: Payload, since: Date): Promise<Rail
     checks.push({ name: 'Every unmatched credit is held in suspense (1900)', ok: noJournal === 0, detail: noJournal ? `${noJournal} without a suspense journal` : `${unmatched.length} checked` })
     reports.push({
       rail, creditsPosted: sum(posted), creditsUnmatched: sum(unmatched), payoutsReleased: sum(released), payoutsSettled: sum(settled), payoutsReturned: sum(returned),
-      awaitingResult: released.filter(p => !p.payoutStatus && new Date(p.updatedAt).getTime() < stale).map(p => ({ reference: p.reference, amount: p.amount, paidAt: p.updatedAt })),
+      awaitingResult: released.filter(p => !p.payoutStatus && new Date(p.paidAt).getTime() < stale).map(p => ({ reference: p.reference, amount: p.amount, paidAt: p.paidAt })),
       checks,
     })
   }
