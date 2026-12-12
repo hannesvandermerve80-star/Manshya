@@ -1819,6 +1819,95 @@ await check('the general ledger cut-over runs once only', async () => {
     await createHeldRequest(payload, { collection: 'withdrawal-requests', accountId: ja.id as number, amount: just, reference: `STRW-${run}`, data: { owner: jo.id, payoutMethod: 'bank-account', payoutDetails: 'Test 000111' } })
     assert.equal((await payload.find({ collection: 'risk-flags', overrideAccess: true, where: { and: [{ account: { equals: ja.id } }, { rule: { equals: 'structuring' } }] } })).docs.length, 1)
   })
+  await check('non-Latin names are matched (Cyrillic, Chinese)', async () => {
+    assert.equal(comp.namesMatch('Иван Петров', 'Петров Иван'), true)
+    assert.equal(comp.namesMatch('李明', '李明'), true)
+    assert.equal(comp.namesMatch('Иван Петров', 'Иван Сидоров'), false)
+  })
+  await check('the outflow check screens live: a list entry that skipped screening still blocks, and opens a match', async () => {
+    const ola = await mkUser('live-screen')
+    await payload.update({ collection: 'users', id: ola.id, overrideAccess: true, data: { name: 'Bwalya Zulu Test' } as never })
+    const oa = await mkAccount(ola.id as number, 906)
+    await dep(payload, undefined, { accountId: oa.id, amount: 50_000, method: 'cash', externalReference: `LIVE-${run}` })
+    // Inserted directly, as if the entry's screening hook had failed: no match exists yet.
+    const { sql } = await import('@payloadcms/db-sqlite')
+    await (payload.db as unknown as { drizzle: { run: (q: unknown) => Promise<unknown> } }).drizzle.run(sql`INSERT INTO sanctions_entries (name, list_source, active, updated_at, created_at) VALUES ('Zulu Bwalya', 'Test list ref 002', 1, ${new Date().toISOString()}, ${new Date().toISOString()})`)
+    assert.equal((await payload.find({ collection: 'screening-hits', overrideAccess: true, where: { user: { equals: ola.id } } })).docs.length, 0)
+    await denied(send(oa, ia, 1_000, ola.id))
+    // The match is recorded right after the refused transaction ends.
+    let hits = 0
+    for (let i = 0; i < 40 && hits === 0; i++) { await new Promise(r => setTimeout(r, 50)); hits = (await payload.find({ collection: 'screening-hits', overrideAccess: true, where: { and: [{ user: { equals: ola.id } }, { status: { equals: 'open' } }] } })).docs.length }
+    assert.equal(hits, 1)
+    await denied(send(oa, ia, 1_000, ola.id))
+  })
+  await check('a confirmed match keeps blocking; a decided note cannot be changed; two officers cannot both decide', async () => {
+    const pat = await mkUser('confirmed-hit')
+    await payload.update({ collection: 'users', id: pat.id, overrideAccess: true, data: { name: 'Chanda Test Mwila' } as never })
+    const pa = await mkAccount(pat.id as number, 907)
+    await dep(payload, undefined, { accountId: pa.id, amount: 50_000, method: 'cash', externalReference: `CONF-${run}` })
+    await payload.create({ collection: 'sanctions-entries', ...asOfficer(), data: { name: 'Mwila Chanda', listSource: 'Test list ref 003' } as never })
+    const hit = (await payload.find({ collection: 'screening-hits', overrideAccess: true, where: { user: { equals: pat.id } } })).docs[0]
+    const raced = await Promise.allSettled([
+      payload.update({ collection: 'screening-hits', id: hit.id, ...asOfficer(), data: { status: 'confirmed', decisionNote: 'Date of birth and NRC match the listing.' } as never }),
+      payload.update({ collection: 'screening-hits', id: hit.id, ...as({ ...officer2, collection: 'admins' }), data: { status: 'cleared', decisionNote: 'Looks like a different person to me.' } as never }),
+    ])
+    assert.equal(raced.filter(r => r.status === 'fulfilled').length, 1, 'exactly one decision wins')
+    assert.equal((await payload.find({ collection: 'compliance-log', overrideAccess: true, where: { and: [{ kind: { equals: 'hit-decision' } }, { user: { equals: pat.id } }] } })).docs.length, 1, 'one decision event')
+    const decided = await payload.findByID({ collection: 'screening-hits', id: hit.id, overrideAccess: true, depth: 0 })
+    await denied(payload.update({ collection: 'screening-hits', id: hit.id, ...asOfficer(), data: { decisionNote: '' } as never }))
+    if (decided.status === 'confirmed') await denied(send(pa, ia, 1_000, pat.id))
+  })
+  await check('changing a listed name or alias reopens a match that was cleared against the old name', async () => {
+    const quinn = await mkUser('alias-change')
+    await payload.update({ collection: 'users', id: quinn.id, overrideAccess: true, data: { name: 'Mulenga Test Phiri' } as never })
+    const entry = await payload.create({ collection: 'sanctions-entries', ...asOfficer(), data: { name: 'Phiri Mulenga', listSource: 'Test list ref 004' } as never })
+    const first = (await payload.find({ collection: 'screening-hits', overrideAccess: true, where: { user: { equals: quinn.id } } })).docs[0]
+    await payload.update({ collection: 'screening-hits', id: first.id, ...asOfficer(), data: { status: 'cleared', decisionNote: 'Different person: checked date of birth.' } as never })
+    await payload.update({ collection: 'sanctions-entries', id: entry.id, ...asOfficer(), data: { aliases: 'Mulenga T. Phiri' } as never })
+    assert.equal((await payload.find({ collection: 'screening-hits', overrideAccess: true, where: { and: [{ user: { equals: quinn.id } }, { status: { equals: 'open' } }] } })).docs.length, 0, 'the same listed name is still covered by the clearance')
+    await payload.update({ collection: 'sanctions-entries', id: entry.id, ...asOfficer(), data: { name: 'Test Phiri Mulenga' } as never })
+    assert.equal((await payload.find({ collection: 'screening-hits', overrideAccess: true, where: { and: [{ user: { equals: quinn.id } }, { status: { equals: 'open' } }] } })).docs.length, 1, 'a changed listed name is a new match')
+    const srcOnly = await payload.update({ collection: 'sanctions-entries', id: entry.id, ...asOfficer(), data: { listSource: 'Test list ref 004-b' } as never })
+    assert.ok(srcOnly)
+    assert.ok((await payload.find({ collection: 'compliance-log', overrideAccess: true, where: { and: [{ kind: { equals: 'list-change' } }, { detail: { like: 'source reference only' } }] } })).docs.length >= 1, 'a source-reference change is logged')
+  })
+  await check('money leaving later is checked again: a request queued before a match, and a cash payout, are refused', async () => {
+    const rae = await mkUser('queued-before-hit')
+    const ra = await mkAccount(rae.id as number, 908)
+    await dep(payload, undefined, { accountId: ra.id, amount: 50_000, method: 'cash', externalReference: `QUEUE-${run}` })
+    const w = await createHeldRequest(payload, { collection: 'withdrawal-requests', accountId: ra.id as number, amount: 2_000, reference: `QW-${run}`, data: { owner: rae.id, payoutMethod: 'bank-account', payoutDetails: 'Test 000111' } })
+    await payload.update({ collection: 'withdrawal-requests', id: w.id, ...asOps1(), data: { status: 'approved' } as never })
+    await payload.update({ collection: 'users', id: rae.id, overrideAccess: true, data: { name: 'Lungu Test Banda' } as never })
+    await payload.create({ collection: 'sanctions-entries', ...asOfficer(), data: { name: 'Banda Lungu', listSource: 'Test list ref 005' } as never })
+    const bal = await balance(ra.id as number)
+    await denied(payload.update({ collection: 'withdrawal-requests', id: w.id, ...asOps2(), data: { status: 'paid' } as never }))
+    await denied(postWithdrawal(payload, undefined, { accountId: ra.id, amount: 1_000, reference: `QC-${run}`, payout: 'cash' }))
+    assert.equal(await balance(ra.id as number), bal)
+  })
+  await check('three card authorisations just under the threshold raise a structuring flag', async () => {
+    const large = riskLimitsTest()
+    const sam = await mkUser('card-structurer')
+    const sa = await mkAccount(sam.id as number, 909)
+    await dep(payload, undefined, { accountId: sa.id, amount: large * 4, method: 'cash', externalReference: `CSTR-${run}` })
+    await payload.update({ collection: 'users', id: sam.id, overrideAccess: true, data: { kycLevel: 'enhanced' } as never })
+    const card = await payload.create({ collection: 'cards', overrideAccess: true, data: { reference: `CRDSTR${run}`, owner: sam.id, account: sa.id, status: 'active', processorRef: `tok_str_${run}`, last4: '3333', expiry: '12/30', dailyLimit: large * 10 } as never })
+    for (let i = 1; i <= 3; i++) {
+      const r = await authorizeCardPayment(payload, { networkReference: `STR-NET-${run}-${i}`, cardToken: card.processorRef!, amount: large - 100, currency: 'ZMW', merchant: { name: 'Shop', country: 'ZM' }, channel: 'pos', adapter: 'test' })
+      assert.equal(r.approved, true, `authorisation ${i}: ${r.code}`)
+    }
+    assert.equal((await payload.find({ collection: 'risk-flags', overrideAccess: true, where: { and: [{ account: { equals: sa.id } }, { rule: { equals: 'structuring' } }] } })).docs.length, 1)
+  })
+  await check('the export uses whole Lusaka days and the requested dates in its name', async () => {
+    const { exportRange } = await import('../../src/lib/compliance-export')
+    const late = exportRange(null, null, new Date('2026-12-12T22:30:00Z'))!
+    assert.equal(late.toDay, '2026-12-13', 'at 00:30 in Lusaka the default ends today, Lusaka time')
+    const asked = exportRange('2026-12-01', '2026-12-12')!
+    assert.equal(`${asked.fromDay}-to-${asked.toDay}`, '2026-12-01-to-2026-12-12')
+    assert.equal(asked.start.toISOString(), '2026-11-30T22:00:00.000Z'); assert.equal(asked.end.toISOString(), '2026-12-12T22:00:00.000Z')
+    assert.equal(exportRange('2025-01-01', '2026-12-12'), null)
+    await denied(complianceCsv(payload, asked.start, asked.end, { ...ops1, collection: 'admins' }))
+    assert.match(await complianceCsv(payload, new Date(Date.now() - 86_400_000), new Date(Date.now() + 86_400_000), { ...officer, collection: 'admins' }), /compliance-log/)
+  })
   await check('the compliance log cannot be written or edited by anyone, and only compliance reads it', async () => {
     const one = (await payload.find({ collection: 'compliance-log', overrideAccess: true, limit: 1 })).docs[0]
     await denied(payload.create({ collection: 'compliance-log', ...asOfficer(), data: { kind: 'kyc-level', detail: 'forged' } as never }))

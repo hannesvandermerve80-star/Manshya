@@ -274,9 +274,15 @@ export async function postDeposit(payload: Payload, req: Partial<PayloadRequest>
 export async function postWithdrawal(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; reference: string; payout: string; cassette?: CassetteChange; holdId?: number | string | null; then?: (entry: Awaited<ReturnType<typeof post>>, req: Partial<PayloadRequest>) => Promise<unknown> }) {
   requireBankingLive()
   requirePayoutsOpen()
-  return inLedgerTransaction(payload, req, async request => { const entry = await post(payload, request, {
+  return inLedgerTransaction(payload, req, async request => {
+    const captureHold = await capturableHold(payload, request, input.holdId, input.accountId, input.amount)
+    // The customer's current compliance position applies when money leaves (staff payouts, cash codes, ATM cash), not
+    // only when it was requested: an open sanctions match or a lowered KYC level since then stops the payout. The
+    // request's own reservation is not counted twice.
+    await payoutAllowed(payload, request, input.accountId, input.amount, captureHold)
+    const entry = await post(payload, request, {
     accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'withdrawal', contra: settlementAccountFor(input.payout), cassette: input.cassette,
-    captureHold: await capturableHold(payload, request, input.holdId, input.accountId, input.amount),
+    captureHold,
     narrative: `Withdrawal ${input.reference} to ${input.payout}`, groupId: randomUUID(), reference: `WDR-${input.reference}`,
   })
     // The machine's own record of the operation commits with the money, so a count can always see an open payout.
@@ -290,9 +296,11 @@ export async function postPayment(payload: Payload, req: Partial<PayloadRequest>
   requireBankingLive()
   requirePayoutsOpen()
   return inLedgerTransaction(payload, req, async request => {
+    const captureHold = await capturableHold(payload, request, input.holdId, input.accountId, input.amount)
+    await payoutAllowed(payload, request, input.accountId, input.amount, captureHold)
     const entry = await post(payload, request, {
       accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'payment', contra: '1030', narrative: input.narrative, groupId: randomUUID(), reference: `PAY-${input.reference}`,
-      captureHold: await capturableHold(payload, request, input.holdId, input.accountId, input.amount),
+      captureHold,
     })
     if (input.then) await input.then(entry, request)
     return entry
@@ -313,6 +321,12 @@ async function capturableHold(payload: Payload, req: Partial<PayloadRequest>, ho
   if (hold.amount < amount) return undefined
   const holdAccount = typeof hold.account === 'object' ? hold.account.id : hold.account
   return String(holdAccount) === String(accountId) ? hold.id : undefined
+}
+
+/** Compliance at payout: the account owner's KYC limits and screening, excluding the reservation being spent. */
+async function payoutAllowed(payload: Payload, req: Partial<PayloadRequest>, accountId: number | string, amount: number, capturedHold: number | string | undefined) {
+  const account = await payload.findByID({ collection: 'accounts', id: accountId, req: req as PayloadRequest, depth: 0, overrideAccess: true })
+  await requireOutflowAllowed(payload, req, typeof account.owner === 'object' ? account.owner.id : account.owner, amount, capturedHold)
 }
 
 /** How long a customer's withdrawal or bill payment request keeps its funds reserved while it waits for staff. */

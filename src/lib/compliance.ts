@@ -30,12 +30,12 @@ const outflowTypes = ['transfer-out', 'withdrawal', 'payment', 'card-purchase'] 
  * for outflows started today (card authorisations, withdrawal requests, bill payments). A held amount that is later
  * posted is counted once: the hold closes when it is captured.
  */
-export async function outflowToday(payload: Payload, req: Partial<PayloadRequest> | undefined, ownerId: number | string) {
+export async function outflowToday(payload: Payload, req: Partial<PayloadRequest> | undefined, ownerId: number | string, excludeHoldId?: number | string) {
   const since = startOfLusakaDay()
   let total = 0
   for (const [collection, where] of [
     ['transactions', { and: [{ owner: { equals: ownerId } }, { direction: { equals: 'debit' } }, { type: { in: [...outflowTypes] } }, { createdAt: { greater_than_equal: since } }] }],
-    ['holds', { and: [{ owner: { equals: ownerId } }, { status: { equals: 'active' } }, { createdAt: { greater_than_equal: since } }] }],
+    ['holds', { and: [{ owner: { equals: ownerId } }, { status: { equals: 'active' } }, { createdAt: { greater_than_equal: since } }, ...(excludeHoldId !== undefined ? [{ id: { not_equals: excludeHoldId } }] : [])] }],
   ] as const) {
     for (let page = 1; ; page++) {
       const res = await payload.find({ collection, req: req as PayloadRequest, depth: 0, limit: 200, page, sort: 'id', overrideAccess: true, select: { amount: true }, where: where as never })
@@ -52,20 +52,29 @@ export type OutflowRefusal = { code: 'kyc_per_transaction' | 'kyc_daily' | 'comp
  * Whether the customer may move this amount out now. Returns the reason it may not, or null. Call inside the ledger
  * transaction that moves or reserves the money, so two outflows cannot both pass the daily check on the same headroom.
  */
-export async function outflowRefusal(payload: Payload, req: Partial<PayloadRequest> | undefined, ownerId: number | string, amount: number): Promise<OutflowRefusal | null> {
+export async function outflowRefusal(payload: Payload, req: Partial<PayloadRequest> | undefined, ownerId: number | string, amount: number, excludeHoldId?: number | string): Promise<OutflowRefusal | null> {
   const user = await payload.findByID({ collection: 'users', id: ownerId, req: req as PayloadRequest, depth: 0, overrideAccess: true })
-  const openHits = await payload.count({ collection: 'screening-hits', req: req as PayloadRequest, overrideAccess: true, where: { and: [{ user: { equals: ownerId } }, { status: { equals: 'open' } }] } })
-  if (openHits.totalDocs > 0) return { code: 'compliance_review', message: 'Payments out of your account are on hold while we complete a routine compliance check. Please contact us.' }
+  // An open match blocks outflows, and so does a confirmed one (until compliance freezes the accounts, the block stays).
+  // The customer is also screened live against the active list here, so a screening that failed part-way (a name
+  // change, a list change) can never leave a listed customer unblocked: a new match opens a hit and blocks.
+  const blocking = await payload.count({ collection: 'screening-hits', req: req as PayloadRequest, overrideAccess: true, where: { and: [{ user: { equals: ownerId } }, { status: { in: ['open', 'confirmed'] } }] } })
+  if (blocking.totalDocs > 0) return { code: 'compliance_review', message: 'Payments out of your account are on hold while we complete a routine compliance check. Please contact us.' }
+  if ((await screenCustomer(payload, req, ownerId)) > 0) {
+    // The match opened here is part of the caller's transaction, which a refused payment rolls back. Record it again
+    // once that transaction has ended (under the ledger lock), so compliance always sees it; recording is idempotent.
+    setImmediate(() => { void import('./ledger').then(({ inLedgerTransaction }) => inLedgerTransaction(payload, undefined, tx => screenCustomer(payload, tx, ownerId))).catch(error => console.error('[screening] recording a live match failed:', error instanceof Error ? error.message : error)) })
+    return { code: 'compliance_review', message: 'Payments out of your account are on hold while we complete a routine compliance check. Please contact us.' }
+  }
   const level = (kycLevels as readonly string[]).includes(String(user.kycLevel)) ? user.kycLevel as KycLevel : 'basic'
   const limit = kycLimits(level)
   if (amount > limit.perTransaction) return { code: 'kyc_per_transaction', message: `This is more than your verification level allows in one payment (K${(limit.perTransaction / 100).toLocaleString('en-ZM')}). Contact us to upgrade your verification.` }
-  if (await outflowToday(payload, req, ownerId) + amount > limit.daily) return { code: 'kyc_daily', message: `This would take you over your daily limit for your verification level (K${(limit.daily / 100).toLocaleString('en-ZM')}). Contact us to upgrade your verification.` }
+  if (await outflowToday(payload, req, ownerId, excludeHoldId) + amount > limit.daily) return { code: 'kyc_daily', message: `This would take you over your daily limit for your verification level (K${(limit.daily / 100).toLocaleString('en-ZM')}). Contact us to upgrade your verification.` }
   return null
 }
 
 /** Refuse (403) an outflow the customer's KYC level or an open compliance check does not allow. */
-export async function requireOutflowAllowed(payload: Payload, req: Partial<PayloadRequest> | undefined, ownerId: number | string, amount: number) {
-  const refusal = await outflowRefusal(payload, req, ownerId, amount)
+export async function requireOutflowAllowed(payload: Payload, req: Partial<PayloadRequest> | undefined, ownerId: number | string, amount: number, excludeHoldId?: number | string) {
+  const refusal = await outflowRefusal(payload, req, ownerId, amount, excludeHoldId)
   if (refusal) throw new APIError(refusal.message, 403)
 }
 
@@ -88,7 +97,8 @@ export async function looksLikeStructuring(payload: Payload, req: Partial<Payloa
 // ---- Sanctions screening ----
 
 /** Lower case, accents removed, punctuation dropped, split into words. */
-export const nameTokens = (name: string) => name.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(t => t.length > 1)
+// Letters and digits of any script are kept (Cyrillic, Chinese, Arabic...); accents and other combining marks are dropped.
+export const nameTokens = (name: string) => name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(t => t.length > 1 || /[^\p{Script=Latin}\p{N}]/u.test(t))
 
 /**
  * A listed name matches when every word of it appears in the customer's name (in any order). Single-word listed names
@@ -136,8 +146,9 @@ export async function screenAllAgainst(payload: Payload, req: Partial<PayloadReq
 }
 
 async function openHit(payload: Payload, req: Partial<PayloadRequest> | undefined, userId: number | string, entryId: number | string, customerName: string, listedName: string) {
-  // One open or confirmed hit per customer and entry; a cleared one is reopened only if the name changes (a new hit).
-  const prior = await payload.find({ collection: 'screening-hits', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { and: [{ user: { equals: userId } }, { entry: { equals: entryId } }, { or: [{ status: { in: ['open', 'confirmed'] } }, { and: [{ status: { equals: 'cleared' } }, { screenedName: { equals: customerName } }] }] }] } })
+  // One open or confirmed hit per customer and entry. A clearance covers only what was reviewed: the same customer name
+  // against the same listed name. A changed customer name or a changed listed name or alias is a new match.
+  const prior = await payload.find({ collection: 'screening-hits', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { and: [{ user: { equals: userId } }, { entry: { equals: entryId } }, { or: [{ status: { in: ['open', 'confirmed'] } }, { and: [{ status: { equals: 'cleared' } }, { screenedName: { equals: customerName } }, { listedName: { equals: listedName } }] }] }] } })
   if (prior.docs.length) return 0
   await payload.create({ collection: 'screening-hits', req: req as PayloadRequest, depth: 0, overrideAccess: true, data: { user: userId as number, entry: entryId as number, screenedName: customerName, listedName, status: 'open' } })
   await logCompliance(payload, req, { kind: 'screening-hit', user: userId, detail: `Possible sanctions match: "${customerName}" against "${listedName}"` })
