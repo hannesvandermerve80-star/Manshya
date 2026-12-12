@@ -1211,6 +1211,9 @@ await check('the general ledger cut-over runs once only', async () => {
     const h = (ts: number, sig: string) => new Headers({ 'x-card-timestamp': String(ts), 'x-card-signature': sig })
     const prev = { ...process.env }
     try {
+      // The suite also runs with NODE_ENV=production (CI builds the base database that way); the adapter is refused
+      // there by design, so the signing checks run as in development and production is checked explicitly below.
+      ;(process.env as Record<string, string>).NODE_ENV = 'test'
       delete process.env.CARD_NETWORK_WEBHOOK_SECRET
       assert.equal(mockAdapter.parse('reverse', body, h(now, 'a'.repeat(64))).ok, false)
       process.env.CARD_NETWORK_WEBHOOK_SECRET = 's'.repeat(40)
