@@ -1,6 +1,6 @@
 import { APIError, type CollectionConfig } from 'payload'
 import { hasRole, hasRoleField, noField } from './banking-access'
-import { notesFromJournal, returnNotes } from '../lib/atm'
+import { notesFromJournal } from '../lib/atm'
 import { cashAccountOfPosting, postAdjustment } from '../lib/ledger'
 import { addNotification, ownerId } from '../lib/alerts'
 import { formatMoney } from '../lib/money'
@@ -24,8 +24,12 @@ export const ATMTransactions: CollectionConfig = {
       const account = typeof originalDoc.account === 'object' ? originalDoc.account.id : originalDoc.account
       const terminal = typeof originalDoc.terminal === 'object' ? originalDoc.terminal.id : originalDoc.terminal
       if (originalDoc.type === 'deposit' || originalDoc.type === 'transfer') throw new APIError('Only cash payouts can be reversed here.', 409)
-      await postAdjustment(req.payload, req, { accountId: account, kind: 'reversal', direction: 'credit', contra: await cashAccountOfPosting(req.payload, req, originalDoc.ledgerReference), amount: originalDoc.amount, reason: `ATM cash was not paid out (${originalDoc.reference})`, relatedReference: originalDoc.ledgerReference ?? undefined })
-      await returnNotes(req.payload, terminal, notesFromJournal(originalDoc.notes), req)
+      // Since the ATM cash cut-over a payout came out of cash in ATMs (1020): the notes go back with the money. An older
+      // payout has no ATM cash line to unwind, so the notes stay as recorded and the next cassette count corrects them.
+      const contra = await cashAccountOfPosting(req.payload, req, originalDoc.ledgerReference)
+      const plan = notesFromJournal(originalDoc.notes)
+      const cassette = contra === '1020' ? { atmId: terminal, notes: { 20: plan[20] ?? 0, 50: plan[50] ?? 0, 100: plan[100] ?? 0 }, direction: 'add' as const } : undefined
+      await postAdjustment(req.payload, req, { accountId: account, kind: 'reversal', direction: 'credit', contra, cassette, amount: originalDoc.amount, reason: `ATM cash was not paid out (${originalDoc.reference})`, relatedReference: originalDoc.ledgerReference ?? undefined })
       const acc = await req.payload.findByID({ collection: 'accounts', id: account, depth: 0, overrideAccess: true, req })
       await addNotification(req.payload, req, ownerId(acc.owner), 'ATM withdrawal returned', `${formatMoney(originalDoc.amount)} from ATM withdrawal ${originalDoc.reference} has been returned to account ${acc.accountNumber}, because the machine did not pay out the cash.`, 'money')
       data.status = 'reversed'

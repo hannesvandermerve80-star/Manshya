@@ -3,7 +3,7 @@ import { APIError, type Payload, type PayloadRequest } from 'payload'
 import { formatMoney, isValidAccountNumber, luhnCheckDigit, maskName } from './money'
 import { addNotification, ownerId as idOf } from './alerts'
 import { inSqliteTransaction } from './db-transactions'
-import { compareAndSetBalance, depositAccountFor, ensureChart, settlementAccountFor, writeJournal, type GlCode, type JournalLine } from './gl'
+import { cassetteValueNgwee, compareAndSetBalance, depositAccountFor, ensureChart, settlementAccountFor, trialBalance, writeJournal, type GlCode, type JournalLine } from './gl'
 export { cashAccountOfPosting } from './gl'
 export { maskName }
 
@@ -83,7 +83,30 @@ type Entry = {
   contra: GlCode
   /** Further balanced lines for the same journal (for example loan interest). Must net to zero on their own. */
   extraLines?: JournalLine[]
+  /** Notes added to or taken from an ATM cassette, in the same database transaction as the posting. */
+  cassette?: CassetteChange
 }
+
+/** Notes moved in or out of one ATM's cassettes, by denomination (K20, K50, K100). */
+export type CassetteChange = { atmId: number | string; notes: Partial<Record<20 | 50 | 100, number>>; direction: 'add' | 'remove' }
+
+/**
+ * Apply a cassette change. Call only inside a ledger transaction: the notes and the money move together or not at
+ * all, so the ATM cash account always equals the notes in the cassettes. Refuses to take notes the machine lacks.
+ */
+export async function applyCassette(payload: Payload, req: Partial<PayloadRequest>, change: CassetteChange) {
+  const atm = await payload.findByID({ collection: 'atms', id: change.atmId, req, depth: 0, overrideAccess: true })
+  const next: Record<'notes20' | 'notes50' | 'notes100', number> = { notes20: atm.cash?.notes20 ?? 0, notes50: atm.cash?.notes50 ?? 0, notes100: atm.cash?.notes100 ?? 0 }
+  for (const d of [20, 50, 100] as const) {
+    const n = change.notes[d] ?? 0
+    if (!Number.isSafeInteger(n) || n < 0) throw new APIError('The note count is not valid.', 400)
+    next[`notes${d}`] += change.direction === 'add' ? n : -n
+    if (next[`notes${d}`] < 0) throw new APIError('This machine does not hold those notes right now. Try a different amount.', 409)
+  }
+  await payload.update({ collection: 'atms', id: change.atmId, req, depth: 0, overrideAccess: true, context: { cassette: true }, data: { cash: next } })
+  return next
+}
+const notesValueNgwee = (notes: CassetteChange['notes']) => ((notes[20] ?? 0) * 20 + (notes[50] ?? 0) * 50 + (notes[100] ?? 0) * 100) * 100
 
 async function post(payload: Payload, req: Partial<PayloadRequest>, entry: Entry) {
   const account = await payload.findByID({ collection: 'accounts', id: entry.accountId, req, depth: 0, overrideAccess: true })
@@ -104,6 +127,11 @@ async function post(payload: Payload, req: Partial<PayloadRequest>, entry: Entry
   const owner = typeof account.owner === 'object' ? account.owner.id : account.owner
   const customerSide: JournalLine = { code: depositAccountFor(account.type), side: entry.direction, amount: entry.amount, customerAccount: account.id }
   const contraSide: JournalLine = { code: entry.contra, side: entry.direction === 'credit' ? 'debit' : 'credit', amount: entry.amount }
+  // Cash in ATMs (1020) moves only with the notes: the cassettes and the account change together, by the same value.
+  const atmNet = [contraSide, ...(entry.extraLines ?? [])].filter(l => l.code === '1020').reduce((n, l) => n + (l.side === 'debit' ? l.amount : -l.amount), 0)
+  const cassetteNet = entry.cassette ? (entry.cassette.direction === 'add' ? 1 : -1) * notesValueNgwee(entry.cassette.notes) : 0
+  if (atmNet !== cassetteNet) throw new APIError(entry.cassette ? 'The notes do not add up to the amount.' : 'Cash in ATMs can only change together with the notes in a cassette.', entry.cassette ? 400 : 500)
+  if (entry.cassette) await applyCassette(payload, req, entry.cassette)
   return payload.create({
     collection: 'transactions', req, depth: 0, overrideAccess: true, context: { ledger: true },
     data: {
@@ -151,20 +179,20 @@ export async function inLedgerTransaction<T>(payload: Payload, existing: Partial
 }
 
 /** Staff-confirmed money received from outside (bank transfer, mobile money, cash). */
-export async function postDeposit(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; method: string; externalReference: string }) {
+export async function postDeposit(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; method: string; externalReference: string; cassette?: CassetteChange }) {
   requireBankingLive()
   return inLedgerTransaction(payload, req, request => post(payload, request, {
-    accountId: input.accountId, direction: 'credit', amount: input.amount, type: 'deposit', allowApproved: true, contra: settlementAccountFor(input.method),
+    accountId: input.accountId, direction: 'credit', amount: input.amount, type: 'deposit', allowApproved: true, contra: settlementAccountFor(input.method), cassette: input.cassette,
     narrative: `Deposit (${input.method.replace('-', ' ')}) ref ${input.externalReference}`, groupId: randomUUID(), reference: `DEP-${input.externalReference}`,
   }))
 }
 
 /** Staff-paid withdrawal. The debit is only posted when staff mark the request as paid. */
-export async function postWithdrawal(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; reference: string; payout: string }) {
+export async function postWithdrawal(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; reference: string; payout: string; cassette?: CassetteChange }) {
   requireBankingLive()
   requirePayoutsOpen()
   return inLedgerTransaction(payload, req, request => post(payload, request, {
-    accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'withdrawal', contra: settlementAccountFor(input.payout),
+    accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'withdrawal', contra: settlementAccountFor(input.payout), cassette: input.cassette,
     narrative: `Withdrawal ${input.reference} to ${input.payout}`, groupId: randomUUID(), reference: `WDR-${input.reference}`,
   }))
 }
@@ -177,7 +205,7 @@ export async function postPayment(payload: Payload, req: Partial<PayloadRequest>
 }
 
 /** Bank charges, refunds, reversals and corrections posted by staff. Always a new entry; history is never edited. */
-export async function postAdjustment(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; kind: 'fee' | 'refund' | 'reversal' | 'adjustment'; direction: 'credit' | 'debit'; amount: number; reason: string; relatedReference?: string; contra?: GlCode }) {
+export async function postAdjustment(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; kind: 'fee' | 'refund' | 'reversal' | 'adjustment'; direction: 'credit' | 'debit'; amount: number; reason: string; relatedReference?: string; contra?: GlCode; cassette?: CassetteChange }) {
   requireBankingLive()
   return inLedgerTransaction(payload, req, async request => {
     // Fees and fee refunds go to fee income; other reversals and corrections go to suspense unless the caller knows the source.
@@ -209,7 +237,7 @@ export async function postAdjustment(payload: Payload, req: Partial<PayloadReque
       if (mirror) { contra = mirror.contra; extraLines = mirror.extraLines }
     }
     return post(payload, request, {
-      accountId: input.accountId, direction: input.direction, amount: input.amount, type: input.kind, relatedReference: input.relatedReference, contra, extraLines,
+      accountId: input.accountId, direction: input.direction, amount: input.amount, type: input.kind, relatedReference: input.relatedReference, contra, extraLines, cassette: input.cassette,
       narrative: `${input.kind[0].toUpperCase()}${input.kind.slice(1)}: ${input.reason}`, groupId: randomUUID(), reference: `ADJ-${randomUUID()}`,
     })
   })
@@ -431,5 +459,73 @@ export async function ensureGeneralLedger(payload: Payload) {
     await writeJournal(payload, req, { reference: 'GL-CUTOVER', groupId: 'gl-cutover', source: 'cut-over', narrative: `General ledger cut-over: ${opened} opening journals`,
       lines: [{ code: '1990', side: 'debit', amount: 1 }, { code: '1990', side: 'credit', amount: 1 }] })
     payload.logger.info(`[gl] cut-over complete: ${opened} opening journals`)
+  })
+}
+
+
+export type AtmCashKind = 'load' | 'unload' | 'count'
+export type AtmCashResult = { before: { notes20: number; notes50: number; notes100: number }; after: { notes20: number; notes50: number; notes100: number }; differenceNgwee: number; journalReference: string | null }
+/**
+ * Move or count cash in an ATM: load (vault 1010 to ATM 1020), unload (ATM to vault) or count (set the cassettes to
+ * what was physically counted; a shortage or overage goes to ATM cash differences 1960 for investigation). The
+ * cassettes and the journal change in one database transaction. Safe to retry: a reference already journalled is
+ * not posted twice. The ATM must be out of service (maintenance or commissioning) so it cannot pay out meanwhile.
+ */
+export async function postAtmCashEvent(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { reference: string; atmId: number | string; kind: AtmCashKind; notes: CassetteChange['notes'] }): Promise<AtmCashResult> {
+  requireBankingLive()
+  for (const d of [20, 50, 100] as const) { const n = input.notes[d] ?? 0; if (!Number.isSafeInteger(n) || n < 0 || n > 100_000) throw new APIError('The note count is not valid.', 400) }
+  return inLedgerTransaction(payload, req, async request => {
+    const ref = `JE-${input.reference}`
+    const atm = await payload.findByID({ collection: 'atms', id: input.atmId, req: request as PayloadRequest, depth: 0, overrideAccess: true })
+    const before = { notes20: atm.cash?.notes20 ?? 0, notes50: atm.cash?.notes50 ?? 0, notes100: atm.cash?.notes100 ?? 0 }
+    const done = (await payload.find({ collection: 'journal-entries', req: request as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: ref } } })).docs[0]
+    if (done) {
+      const net = (done.lines ?? []).filter(l => l.code === '1020').reduce((n, l) => n + (l.debit ?? 0) - (l.credit ?? 0), 0)
+      return { before, after: before, differenceNgwee: input.kind === 'count' ? net : 0, journalReference: ref }
+    }
+    if (atm.status !== 'maintenance' && atm.status !== 'commissioning') throw new APIError('Put the ATM in maintenance before loading, unloading or counting its cash.', 409)
+    const value = notesValueNgwee(input.notes)
+    if (input.kind === 'load' || input.kind === 'unload') {
+      if (value <= 0) throw new APIError('Enter the notes moved.', 400)
+      const after = await applyCassette(payload, request, { atmId: input.atmId, notes: input.notes, direction: input.kind === 'load' ? 'add' : 'remove' })
+      await writeJournal(payload, request, { reference: ref, groupId: input.reference, source: `atm-cash-${input.kind}`, narrative: `ATM ${atm.terminalId}: cash ${input.kind === 'load' ? 'loaded from the vault' : 'returned to the vault'} (${input.reference})`,
+        lines: input.kind === 'load' ? [{ code: '1020', side: 'debit', amount: value }, { code: '1010', side: 'credit', amount: value }] : [{ code: '1010', side: 'debit', amount: value }, { code: '1020', side: 'credit', amount: value }] })
+      return { before, after, differenceNgwee: 0, journalReference: ref }
+    }
+    const after = { notes20: input.notes[20] ?? 0, notes50: input.notes[50] ?? 0, notes100: input.notes[100] ?? 0 }
+    const difference = value - cassetteValueNgwee(before)
+    await payload.update({ collection: 'atms', id: input.atmId, req: request as PayloadRequest, depth: 0, overrideAccess: true, context: { cassette: true }, data: { cash: after } })
+    if (difference === 0) return { before, after, differenceNgwee: 0, journalReference: null }
+    const d = Math.abs(difference)
+    await writeJournal(payload, request, { reference: ref, groupId: input.reference, source: 'atm-cash-count', narrative: `ATM ${atm.terminalId}: cash count ${difference < 0 ? 'shortage' : 'overage'} (${input.reference})`,
+      lines: difference < 0 ? [{ code: '1960', side: 'debit', amount: d }, { code: '1020', side: 'credit', amount: d }] : [{ code: '1020', side: 'debit', amount: d }, { code: '1960', side: 'credit', amount: d }] })
+    return { before, after, differenceNgwee: difference, journalReference: ref }
+  })
+}
+
+/**
+ * One-time opening for ATM cash: bring the notes already in cassettes onto the general ledger, against migration
+ * suspense, so cash in ATMs (1020) equals the cassettes from now on. A marker journal makes it run once.
+ */
+export async function ensureAtmCashOpening(payload: Payload) {
+  await inLedgerTransaction(payload, undefined, async req => {
+    const done = await payload.count({ collection: 'journal-entries', req, overrideAccess: true, where: { reference: { equals: 'ATM-CASH-CUTOVER' } } })
+    if (done.totalDocs) return
+    let cassettes = 0, page = 1
+    for (;;) {
+      const res = await payload.find({ collection: 'atms', req, depth: 0, limit: 200, page, overrideAccess: true, select: { cash: true } })
+      for (const a of res.docs) cassettes += cassetteValueNgwee(a.cash)
+      if (!res.hasNextPage) break
+      page++
+    }
+    const gl = (await trialBalance(payload, req)).rows.find(r => r.code === '1020')?.balance ?? 0
+    const delta = cassettes - gl
+    if (delta !== 0) {
+      await writeJournal(payload, req, { reference: 'OPEN-ATM-CASH', groupId: 'atm-cash-cutover', source: 'opening-balance', narrative: 'Notes already in ATM cassettes brought onto the general ledger',
+        lines: delta > 0 ? [{ code: '1020', side: 'debit', amount: delta }, { code: '1990', side: 'credit', amount: delta }] : [{ code: '1990', side: 'debit', amount: -delta }, { code: '1020', side: 'credit', amount: -delta }] })
+    }
+    await writeJournal(payload, req, { reference: 'ATM-CASH-CUTOVER', groupId: 'atm-cash-cutover', source: 'cut-over', narrative: `ATM cash cut-over: ${delta} ngwee brought on`,
+      lines: [{ code: '1990', side: 'debit', amount: 1 }, { code: '1990', side: 'credit', amount: 1 }] })
+    payload.logger.info(`[gl] ATM cash cut-over complete: ${delta} ngwee`)
   })
 }

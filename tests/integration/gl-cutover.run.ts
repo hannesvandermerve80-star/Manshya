@@ -1,15 +1,16 @@
 // Cut-over check for an existing database: after the general ledger migration, start the app (which runs the
-// cut-over), then prove the general ledger reconciles with customer balances and that a second start changes nothing.
+// cut-over and the ATM cash cut-over), then prove the general ledger reconciles with customer balances and that a second start changes nothing.
 // Run: DATABASE_URL=file:/path/to/copy.db PAYLOAD_SECRET=... NODE_ENV=production npx payload run tests/integration/gl-cutover.run.ts
 import { getPayload } from 'payload'
 import config from '../../src/payload.config'
-import { ensureGeneralLedger } from '../../src/lib/ledger'
+import { ensureAtmCashOpening, ensureGeneralLedger } from '../../src/lib/ledger'
 import { reconcile, trialBalance } from '../../src/lib/gl'
 
 const payload = await getPayload({ config }) // onInit runs the cut-over
 const count = async () => (await payload.count({ collection: 'journal-entries', overrideAccess: true })).totalDocs
 const first = await count()
 await ensureGeneralLedger(payload)
+await ensureAtmCashOpening(payload)
 const second = await count()
 const tb = await trialBalance(payload)
 const rec = await reconcile(payload)

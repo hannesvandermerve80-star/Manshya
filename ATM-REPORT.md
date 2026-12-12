@@ -18,10 +18,10 @@ An ATM customer screen and host API, connected to the same ledger as the app. Cu
 - Five wrong cash codes pause cash codes on that machine for 10 minutes.
 
 ## Setting up a machine
-1. Admin, ATM network, ATMs: create the terminal (ID, name, address, cash loaded per note, tick Accepts deposits only if it has a certified note acceptor).
+1. Admin, ATM network, ATMs: create the terminal (ID, name, address, tick Accepts deposits only if it has a certified note acceptor). It starts with empty cassettes.
 2. Generate a key with `openssl rand -hex 24` and paste it into **New terminal key**. It is stored only as a hash. Keep the key for the machine.
 3. On the machine, open `/atm` and enter the key once. The machine then reports in every minute.
-4. Update the cash counts in Admin whenever cash is loaded or removed.
+4. Cash is never typed into the terminal. With the ATM in maintenance, record an ATM cash event (Admin, ATM network, ATM cash events): load, unload or count. A second operations staff member approves it, and only then do the cassettes and the general ledger change together (vault 1010 to cash in ATMs 1020; a count books any shortage or overage to ATM cash differences 1960).
 
 ## Hardware: what is real and what is simulated
 The screen talks to hardware through `window.manshyaAtmDevice` (`dispense`, `acceptNotes`, `print`), defined in `src/components/atm/device.ts`. Without it the screen uses a simulator that moves no cash. A cash dispenser vendor's runtime must provide that object. Until then this is software only.
@@ -29,8 +29,8 @@ The screen talks to hardware through `window.manshyaAtmDevice` (`dispense`, `acc
 ## Not built
 - **Card and PIN login.** That needs a certified card reader, an encrypting PIN pad, an HSM and a card processor. The earlier ATM_DEPLOYMENT.md in your zip lists these. The QR and cash-code routes avoid storing any PIN.
 - Airtime, electricity and bill payments at the ATM (no provider integration).
-- Cash deposits are credited at once from the machine's own count. Staff should reconcile cassette counts against the journal.
+- Cash deposits are credited at once from the machine's own count. Count the cassettes regularly with a count event: any difference is booked to ATM cash differences (1960) for investigation. The ATM cash table on `/staff/reports/ledger` shows each terminal's cassettes, its last count, and the total against general ledger 1020.
 - Receipts print through the browser, or `device.print` if the runtime provides it.
 
 ## Test it
-Fresh database, then: `npx payload run tests/integration/seed-demo.run.ts`, `npx payload run tests/integration/seed-atm.run.ts`, start the server, run `node tests/integration/atm.http.mjs` (21 checks against the real API and ledger).
+Fresh database, then: `npx payload run tests/integration/seed-demo.run.ts`, `BANKING_LIVE=true npx payload run tests/integration/seed-atm.run.ts` (loads the test ATM's cash through the ledger), start the server, run `node tests/integration/atm.http.mjs` (21 checks against the real API and ledger).

@@ -179,6 +179,7 @@ export interface Config {
     atms: Atm;
     'atm-transactions': AtmTransaction;
     'atm-sessions': AtmSession;
+    'atm-cash-events': AtmCashEvent;
     leaders: Leader;
     'whatsapp-sessions': WhatsappSession;
     'push-subscriptions': PushSubscription;
@@ -222,6 +223,7 @@ export interface Config {
     atms: AtmsSelect<false> | AtmsSelect<true>;
     'atm-transactions': AtmTransactionsSelect<false> | AtmTransactionsSelect<true>;
     'atm-sessions': AtmSessionsSelect<false> | AtmSessionsSelect<true>;
+    'atm-cash-events': AtmCashEventsSelect<false> | AtmCashEventsSelect<true>;
     leaders: LeadersSelect<false> | LeadersSelect<true>;
     'whatsapp-sessions': WhatsappSessionsSelect<false> | WhatsappSessionsSelect<true>;
     'push-subscriptions': PushSubscriptionsSelect<false> | PushSubscriptionsSelect<true>;
@@ -1241,7 +1243,7 @@ export interface Atm {
    */
   acceptsDeposits?: boolean | null;
   /**
-   * Notes loaded in the cassettes. Update this whenever cash is loaded or removed. The machine counts down as it pays out.
+   * Notes in the cassettes. Changed only by ATM cash events (load, unload, count, each approved by a second person) and by the machine as it pays out or takes deposits.
    */
   cash?: {
     notes20?: number | null;
@@ -1353,6 +1355,81 @@ export interface AtmSession {
   account?: (number | null) | Account;
   expiresAt: string;
   approvedAt?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * Put the ATM in maintenance first. A second operations staff member must approve before the cash is booked.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "atm-cash-events".
+ */
+export interface AtmCashEvent {
+  id: number;
+  reference?: string | null;
+  atm: number | Atm;
+  kind: 'load' | 'unload' | 'count';
+  /**
+   * For load and unload: the notes moved. For a count: every note found in the cassettes.
+   */
+  notes?: {
+    notes20?: number | null;
+    notes50?: number | null;
+    notes100?: number | null;
+  };
+  valueKwacha?: string | null;
+  /**
+   * For example the cash-in-transit slip or seal number.
+   */
+  reason: string;
+  status?: ('pending' | 'approved' | 'rejected') | null;
+  /**
+   * Required when rejecting.
+   */
+  decisionNote?: string | null;
+  requestedBy?: (number | null) | Admin;
+  decidedBy?: (number | null) | Admin;
+  decidedAt?: string | null;
+  /**
+   * Cassettes before the event.
+   */
+  before?: {
+    notes20?: number | null;
+    notes50?: number | null;
+    notes100?: number | null;
+  };
+  /**
+   * Cassettes after the event.
+   */
+  after?: {
+    notes20?: number | null;
+    notes50?: number | null;
+    notes100?: number | null;
+  };
+  /**
+   * Counts only: counted minus recorded, in ngwee. Negative is a shortage.
+   */
+  differenceNgwee?: number | null;
+  differenceKwacha?: string | null;
+  journalReference?: string | null;
   createdBy?:
     | ({
         relationTo: 'admins';
@@ -2305,6 +2382,10 @@ export interface PayloadLockedDocument {
         value: number | AtmSession;
       } | null)
     | ({
+        relationTo: 'atm-cash-events';
+        value: number | AtmCashEvent;
+      } | null)
+    | ({
         relationTo: 'leaders';
         value: number | Leader;
       } | null)
@@ -2972,6 +3053,50 @@ export interface AtmSessionsSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "atm-cash-events_select".
+ */
+export interface AtmCashEventsSelect<T extends boolean = true> {
+  reference?: T;
+  atm?: T;
+  kind?: T;
+  notes?:
+    | T
+    | {
+        notes20?: T;
+        notes50?: T;
+        notes100?: T;
+      };
+  valueKwacha?: T;
+  reason?: T;
+  status?: T;
+  decisionNote?: T;
+  requestedBy?: T;
+  decidedBy?: T;
+  decidedAt?: T;
+  before?:
+    | T
+    | {
+        notes20?: T;
+        notes50?: T;
+        notes100?: T;
+      };
+  after?:
+    | T
+    | {
+        notes20?: T;
+        notes50?: T;
+        notes100?: T;
+      };
+  differenceNgwee?: T;
+  differenceKwacha?: T;
+  journalReference?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "leaders_select".
  */
 export interface LeadersSelect<T extends boolean = true> {
@@ -3461,6 +3586,7 @@ export interface CollectionQueryWidget {
       | 'atms'
       | 'atm-transactions'
       | 'atm-sessions'
+      | 'atm-cash-events'
       | 'leaders'
       | 'vacancies'
       | 'job-applications'
@@ -3516,6 +3642,7 @@ export interface ActivityWidget {
           | 'atms'
           | 'atm-transactions'
           | 'atm-sessions'
+          | 'atm-cash-events'
           | 'leaders'
           | 'vacancies'
           | 'job-applications'

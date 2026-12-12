@@ -2,7 +2,7 @@ import { getPayload, APIError, type Payload } from 'payload'
 import config from '@payload-config'
 import { randomUUID } from 'node:crypto'
 import type { Atm, Account } from '@/payload-types'
-import { atmHash, atmLimits, newSecret, notesValue, planNotes, returnNotes, safeEqual, startOfLusakaDay, withCassetteLock } from '@/lib/atm'
+import { atmHash, atmLimits, newSecret, notesValue, planNotes, safeEqual, startOfLusakaDay } from '@/lib/atm'
 import { cashCodeMatches } from '@/lib/cash-code'
 import { isBankingLive, maskName, postAdjustment, postDeposit, postTransfer, postWithdrawal, requireBankingLive, cashAccountOfPosting } from '@/lib/ledger'
 import { formatMoney, isValidAccountNumber, parseKwacha } from '@/lib/money'
@@ -42,16 +42,15 @@ async function sessionFrom(payload: Payload, atm: Atm, body: Body) {
   return { row, ownerId, account }
 }
 
-async function reserveNotes(payload: Payload, atmId: number, kwacha: number) {
-  return withCassetteLock(async () => {
-    const a = await payload.findByID({ collection: 'atms', id: atmId, overrideAccess: true, depth: 0 })
-    const have = cassettes(a), plan = planNotes(kwacha, have)
-    if (!plan) return null
-    await payload.update({ collection: 'atms', id: atmId, overrideAccess: true, depth: 0, data: { cash: { notes20: have[20] - plan[20], notes50: have[50] - plan[50], notes100: have[100] - plan[100] } } })
-    return plan
-  })
+/**
+ * Choose the notes for a payout from the cassettes as they stand. Nothing is taken here: the notes leave the
+ * cassette in the same database transaction as the money leaves the account, which refuses if they are gone.
+ */
+async function planPayout(payload: Payload, atmId: number, kwacha: number) {
+  const a = await payload.findByID({ collection: 'atms', id: atmId, overrideAccess: true, depth: 0 })
+  return planNotes(kwacha, cassettes(a))
 }
-const addNotes = (payload: Payload, atmId: number, plan: Record<number, number>) => returnNotes(payload, atmId, plan)
+const asNotes = (plan: Record<number, number>) => ({ 20: plan[20] ?? 0, 50: plan[50] ?? 0, 100: plan[100] ?? 0 })
 async function withdrawnToday(payload: Payload, ownerId: number) {
   const rows = (await payload.find({ collection: 'atm-transactions', overrideAccess: true, depth: 0, limit: 500, pagination: false, select: { amount: true }, where: { and: [{ owner: { equals: ownerId } }, { type: { in: ['withdrawal', 'cash-code'] } }, { status: { in: ['authorized', 'completed', 'unconfirmed'] } }, { createdAt: { greater_than_equal: startOfLusakaDay() } }] } })).docs
   return rows.reduce((n, r) => n + (r.amount ?? 0), 0)
@@ -119,12 +118,12 @@ export async function POST(request: Request, context: { params: Promise<{ operat
       }
       await payload.update({ collection: 'atms', id: atm.id, overrideAccess: true, depth: 0, data: { failedCodeAttempts: 0 } })
       const kwacha = hit.amount / 100
-      const plan = await reserveNotes(payload, atm.id, kwacha)
+      const plan = await planPayout(payload, atm.id, kwacha)
       if (!plan) return bad('This machine cannot pay that exact amount right now. Try another ATM. Your code is still valid.', 409)
       const accountId = typeof hit.account === 'object' ? hit.account.id : hit.account, ownerId = typeof hit.owner === 'object' ? hit.owner.id : hit.owner
       const reference = ref()
-      try { await payload.update({ collection: 'cash-out-codes', id: hit.id, overrideAccess: true, depth: 0, context: { payoutLocation: `ATM ${atm.terminalId}` }, data: { status: 'collected', presentedCode: code } }) }
-      catch (e) { await addNotes(payload, atm.id, plan); return bad(e instanceof Error ? e.message : 'We could not use this code.', 409) }
+      try { await payload.update({ collection: 'cash-out-codes', id: hit.id, overrideAccess: true, depth: 0, context: { payoutLocation: `ATM ${atm.terminalId}`, cassette: { atmId: atm.id, notes: asNotes(plan), direction: 'remove' } }, data: { status: 'collected', presentedCode: code } }) }
+      catch (e) { return bad(e instanceof Error ? e.message : 'We could not use this code.', 409) }
       await payload.create({ collection: 'atm-transactions', overrideAccess: true, depth: 0, data: { reference, terminal: atm.id, type: 'cash-code', status: 'authorized', account: accountId, owner: ownerId, amount: hit.amount, notes: toNotes(plan), ledgerReference: `WDR-${hit.reference}`, note: `Cash code ${hit.reference}` } })
       return json({ reference, amount: hit.amount, notes: toNotes(plan) })
     }
@@ -141,9 +140,12 @@ export async function POST(request: Request, context: { params: Promise<{ operat
       // The machine did not pay out: put the money back and return the notes to the cassette count.
       const accountId = typeof tx.account === 'object' ? tx.account!.id : tx.account!
       try {
-        await postAdjustment(payload, undefined, { accountId, kind: 'reversal', direction: 'credit', contra: await cashAccountOfPosting(payload, undefined, tx.ledgerReference), amount: tx.amount!, reason: `ATM ${atm.terminalId} did not pay out cash (${tx.reference})`, relatedReference: tx.ledgerReference ?? undefined })
-        await addNotes(payload, atm.id, plan)
-        await payload.update({ collection: 'atm-transactions', id: tx.id, overrideAccess: true, depth: 0, data: { status: 'reversed', note: 'Machine reported that no cash was paid out. Money returned.' } })
+        // Postings made since the ATM cash cut-over came out of cash in ATMs (1020): the notes go back with the money.
+        // An older posting has no ATM cash line to unwind, so its notes stay as recorded and the next count corrects them.
+        const contra = await cashAccountOfPosting(payload, undefined, tx.ledgerReference)
+        const cassette = contra === '1020' ? { atmId: atm.id, notes: asNotes(plan), direction: 'add' as const } : undefined
+        await postAdjustment(payload, undefined, { accountId, kind: 'reversal', direction: 'credit', contra, cassette, amount: tx.amount!, reason: `ATM ${atm.terminalId} did not pay out cash (${tx.reference})`, relatedReference: tx.ledgerReference ?? undefined })
+        await payload.update({ collection: 'atm-transactions', id: tx.id, overrideAccess: true, depth: 0, data: { status: 'reversed', note: cassette ? 'Machine reported that no cash was paid out. Money returned.' : 'Machine reported that no cash was paid out. Money returned. This payout predates ATM cash on the ledger: count the cassettes to correct the notes.' } })
         return json({ ok: true, reversed: true })
       } catch {
         await payload.update({ collection: 'atm-transactions', id: tx.id, overrideAccess: true, depth: 0, data: { status: 'unconfirmed', note: 'Machine reported a failed payout and the automatic reversal did not post. Staff must reverse it.' } })
@@ -174,15 +176,14 @@ export async function POST(request: Request, context: { params: Promise<{ operat
       if (amount > lim.perWithdrawal) return bad(`The most you can take out at an ATM in one go is ${formatMoney(lim.perWithdrawal)}.`)
       if ((await withdrawnToday(payload, ownerId)) + amount > lim.perDayWithdrawal) return bad(`This would take you over your ATM limit of ${formatMoney(lim.perDayWithdrawal)} a day.`, 409)
       if ((own.balance ?? 0) < amount) return bad('Insufficient funds.', 409)
-      const plan = await reserveNotes(payload, atm.id, amount / 100)
+      const plan = await planPayout(payload, atm.id, amount / 100)
       if (!plan) return bad('This machine cannot pay that exact amount. Try a different amount.', 409)
       const reference = ref()
       try {
-        const entry = await postWithdrawal(payload, undefined, { accountId: own.id, amount, reference, payout: `ATM ${atm.terminalId}` })
+        const entry = await postWithdrawal(payload, undefined, { accountId: own.id, amount, reference, payout: `ATM ${atm.terminalId}`, cassette: { atmId: atm.id, notes: asNotes(plan), direction: 'remove' } })
         await payload.create({ collection: 'atm-transactions', overrideAccess: true, depth: 0, data: { reference, terminal: atm.id, type: 'withdrawal', status: 'authorized', account: own.id, owner: ownerId, amount, notes: toNotes(plan), ledgerReference: entry.reference } })
         return json({ reference, amount, notes: toNotes(plan), balanceAfter: entry.balanceAfter })
       } catch (e) {
-        await addNotes(payload, atm.id, plan)
         return bad(e instanceof Error ? e.message : 'We could not complete the withdrawal.', 409)
       }
     }
@@ -195,8 +196,7 @@ export async function POST(request: Request, context: { params: Promise<{ operat
       if (amount <= 0) return bad('No notes were counted.')
       if (amount > atmLimits().perDeposit) return bad(`The most you can deposit in one go is ${formatMoney(atmLimits().perDeposit)}.`, 409)
       const reference = ref()
-      const entry = await postDeposit(payload, undefined, { accountId: own.id, amount, method: 'atm', externalReference: reference })
-      await addNotes(payload, atm.id, plan)
+      const entry = await postDeposit(payload, undefined, { accountId: own.id, amount, method: 'atm', externalReference: reference, cassette: { atmId: atm.id, notes: asNotes(plan), direction: 'add' } })
       await payload.create({ collection: 'atm-transactions', overrideAccess: true, depth: 0, data: { reference, terminal: atm.id, type: 'deposit', status: 'completed', account: own.id, owner: ownerId, amount, notes: toNotes(plan), ledgerReference: entry.reference } })
       return json({ reference, amount, balanceAfter: entry.balanceAfter })
     }

@@ -12,6 +12,7 @@ await postDeposit(payload, undefined, { accountId: a.id, amount: 340_000, method
 const s = await payload.create({ collection: 'accounts', overrideAccess: true, context: { ledger: true }, data: { accountNumber: mk(2), owner: user.id, status: 'active', type: 'Savings', nickname: 'Emergency fund', savingsTarget: 500_000 } as never })
 await postDeposit(payload, undefined, { accountId: s.id, amount: 180_000, method: 'cash', externalReference: 'seed3' })
 await payload.create({ collection: 'loan-applications', overrideAccess: true, context: { loanRepayment: true }, data: { reference: 'LN-DEMO0001', owner: user.id, account: a.id, amount: 120_000, termMonths: 12, purpose: 'business', employment: 'Shop owner', monthlyIncome: 500_000, status: 'disbursed', interestRatePct: 24, agreementSigned: true, monthlyInstalment: 11_348, totalRepayable: 136_176, outstanding: 136_176, disbursedAt: new Date().toISOString() } as never })
-await postLoanDisbursement(payload, undefined, { accountId: a.id, amount: 120_000, loanReference: 'LN-DEMO0001' })
+// Book the full receivable (principal plus unearned interest), as a real payout does, so the demo ledger reconciles.
+await postLoanDisbursement(payload, undefined, { accountId: a.id, amount: 120_000, loanReference: 'LN-DEMO0001', totalRepayable: 136_176 })
 console.log('seeded', a.accountNumber)
 process.exit(0)

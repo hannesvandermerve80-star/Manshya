@@ -13,7 +13,7 @@ import { sql } from '@payloadcms/db-sqlite'
  */
 export type GlType = 'asset' | 'liability' | 'equity' | 'income' | 'expense'
 export type GlCode =
-  | '1010' | '1020' | '1030' | '1040' | '1200' | '1900' | '1950' | '1990'
+  | '1010' | '1020' | '1030' | '1040' | '1200' | '1900' | '1950' | '1960' | '1990'
   | '2010' | '2020' | '2030' | '2300'
   | '4100' | '4200' | '5100'
 
@@ -24,6 +24,7 @@ export const CHART: Record<GlCode, { name: string; type: GlType; description: st
   '1040': { name: 'Mobile money settlement', type: 'asset', description: 'Money held with mobile money operators.' },
   '1200': { name: 'Loans receivable', type: 'asset', description: 'What customers owe on loans paid out, including agreed interest.' },
   '1900': { name: 'Suspense', type: 'asset', description: 'Reversals and corrections to be investigated and cleared by operations.' },
+  '1960': { name: 'ATM cash differences', type: 'asset', description: 'Shortages (debit) and overages (credit) found when ATM cassettes are counted. Operations investigates and clears them.' },
   '1950': { name: 'Internal transfer clearing', type: 'asset', description: 'Both legs of a transfer between Manshya accounts pass through here. Must always net to zero.' },
   '1990': { name: 'Migration suspense', type: 'asset', description: 'Opening balances brought onto the general ledger at cut-over. Operations clears it against bank and cash records.' },
   '2010': { name: 'Customer deposits: Everyday', type: 'liability', description: 'Balances of Everyday accounts.' },
@@ -166,7 +167,7 @@ export async function trialBalance(payload: Payload, req?: Partial<PayloadReques
   return { rows, totalDebits, totalCredits }
 }
 
-export type Reconciliation = { ok: boolean; checks: { name: string; expected: number; actual: number; ok: boolean }[] }
+export type Reconciliation = { ok: boolean; checks: { name: string; expected: number; actual: number; ok: boolean; unit?: 'count' }[] }
 
 /** Proves the ledgers agree: per product, customer balances equal the deposit liability; clearing nets to zero; the trial balance balances. */
 export async function reconcile(payload: Payload, req?: Partial<PayloadRequest>): Promise<Reconciliation> {
@@ -200,16 +201,33 @@ export async function reconcile(payload: Payload, req?: Partial<PayloadRequest>)
   }
   // Readiness: the cut-over must have committed and the whole chart must exist, or totals of zero could look "balanced".
   const cutover = (await payload.count({ collection: 'journal-entries', req, overrideAccess: true, where: { reference: { equals: 'GL-CUTOVER' } } })).totalDocs
+  const atmCutover = (await payload.count({ collection: 'journal-entries', req, overrideAccess: true, where: { reference: { equals: 'ATM-CASH-CUTOVER' } } })).totalDocs
   const chart = (await payload.count({ collection: 'gl-accounts', req, overrideAccess: true })).totalDocs
-  const checks = [
-    { name: 'General ledger cut-over committed (GL-CUTOVER journal present)', expected: 1, actual: cutover },
-    { name: 'Chart of accounts complete', expected: Object.keys(CHART).length, actual: chart },
+  // Notes in every ATM cassette, in ngwee.
+  let cassettes = 0
+  page = 1
+  for (;;) {
+    const res = await payload.find({ collection: 'atms', req, depth: 0, limit: 200, page, overrideAccess: true, select: { cash: true } })
+    for (const a of res.docs) cassettes += cassetteValueNgwee(a.cash)
+    if (!res.hasNextPage) break
+    page++
+  }
+  const checks: { name: string; expected: number; actual: number; unit?: 'count' }[] = [
+    { name: 'General ledger cut-over committed (GL-CUTOVER journal present)', expected: 1, actual: cutover, unit: 'count' },
+    { name: 'ATM cash cut-over committed (ATM-CASH-CUTOVER journal present)', expected: 1, actual: atmCutover, unit: 'count' },
+    { name: 'Cash in ATMs (1020) equals the notes in ATM cassettes', expected: cassettes, actual: glBal('1020') },
+    { name: 'Chart of accounts complete', expected: Object.keys(CHART).length, actual: chart, unit: 'count' },
     { name: 'Trial balance: total debits equal total credits', expected: tb.totalDebits, actual: tb.totalCredits },
     { name: 'Loans receivable (1200) equals the amounts owed on loans', expected: owed, actual: glBal('1200') },
     { name: 'Everyday balances equal GL 2010', expected: sums.Everyday, actual: glBal('2010') },
     { name: 'Savings balances equal GL 2020', expected: sums.Savings, actual: glBal('2020') },
     { name: 'Business balances equal GL 2030', expected: sums.Business, actual: glBal('2030') },
     { name: 'Internal transfer clearing (1950) nets to zero', expected: 0, actual: glBal('1950') },
-  ].map(c => ({ ...c, ok: c.expected === c.actual }))
-  return { ok: checks.every(c => c.ok), checks }
+  ]
+  const results = checks.map(c => ({ ...c, ok: c.expected === c.actual }))
+  return { ok: results.every(c => c.ok), checks: results }
 }
+
+/** Value of the notes in a cassette group, in ngwee. */
+export const cassetteValueNgwee = (cash: { notes20?: number | null; notes50?: number | null; notes100?: number | null } | null | undefined) =>
+  ((cash?.notes20 ?? 0) * 20 + (cash?.notes50 ?? 0) * 50 + (cash?.notes100 ?? 0) * 100) * 100
