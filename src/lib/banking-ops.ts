@@ -1,4 +1,5 @@
 import 'server-only'
+import { cancelCashCode } from './staff-money'
 import { createHmac, randomUUID } from 'node:crypto'
 import { CASH_CODE_HOURS, cashOutLimitNgwee, hashCashCode, newCashCode } from './cash-code'
 import { cardNetworks, cardProgramme } from './card-processor'
@@ -432,7 +433,7 @@ export async function handlePost(operation: string, request: Request, payload: P
     const row = (await payload.find({ collection: 'cash-out-codes', overrideAccess: false, user, depth: 0, limit: 1, where: { and: [owner, { id: { equals: Number(body.id) } }] } })).docs[0]
     if (!row) return json({ error: 'Cash code not found.' }, 404)
     if (row.status !== 'ready') return json({ error: 'This cash code is already closed.' }, 409)
-    await payload.update({ collection: 'cash-out-codes', id: row.id, overrideAccess: true, depth: 0, data: { status: 'cancelled' } })
+    await cancelCashCode(payload, { id: row.id, ownerId: user.id })
     return json({ ok: true })
   }
   if (operation === 'card-request') {

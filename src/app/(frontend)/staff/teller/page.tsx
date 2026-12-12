@@ -56,6 +56,16 @@ export default async function TellerPage() {
       </>}
     </section>}
 
+    <section className="mt-10 rounded-2xl border border-[var(--line)] p-6">
+      <h2 className="text-xl font-semibold">Confirm a received deposit</h2>
+      <p className="mt-2 text-sm text-[var(--muted)]">For a bank transfer, mobile money payment or cheque already received. Each reference credits once. Cash at the counter goes through your drawer.</p>
+      <TellerAction base="/staff/queue" operation="deposit" label="Credit" fields={[
+        { name: 'accountNumber', label: 'Account number' }, { name: 'amountKwacha', label: 'Amount (K)', placeholder: '1250.50' },
+        { name: 'method', label: 'Received by', type: 'select', options: [['bank-transfer', 'Bank transfer'], ['mobile-money', 'Mobile money'], ['cheque', 'Cheque'], ['cash', 'Cash']] },
+        { name: 'externalReference', label: 'Bank, mobile money or receipt reference' }, { name: 'note', label: 'Note', placeholder: 'Optional' },
+      ]} />
+    </section>
+
     {supervisor && <section className="mt-10">
       <h2 className="text-xl font-semibold">Waiting for a second person</h2>
       {waiting.length === 0 && closing.length === 0 && <p className="mt-2 text-sm text-[var(--muted)]">Nothing waiting.</p>}

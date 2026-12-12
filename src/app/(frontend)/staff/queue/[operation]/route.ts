@@ -4,11 +4,13 @@ import { checkOrigin, rateLimit, readJsonObject } from '@/lib/request-security'
 import { rateLimitSubject } from '@/lib/rate-limit'
 import { roleOf } from '@/collections/banking-access'
 import { decideRequest, decideScreeningHit, setKycLevel, type RequestDecision } from '@/lib/staff-decisions'
+import { cancelCashCode, collectCashCode, createAdjustment, decideAdjustment, decideLoan, recordDeposit, type LoanDecision } from '@/lib/staff-money'
 
 /**
  * Staff decisions for signed-in staff, same-origin only: request (withdrawal requests and bill payments), match
- * (sanctions matches), kyc (KYC levels). Roles, two-person rules and every money rule are enforced in
- * src/lib/staff-decisions.ts, each decision in one ledger transaction.
+ * (sanctions matches), kyc (KYC levels), adjustment and adjustment-decision, loan, deposit, and cash-code (pay out
+ * or cancel at the counter). Roles, two-person rules and every money rule are enforced in
+ * src/lib/staff-decisions.ts and src/lib/staff-money.ts, each decision in one ledger transaction.
  */
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } })
 
@@ -46,6 +48,51 @@ export async function POST(request: Request, context: { params: Promise<{ operat
       if (!found) return json({ error: 'No customer with this email.' }, 404)
       const doc = await setKycLevel(payload, staff, { userId: found.id, level: text(body.level, 20), note: text(body.note, 200) || undefined })
       return json({ ok: true, status: doc.kycLevel })
+    }
+    const pick = <T extends string>(v: unknown, allowed: readonly T[]) => (typeof v === 'string' && (allowed as readonly string[]).includes(v) ? v as T : null)
+    const idOf = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? text(String(v), 40) : '')
+    // Accounts are named by their account number, read with the staff member's own access.
+    const accountByNumber = async (v: unknown) => {
+      const number = text(v, 20)
+      const found = number ? (await payload.find({ collection: 'accounts', user, overrideAccess: false, depth: 0, limit: 1, where: { accountNumber: { equals: number } } })).docs[0] : undefined
+      if (!found) throw new APIError('No account with this number.', 404)
+      return found.id
+    }
+    // Amounts arrive as numbers or plain decimal text only.
+    const amount = (v: unknown) => (typeof v === 'number' || (typeof v === 'string' && /^\d{1,9}(\.\d{1,2})?$/.test(v.trim())) ? Number(v) : NaN)
+    if (operation === 'adjustment') {
+      const kind = pick(body.kind, ['fee', 'refund', 'reversal', 'adjustment'] as const)
+      if (!kind) return json({ error: 'Choose the kind of adjustment.' }, 400)
+      const doc = await createAdjustment(payload, staff, { accountId: await accountByNumber(body.accountNumber), kind, direction: pick(body.direction, ['credit', 'debit'] as const) ?? undefined, amountKwacha: amount(body.amountKwacha), reason: text(body.reason, 300), relatedReference: text(body.relatedReference, 80) || undefined })
+      return json({ ok: true, status: doc.status })
+    }
+    if (operation === 'adjustment-decision') {
+      const decision = pick(body.decision, ['approve', 'reject'] as const)
+      if (!decision || !idOf(body.id)) return json({ error: 'Approve or reject the adjustment.' }, 400)
+      const doc = await decideAdjustment(payload, staff, { id: idOf(body.id), decision, note: text(body.note, 300) || undefined })
+      return json({ ok: true, status: doc.status })
+    }
+    if (operation === 'loan') {
+      const decision = pick(body.decision, ['review', 'approve', 'decline', 'disburse'] as const) as LoanDecision | null
+      if (!decision || !idOf(body.id)) return json({ error: 'Choose what to decide.' }, 400)
+      const rate = body.interestRatePct === undefined || body.interestRatePct === '' ? undefined : amount(body.interestRatePct)
+      const doc = await decideLoan(payload, staff, { id: idOf(body.id), decision, note: text(body.note, 600) || undefined, interestRatePct: rate, agreementSigned: body.agreementSigned === true || body.agreementSigned === 'yes' ? true : undefined })
+      return json({ ok: true, status: doc.status })
+    }
+    if (operation === 'deposit') {
+      const method = pick(body.method, ['bank-transfer', 'mobile-money', 'cash', 'cheque'] as const)
+      if (!method) return json({ error: 'Choose how the money was received.' }, 400)
+      await recordDeposit(payload, staff, { accountId: await accountByNumber(body.accountNumber), amountKwacha: amount(body.amountKwacha), method, externalReference: text(body.externalReference, 80), note: text(body.note, 500) || undefined })
+      return json({ ok: true, status: 'credited' })
+    }
+    if (operation === 'cash-code') {
+      const reference = text(body.reference, 40)
+      const found = reference ? (await payload.find({ collection: 'cash-out-codes', user, overrideAccess: false, depth: 0, limit: 1, where: { reference: { equals: reference } } })).docs[0] : undefined
+      if (!found) return json({ error: 'No cash code with this reference.' }, 404)
+      if (body.decision === 'cancel') { const doc = await cancelCashCode(payload, { id: found.id, staff }); return json({ ok: true, status: doc.status }) }
+      if (body.decision !== 'collect') return json({ error: 'Pay out or cancel the code.' }, 400)
+      const doc = await collectCashCode(payload, { id: found.id, code: text(body.code, 12), staff })
+      return json({ ok: true, status: doc.status })
     }
     return json({ error: 'Unknown action.' }, 404)
   } catch (error) {
