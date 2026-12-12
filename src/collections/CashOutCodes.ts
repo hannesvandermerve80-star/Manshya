@@ -30,7 +30,10 @@ export const CashOutCodes: CollectionConfig = {
         // At an ATM the notes leave the cassette in the same transaction as the money leaves the account.
         const cassette = payoutLocation.startsWith('ATM ') ? (req.context?.cassette as CassetteChange | undefined) : undefined
         if (payoutLocation.startsWith('ATM ') && (!cassette || cassette.direction !== 'remove')) throw new APIError('The ATM did not say which notes it is paying out.', 500)
-        const entry = await postWithdrawal(req.payload, req, { accountId, amount: originalDoc.amount, reference: originalDoc.reference, payout: payoutLocation, cassette })
+        // At an ATM, the machine's authorised record is written inside the same transaction as the debit.
+        const atmRecord = cassette ? (req.context?.atmRecord as ((posted: { reference: string }, r: unknown) => Promise<unknown>) | undefined) : undefined
+        if (cassette && !atmRecord) throw new APIError('The ATM did not provide its payout record.', 500)
+        const entry = await postWithdrawal(req.payload, req, { accountId, amount: originalDoc.amount, reference: originalDoc.reference, payout: payoutLocation, cassette, then: atmRecord })
         data.transaction = entry.id
         data.collectedAt = new Date().toISOString()
       } else if (data.status !== 'cancelled') throw new APIError('Staff can mark a code collected or cancelled.', 400)

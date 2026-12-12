@@ -267,15 +267,9 @@ export async function postAdjustment(payload: Payload, req: Partial<PayloadReque
     // payout the customer did not get, out of it for a deposit being undone. The notes come from the ATM transaction.
     let cassette = input.cassette
     const atmNet = [{ code: contra, side: input.direction === 'credit' ? 'debit' : 'credit', amount: input.amount } as JournalLine, ...extraLines].filter(l => l.code === '1020').reduce((n, l) => n + (l.side === 'debit' ? l.amount : -l.amount), 0)
-    // The ATM transaction behind the quoted posting: directly, or behind a reversal of it (correcting a correction).
-    let atmTx, viaCorrection = false
-    for (let ref = !cassette ? input.relatedReference : undefined, depth = 0; ref && depth < 5 && !atmTx; depth++) {
-      atmTx = (await payload.find({ collection: 'atm-transactions', req: request as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { ledgerReference: { equals: ref } } })).docs[0]
-      if (!atmTx) {
-        ref = (await payload.find({ collection: 'transactions', req: request as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: ref } } })).docs[0]?.relatedReference ?? undefined
-        viaCorrection = true
-      }
-    }
+    // The ATM transaction behind the quoted posting. Only the original ATM posting itself is followed: reversing a
+    // reversal (for example a "cash not paid" refund) never moves notes; correct the customer against suspense instead.
+    const atmTx = input.relatedReference && !cassette ? (await payload.find({ collection: 'atm-transactions', req: request as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { ledgerReference: { equals: input.relatedReference } } })).docs[0] : undefined
     // A partial reversal of an ATM cash posting would not mirror it, so its notes could never be matched: refuse it.
     if (atmTx && atmNet === 0 && input.kind === 'reversal' && await postingMovedAtmCash(payload, request, input.relatedReference!)) {
       throw new APIError(`An ATM transaction can only be reversed in full, in the opposite direction: ${formatMoney(atmTx.amount ?? 0)}.`, 409)
@@ -284,10 +278,10 @@ export async function postAdjustment(payload: Payload, req: Partial<PayloadReque
     // Credit the customer against suspense instead, and book any cash found through a count (approved by a second person).
     if (atmNet > 0 && !cassette) throw new APIError('This would add notes to an ATM. Credit the customer with an adjustment to suspense instead, and record any cash found with an ATM cash count.', 409)
     if (atmNet !== 0 && !cassette) {
-      if (!atmTx) throw new APIError('This reverses cash at an ATM. Reverse the full amount of the original ATM transaction, quoting its reference.', 409)
-      if (!viaCorrection && (atmTx.status === 'authorized' || atmTx.status === 'unconfirmed')) throw new APIError('This ATM payout is not settled yet. Record whether the cash was paid on the ATM transaction instead.', 409)
+      if (!atmTx) throw new APIError('This would move cash in an ATM. Only an ATM deposit can be reversed this way, in full, quoting its reference. Otherwise correct the customer against suspense and record any cash difference with an ATM cash count.', 409)
+      if (atmTx.status === 'authorized' || atmTx.status === 'unconfirmed') throw new APIError('This ATM payout is not settled yet. Record whether the cash was paid on the ATM transaction instead.', 409)
       const earlier = await payload.count({ collection: 'transactions', req: request as PayloadRequest, overrideAccess: true, where: { and: [{ type: { equals: 'reversal' } }, { relatedReference: { equals: input.relatedReference } }] } })
-      if ((!viaCorrection && atmTx.status === 'reversed') || earlier.totalDocs > 0) throw new APIError('This ATM transaction has already been reversed.', 409)
+      if (atmTx.status === 'reversed' || earlier.totalDocs > 0) throw new APIError('This ATM transaction has already been reversed.', 409)
       const n = notesFromJournal(atmTx.notes)
       cassette = { atmId: typeof atmTx.terminal === 'object' ? atmTx.terminal.id : atmTx.terminal, notes: { 20: n[20] ?? 0, 50: n[50] ?? 0, 100: n[100] ?? 0 }, direction: atmNet > 0 ? 'add' : 'remove' }
     }

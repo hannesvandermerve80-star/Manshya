@@ -122,9 +122,10 @@ export async function POST(request: Request, context: { params: Promise<{ operat
       if (!plan) return bad('This machine cannot pay that exact amount right now. Try another ATM. Your code is still valid.', 409)
       const accountId = typeof hit.account === 'object' ? hit.account.id : hit.account, ownerId = typeof hit.owner === 'object' ? hit.owner.id : hit.owner
       const reference = ref()
-      try { await payload.update({ collection: 'cash-out-codes', id: hit.id, overrideAccess: true, depth: 0, context: { payoutLocation: `ATM ${atm.terminalId}`, cassette: { atmId: atm.id, notes: asNotes(plan), direction: 'remove', atMachine: true } }, data: { status: 'collected', presentedCode: code } }) }
-      catch (e) { return bad(e instanceof Error ? e.message : 'We could not use this code.', 409) }
-      await payload.create({ collection: 'atm-transactions', overrideAccess: true, depth: 0, data: { reference, terminal: atm.id, type: 'cash-code', status: 'authorized', account: accountId, owner: ownerId, amount: hit.amount, notes: toNotes(plan), ledgerReference: `WDR-${hit.reference}`, note: `Cash code ${hit.reference}` } })
+      // The authorised record commits with the debit and the notes (same as a withdrawal), so the payout can always be settled.
+      const atmRecord = (posted: { reference: string }, req: unknown) => payload.create({ collection: 'atm-transactions', req: req as PayloadRequest, overrideAccess: true, depth: 0, data: { reference, terminal: atm.id, type: 'cash-code', status: 'authorized', account: accountId, owner: ownerId, amount: hit.amount, notes: toNotes(plan), ledgerReference: posted.reference, note: `Cash code ${hit.reference}` } })
+      try { await payload.update({ collection: 'cash-out-codes', id: hit.id, overrideAccess: true, depth: 0, context: { payoutLocation: `ATM ${atm.terminalId}`, cassette: { atmId: atm.id, notes: asNotes(plan), direction: 'remove', atMachine: true }, atmRecord }, data: { status: 'collected', presentedCode: code } }) }
+      catch (e) { return bad(e instanceof Error ? e.message : 'We could not use this code.', e instanceof APIError ? e.status : 409) }
       return json({ reference, amount: hit.amount, notes: toNotes(plan) })
     }
 
@@ -185,7 +186,7 @@ export async function POST(request: Request, context: { params: Promise<{ operat
           then: (posted, req) => payload.create({ collection: 'atm-transactions', req: req as PayloadRequest, overrideAccess: true, depth: 0, data: { reference, terminal: atm.id, type: 'withdrawal', status: 'authorized', account: own.id, owner: ownerId, amount, notes: toNotes(plan), ledgerReference: posted.reference } }) })
         return json({ reference, amount, notes: toNotes(plan), balanceAfter: entry.balanceAfter })
       } catch (e) {
-        return bad(e instanceof Error ? e.message : 'We could not complete the withdrawal.', 409)
+        return bad(e instanceof Error ? e.message : 'We could not complete the withdrawal.', e instanceof APIError ? e.status : 409)
       }
     }
 

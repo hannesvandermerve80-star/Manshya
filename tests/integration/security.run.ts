@@ -620,7 +620,13 @@ await check('a payout made before general-ledger cut-over books only its receiva
 await check('a cash code paid at an ATM is booked to ATM cash, one paid at the counter to the vault', async () => {
   const mk = async (ref: string) => payload.create({ collection: 'cash-out-codes', overrideAccess: true, depth: 0, data: { reference: ref, account: a.id, owner: alice.id, amount: 2_000, codeHash: hashCashCode(payload, ref, '12345678'), expiresAt: new Date(Date.now() + 3_600_000).toISOString(), status: 'ready' } as never })
   const atmCode = await mk(`CCA-${run}`), counterCode = await mk(`CCB-${run}`)
-  await payload.update({ collection: 'cash-out-codes', id: atmCode.id, overrideAccess: true, depth: 0, context: { payoutLocation: 'ATM T-TEST', cassette: k20(1) }, data: { status: 'collected', presentedCode: '12345678' } as never })
+  // Without the ATM's payout record the redemption is refused: the record must commit with the debit.
+  await assert.rejects(payload.update({ collection: 'cash-out-codes', id: atmCode.id, overrideAccess: true, depth: 0, context: { payoutLocation: 'ATM T-TEST', cassette: k20(1) }, data: { status: 'collected', presentedCode: '12345678' } as never }), /did not provide its payout record/)
+  const atmRecord = (posted: { reference: string }, req: unknown) => payload.create({ collection: 'atm-transactions', req: req as never, overrideAccess: true, depth: 0, data: { reference: `CCAT-${run}`, terminal: cashAtm.id, type: 'cash-code', status: 'authorized', account: a.id, owner: alice.id, amount: 2_000, notes: { 20: 1 }, ledgerReference: posted.reference } as never })
+  await payload.update({ collection: 'cash-out-codes', id: atmCode.id, overrideAccess: true, depth: 0, context: { payoutLocation: 'ATM T-TEST', cassette: k20(1), atmRecord }, data: { status: 'collected', presentedCode: '12345678' } as never })
+  const rec = (await payload.find({ collection: 'atm-transactions', overrideAccess: true, where: { reference: { equals: `CCAT-${run}` } } })).docs[0]
+  assert.equal(rec?.status, 'authorized'); assert.equal(rec?.ledgerReference, `WDR-CCA-${run}`)
+  await payload.update({ collection: 'atm-transactions', id: rec.id, overrideAccess: true, data: { status: 'completed' } as never })
   await payload.update({ collection: 'cash-out-codes', id: counterCode.id, overrideAccess: true, depth: 0, data: { status: 'collected', presentedCode: '12345678' } as never })
   const contraOf = async (ref: string) => {
     const tx = (await payload.find({ collection: 'transactions', overrideAccess: true, depth: 0, limit: 1, where: { reference: { equals: `WDR-${ref}` } } })).docs[0]
@@ -900,6 +906,18 @@ await check('the general ledger cut-over runs once only', async () => {
     } finally {
       await db.run(sql`UPDATE journal_entries SET reference = 'ATM-CASH-CUTOVER' WHERE reference = 'HIDDEN-ATM-CASH-CUTOVER'`)
     }
+    await recOk()
+  })
+  await check('reversing a "cash not paid" refund never takes notes out of an ATM', async () => {
+    await payload.update({ collection: 'atms', id: atm.id, overrideAccess: true, data: { status: 'online' } as never })
+    const before = await balance(a.id as number), c0 = await cassetteOf(atm.id)
+    const w = await postWithdrawal(payload, undefined, { accountId: a.id, amount: 2_000, reference: `NP-${run}`, payout: 'ATM T-1', cassette: { atmId: atm.id, notes: { 20: 1 }, direction: 'remove' } })
+    await payload.create({ collection: 'atm-transactions', overrideAccess: true, depth: 0, data: { reference: `NPT-${run}`, terminal: atm.id, type: 'withdrawal', status: 'reversed', account: a.id, owner: alice.id, amount: 2_000, notes: { 20: 1 }, ledgerReference: w.reference } as never })
+    const refund = await postAdjustment(payload, undefined, { accountId: a.id, kind: 'reversal', direction: 'credit', amount: 2_000, reason: 'ATM cash was not paid out', contra: '1020', relatedReference: w.reference, cassette: { atmId: atm.id, notes: { 20: 1 }, direction: 'add' } })
+    assert.deepEqual(await cassetteOf(atm.id), c0); assert.equal(await balance(a.id as number), before)
+    await assert.rejects(postAdjustment(payload, undefined, { accountId: a.id, kind: 'reversal', direction: 'debit', amount: 2_000, reason: 'refund in error', relatedReference: refund.reference }), /This would move cash in an ATM/)
+    assert.deepEqual(await cassetteOf(atm.id), c0); assert.equal(await balance(a.id as number), before)
+    await payload.update({ collection: 'atms', id: atm.id, overrideAccess: true, data: { status: 'maintenance' } as never })
     await recOk()
   })
   await check('the ATM cash cut-over runs once only', async () => {
