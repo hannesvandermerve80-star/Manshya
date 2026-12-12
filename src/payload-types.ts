@@ -1377,7 +1377,7 @@ export interface AtmSession {
   createdAt: string;
 }
 /**
- * Put the ATM in maintenance first. A second operations staff member must approve before the cash is booked.
+ * Put the ATM in maintenance and settle its unconfirmed payouts first. A second operations staff member must approve before the cash is booked.
  *
  * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "atm-cash-events".

@@ -121,11 +121,8 @@ export async function up({ db, payload, req }: MigrateUpArgs): Promise<void> {
 }
 
 export async function down({ db, payload, req }: MigrateDownArgs): Promise<void> {
-  // Children first. Journals already booked by ATM cash events stay: the general ledger is immutable.
-  await db.run(sql`DROP TABLE \`atm_cash_events_rels\`;`)
-  await db.run(sql`DROP TABLE \`atm_cash_events\`;`)
-  await db.run(sql`DROP TABLE \`_atm_cash_events_v_rels\`;`)
-  await db.run(sql`DROP TABLE \`_atm_cash_events_v\`;`)
+  // First remove the locked-documents link to atm_cash_events (rebuild that table without the column), so the drops
+  // below cannot hit a foreign key. The pragma is not relied on: SQLite ignores it inside a transaction.
   await db.run(sql`PRAGMA foreign_keys=OFF;`)
   await db.run(sql`CREATE TABLE \`__new_payload_locked_documents_rels\` (
   	\`id\` integer PRIMARY KEY NOT NULL,
@@ -247,4 +244,9 @@ export async function down({ db, payload, req }: MigrateDownArgs): Promise<void>
   await db.run(sql`CREATE INDEX \`payload_locked_documents_rels_loan_applications_id_idx\` ON \`payload_locked_documents_rels\` (\`loan_applications_id\`);`)
   await db.run(sql`CREATE INDEX \`payload_locked_documents_rels_gl_accounts_id_idx\` ON \`payload_locked_documents_rels\` (\`gl_accounts_id\`);`)
   await db.run(sql`CREATE INDEX \`payload_locked_documents_rels_journal_entries_id_idx\` ON \`payload_locked_documents_rels\` (\`journal_entries_id\`);`)
+  // Then the event tables, children first. Journals already booked by ATM cash events stay: the ledger is immutable.
+  await db.run(sql`DROP TABLE \`atm_cash_events_rels\`;`)
+  await db.run(sql`DROP TABLE \`_atm_cash_events_v_rels\`;`)
+  await db.run(sql`DROP TABLE \`_atm_cash_events_v\`;`)
+  await db.run(sql`DROP TABLE \`atm_cash_events\`;`)
 }

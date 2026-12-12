@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { APIError, type CollectionConfig } from 'payload'
 import { hasRole, noField } from './banking-access'
-import { postAtmCashEvent, type AtmCashKind } from '../lib/ledger'
+import { decideAtmCashEvent } from '../lib/ledger'
 
 const idOf = (v: unknown) => (v && typeof v === 'object' ? (v as { id: number | string }).id : (v as number | string))
 const count = (v: unknown) => {
@@ -21,10 +21,10 @@ const count = (v: unknown) => {
  */
 export const ATMCashEvents: CollectionConfig = {
   slug: 'atm-cash-events',
-  admin: { group: 'ATM network', useAsTitle: 'reference', defaultColumns: ['reference', 'atm', 'kind', 'status', 'valueKwacha', 'differenceKwacha', 'createdAt'], description: 'Put the ATM in maintenance first. A second operations staff member must approve before the cash is booked.' },
+  admin: { group: 'ATM network', useAsTitle: 'reference', defaultColumns: ['reference', 'atm', 'kind', 'status', 'valueKwacha', 'differenceKwacha', 'createdAt'], description: 'Put the ATM in maintenance and settle its unconfirmed payouts first. A second operations staff member must approve before the cash is booked.' },
   access: { create: hasRole('operations'), read: hasRole('operations', 'compliance', 'teller'), update: hasRole('operations'), delete: () => false },
   hooks: {
-    beforeChange: [async ({ data, operation, originalDoc, req }) => {
+    beforeChange: [async ({ context, data, operation, originalDoc, req }) => {
       if (operation === 'create') {
         if (!req.user) throw new APIError('Only staff can record ATM cash.', 403)
         if (!['load', 'unload', 'count'].includes(String(data.kind))) throw new APIError('Choose load, unload or count.', 400)
@@ -34,19 +34,21 @@ export const ATMCashEvents: CollectionConfig = {
         await req.payload.findByID({ collection: 'atms', id: idOf(data.atm), req, depth: 0, overrideAccess: true }).catch(() => { throw new APIError('Choose the ATM.', 400) })
         return { atm: idOf(data.atm), kind: data.kind, notes, reason: String(data.reason).trim(), reference: `ACE-${randomBytes(6).toString('hex').toUpperCase()}`, status: 'pending', requestedBy: req.user.id }
       }
+      // The decision itself is saved by decideAtmCashEvent inside the ledger transaction; let that save through.
+      if (context?.atmCashDecision === true) return data
       // Update: a pending event can be approved or rejected once, by an operations staff member other than the one who recorded it.
       if (!originalDoc || originalDoc.status !== 'pending') throw new APIError('This cash event has already been decided and cannot be changed.', 409)
       if (data.status !== 'approved' && data.status !== 'rejected') throw new APIError('Approve or reject this cash event.', 400)
       if (!req.user || String(idOf(originalDoc.requestedBy)) === String(req.user.id)) throw new APIError('A different staff member must approve this. You cannot approve your own cash event.', 403)
-      const decided = { decidedBy: req.user.id, decidedAt: new Date().toISOString() }
-      if (data.status === 'rejected') {
-        const note = String(data.decisionNote ?? '').trim()
-        if (note.length < 5) throw new APIError('Say why you are rejecting this cash event.', 400)
-        return Object.assign(data, { ...decided, status: 'rejected', decisionNote: note })
-      }
-      const n = originalDoc.notes ?? {}
-      const result = await postAtmCashEvent(req.payload, req, { reference: originalDoc.reference, atmId: idOf(originalDoc.atm), kind: originalDoc.kind as AtmCashKind, notes: { 20: n.notes20 ?? 0, 50: n.notes50 ?? 0, 100: n.notes100 ?? 0 } })
-      return Object.assign(data, { ...decided, status: 'approved', decisionNote: String(data.decisionNote ?? '').trim() || null, before: result.before, after: result.after, differenceNgwee: result.differenceNgwee, journalReference: result.journalReference })
+      // Validate everything before any cash moves: collection hooks run before field validation.
+      const note = String(data.decisionNote ?? '').trim()
+      if (note.length > 200) throw new APIError('Keep the decision note to 200 characters.', 400)
+      if (data.status === 'rejected' && note.length < 5) throw new APIError('Say why you are rejecting this cash event.', 400)
+      // A validation-only run saves nothing, so it must not book anything either.
+      if (operation !== 'update') return data
+      const done = await decideAtmCashEvent(req.payload, req, { eventId: originalDoc.id, decision: data.status, decidedBy: req.user.id, note })
+      const keys = ['status', 'decidedBy', 'decidedAt', 'decisionNote', 'before', 'after', 'differenceNgwee', 'journalReference'] as const
+      return Object.assign(data, Object.fromEntries(keys.map(k => [k, (done as unknown as Record<string, unknown>)[k] ?? null])))
     }],
   },
   fields: [
