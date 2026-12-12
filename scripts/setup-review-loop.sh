@@ -40,7 +40,9 @@ echo "  select 'Only select repositories' > $(basename "$REPO"), and install."
 if ask "Is the Claude GitHub App installed on $REPO?"; then ok "Claude GitHub App installed"; else todo "Install it, then run this script again"; exit 0; fi
 
 bold "Step 3 of 6: give the workflow a Claude credential (encrypted Actions secret)"
-secrets=$(gh secret list --repo "$REPO" --json name --jq '.[].name' 2>/dev/null || true)
+# A failed listing must not look like "no secrets": that would skip removing an old credential.
+secrets=$(gh secret list --repo "$REPO" --json name --jq '.[].name') || fail "Could not list the Actions secrets of $REPO. Nothing changed; check your access and run this script again."
+
 existing=$(grep -xE 'CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY' <<< "$secrets" | paste -sd ' ' - || true)
 set_secret=true
 if [[ -n "$existing" ]]; then
@@ -65,6 +67,13 @@ if [[ "$set_secret" == true ]]; then
     gh secret delete "$other" --repo "$REPO" > /dev/null
     ok "Removed the previous $other secret, so only $name is used. Revoke the old credential too (claude.ai or platform.claude.com)."
   fi
+elif [[ "$existing" == *" "* ]]; then
+  # Both kinds are set. ANTHROPIC_API_KEY takes precedence, so an old key would silently win.
+  echo "  Both CLAUDE_CODE_OAUTH_TOKEN and ANTHROPIC_API_KEY are set; ANTHROPIC_API_KEY is the one used."
+  read -r -p "  Keep which? 1) CLAUDE_CODE_OAUTH_TOKEN  2) ANTHROPIC_API_KEY: " keep
+  case "$keep" in 1) drop=ANTHROPIC_API_KEY ;; 2) drop=CLAUDE_CODE_OAUTH_TOKEN ;; *) fail "Choose 1 or 2." ;; esac
+  gh secret delete "$drop" --repo "$REPO" > /dev/null
+  ok "Removed $drop, so exactly one credential is used. Revoke it too if it is no longer needed."
 fi
 
 bold "Step 4 of 6: allow the merge workflow to merge"
@@ -73,8 +82,17 @@ echo "  The workflows ask for exactly the permissions they need in their own fil
 ok "Default workflow token permission: $perm (left as it is)"
 
 bold "Step 5 of 6: protect main (second lock: nothing reaches production around the gates)"
-current=$(gh api "repos/$REPO/branches/main/protection" 2>/dev/null || true)
-[[ -n "$current" ]] || current='{}'
+# Only a confirmed "not protected" answer counts as no protection: any other failed read stops here, so existing
+# checks and approvals are never overwritten by mistake.
+errfile=$(mktemp); payload=''
+trap 'rm -f "$errfile" ${payload:+"$payload"}' EXIT
+if current=$(gh api "repos/$REPO/branches/main/protection" 2> "$errfile"); then
+  :
+elif grep -q 'Branch not protected' "$errfile"; then
+  current='{}'
+else
+  fail "Could not read the current protection of main. Nothing changed; check your admin access and run this script again."
+fi
 current_reviews=$(jq -r '.required_pull_request_reviews.required_approving_review_count // 0' <<< "$current")
 current_checks=$(jq -r '[(.required_status_checks.checks // [])[].context, (.required_status_checks.contexts // [])[]] | unique | .[]' <<< "$current")
 if [[ "$current" != '{}' ]]; then ok "main already has protection (required approvals: $current_reviews). Its existing required checks and settings are kept."; fi
@@ -87,14 +105,13 @@ echo
 echo "  Required approvals: 1 is recommended, so nobody with write access can merge without an approval. The automatic"
 echo "  merge relies on CodeRabbit's approval counting. If GitHub does not count it on this repository, automatic merges"
 echo "  wait instead (the auto-merge log then shows 'blocked'): approve yourself, or run this script again and choose 0."
-read -r -p "  Required approvals, 0 or 1 [current: $current_reviews, recommended: 1]: " reviews
+read -r -p "  Required approvals, 0 or 1, or Enter to keep the current $current_reviews [recommended: 1]: " reviews
 reviews=${reviews:-$current_reviews}
-[[ "$reviews" =~ ^[01]$ ]] || fail "Enter 0 or 1."
+[[ "$reviews" =~ ^[01]$ || "$reviews" == "$current_reviews" ]] || fail "Enter 0, 1, or press Enter to keep $current_reviews."
 if (( reviews < current_reviews )); then ask "Lower required approvals from $current_reviews to $reviews?" || fail "Nothing changed."; fi
 protected=false
 if ask "Apply this protection to main (required approvals: $reviews)?"; then
   payload=$(mktemp)
-  trap 'rm -f "$payload"' EXIT
   CHECKS="$all_checks" REVIEWS="$reviews" CURRENT="$current" python3 - > "$payload" <<'PY'
 import json, os
 cur = json.loads(os.environ["CURRENT"])
@@ -122,7 +139,7 @@ PY
   ok "main is protected. Effective: approvals $(jq -r '.required_pull_request_reviews.required_approving_review_count // 0' <<< "$effective"), up to date with main $(jq -r '.required_status_checks.strict' <<< "$effective"), checks: $(jq -r '[.required_status_checks.checks[].context] | join(", ")' <<< "$effective")"
   protected=true
 else
-  todo "Skipped. Automatic merging stays off until main is protected; run this script again at any time."
+  todo "Skipped. This run does not switch automatic merging on; run this script again at any time."
 fi
 
 bold "Step 6 of 6: check CodeRabbit"
@@ -135,7 +152,16 @@ if [[ "$protected" == true ]]; then
   gh variable set AUTO_MERGE_ENABLED --repo "$REPO" --body true > /dev/null
   ok "Automatic merging is on (repository variable AUTO_MERGE_ENABLED=true). Set it to false to switch it off at any time."
 else
-  todo "Automatic merging stays off: it is switched on only after main is protected."
+  stored=$(gh variable get AUTO_MERGE_ENABLED --repo "$REPO" 2>/dev/null || echo unset)
+  if [[ "$stored" == true ]]; then
+    todo "Automatic merging is still ON from an earlier setup (AUTO_MERGE_ENABLED=true); its other gates still apply."
+    if ask "Switch automatic merging off?"; then
+      gh variable set AUTO_MERGE_ENABLED --repo "$REPO" --body false > /dev/null
+      ok "Automatic merging is off (AUTO_MERGE_ENABLED=false)."
+    fi
+  else
+    todo "Automatic merging is off (AUTO_MERGE_ENABLED=$stored): it is switched on only after main is protected."
+  fi
   exit 0
 fi
 

@@ -101,9 +101,27 @@ jobs:
       - if: steps.current.outputs.go == 'true' && fromJSON(steps.rounds.outputs.done) < fromJSON(env.MAX_ROUNDS)
         run: pnpm install --frozen-lockfile
 
-      - name: Claude reads, verifies and fixes the findings
+      # Setup takes minutes: read the pull request again immediately before Claude starts, so an opt-out label, a draft,
+      # a close or a new push made meanwhile still stops this run.
+      - name: Recheck the pull request before the fix
+        id: again
         if: steps.current.outputs.go == 'true' && fromJSON(steps.rounds.outputs.done) < fromJSON(env.MAX_ROUNDS)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REVIEWED: ${{ github.event.review.commit_id }}
+        run: |
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR")
+          ok=$(jq -r --arg sha "$REVIEWED" '.state == "open" and (.draft | not) and .head.sha == $sha and ([.labels[].name | select(. == "needs-human" or . == "no-auto-fix")] | length == 0)' <<< "$pr")
+          [ "$ok" = true ] || echo "The pull request changed since the review (closed, draft, opt-out label or new commit): not fixing."
+          echo "go=$ok" >> "$GITHUB_OUTPUT"
+
+      - name: Claude reads, verifies and fixes the findings
+        if: steps.again.outputs.go == 'true'
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1
+        env:
+          # For the pre-push recheck (gh pr view) only.
+          GH_TOKEN: ${{ github.token }}
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -136,7 +154,9 @@ jobs:
             5. Commit all fixes as ONE commit on this branch. The commit message must start with a one-line summary
                and end with the trailer line exactly:
                Auto-fix-round: ${{ steps.rounds.outputs.next }}
-               You are on the exact commit CodeRabbit reviewed (detached). Push with
+               You are on the exact commit CodeRabbit reviewed (detached). Immediately before pushing, run `gh pr view ${{ github.event.pull_request.number }} --json state,isDraft,labels,headRefOid`: if the
+               pull request is no longer open, is a draft, has the label `no-auto-fix` or `needs-human`, or its head is no longer
+               ${{ github.event.review.commit_id }}, do not push; comment that the fix was withheld and stop. Otherwise push with
                `git push origin HEAD:refs/heads/${{ github.event.pull_request.head.ref }}` (a normal, fast-forward push:
                if the branch moved on meanwhile it fails, and you then stop and say so). Never push to main, never
                merge, never approve, never force-push.
