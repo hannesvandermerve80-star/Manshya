@@ -1435,8 +1435,8 @@ await check('the general ledger cut-over runs once only', async () => {
   })
 
   // Payout results for a released withdrawal.
-  const paidWithdrawal = async (method: 'bank-account' | 'mobile-money', amount: number) => {
-    const w = await payload.create({ collection: 'withdrawal-requests', overrideAccess: true, data: { reference: `GWD-${run}-${++n}`, account: ga.id, owner: gina.id, amount, payoutMethod: method, payoutDetails: 'Test 000111222', status: 'pending' } as never })
+  const paidWithdrawal = async (method: 'bank-account' | 'mobile-money', amount: number, account: { id: unknown } = ga, owner: unknown = gina.id) => {
+    const w = await payload.create({ collection: 'withdrawal-requests', overrideAccess: true, data: { reference: `GWD-${run}-${++n}`, account: account.id, owner, amount, payoutMethod: method, payoutDetails: 'Test 000111222', status: 'pending' } as never })
     await payload.update({ collection: 'withdrawal-requests', id: w.id, ...asOps1(), data: { status: 'approved' } as never })
     await payload.update({ collection: 'withdrawal-requests', id: w.id, ...asOps2(), data: { status: 'paid' } as never })
     return w
@@ -1461,21 +1461,65 @@ await check('the general ledger cut-over runs once only', async () => {
     assert.equal(await balance(ga.id as number), before + 3_000)
     await recOk()
   })
-  await check('a payout staff already reversed cannot also be returned by the provider', async () => {
+  await check('a provider return after staff already credited the payout back in full is recorded, with no second credit', async () => {
     const w = await paidWithdrawal('bank-account', 1_500)
     await postAdjustment(payload, undefined, { accountId: ga.id, kind: 'reversal', direction: 'credit', amount: 1_500, reason: 'Payout failed', relatedReference: `WDR-${w.reference}` })
     const before = await balance(ga.id as number)
-    await denied(result(w.reference!, 'returned'))
+    const r = await result(w.reference!, 'returned')
+    assert.equal(r.status, 'returned')
     assert.equal(await balance(ga.id as number), before)
+    assert.equal(await statusOf(w.id), 'returned')
     await recOk()
   })
-  await check('staff cannot reverse the same posting twice', async () => {
-    const w = await paidWithdrawal('bank-account', 400)
-    const rev = () => postAdjustment(payload, undefined, { accountId: ga.id, kind: 'reversal', direction: 'credit', amount: 400, reason: 'Payout failed', relatedReference: `WDR-${w.reference}` })
+  await check('after a partial staff correction, a provider return credits back only the rest', async () => {
+    const w = await paidWithdrawal('bank-account', 1_000)
+    await postAdjustment(payload, undefined, { accountId: ga.id, kind: 'reversal', direction: 'credit', amount: 300, reason: 'Fee taken by receiving bank refunded', relatedReference: `WDR-${w.reference}` })
     const before = await balance(ga.id as number)
-    const raced = await Promise.allSettled([rev(), rev()])
+    await result(w.reference!, 'returned')
+    assert.equal(await balance(ga.id as number), before + 700)
+    await denied(postAdjustment(payload, undefined, { accountId: ga.id, kind: 'reversal', direction: 'credit', amount: 1, reason: 'One more', relatedReference: `WDR-${w.reference}` }))
+    await recOk()
+  })
+  await check('a payout returned to a frozen or closed account goes to suspense, and the account stays restricted', async () => {
+    for (const [i, status] of (['frozen', 'closed'] as const).entries()) {
+      // The payout empties the account (a closed account must be empty), then the provider returns it.
+      const owner = await mkUser(`gw-return-${status}`)
+      const acct = await mkAccount(owner.id as number, 893 + i)
+      await dep(payload, undefined, { accountId: acct.id, amount: 500, method: 'cash', externalReference: `GW-R-${status}-${run}` })
+      const w = await paidWithdrawal('bank-account', 500, acct, owner.id)
+      await payload.update({ collection: 'accounts', id: acct.id, overrideAccess: true, data: { status } as never })
+      const suspense = await glOf('1900')
+      const r = await result(w.reference!, 'returned')
+      assert.equal(r.status, 'returned')
+      assert.equal(await balance(acct.id as number), 0, `no credit to a ${status} account`)
+      assert.equal(await glOf('1900'), suspense - 500, 'the returned money is held in suspense')
+      assert.equal((await payload.findByID({ collection: 'accounts', id: acct.id, overrideAccess: true })).status, status)
+      assert.equal(await statusOf(w.id), 'returned')
+    }
+    await recOk()
+  })
+  await check('the report dates a payout by its release, not by later edits to the request', async () => {
+    const w = await paidWithdrawal('bank-account', 450)
+    const tx = (await payload.find({ collection: 'transactions', overrideAccess: true, where: { reference: { equals: `WDR-${w.reference}` } } })).docs[0]
+    await payload.update({ collection: 'withdrawal-requests', id: w.id, ...asOps1(), data: { staffNote: 'Customer called to confirm the account details.' } as never })
+    const reports = await gw.gatewayReport(payload, new Date(Date.now() - 86_400_000))
+    assert.ok(reports.find(r => r.rail === 'eft')!.payoutsReleased.count >= 1)
+    const later = await gw.gatewayReport(payload, new Date(Date.parse(tx.createdAt) + 1000))
+    assert.ok(!later.find(r => r.rail === 'eft')!.awaitingResult.some(p => p.reference === w.reference), 'a payout released before the period is not counted in it')
+    const recent = await gw.gatewayReport(payload, new Date(Date.parse(tx.createdAt) - 1000))
+    assert.equal(recent.find(r => r.rail === 'eft')!.payoutsReleased.total >= 450, true)
+  })
+  await check('staff reversals of one posting can never add up to more than the posting (partial corrections allowed)', async () => {
+    const w = await paidWithdrawal('bank-account', 400)
+    const rev = (amount: number) => postAdjustment(payload, undefined, { accountId: ga.id, kind: 'reversal', direction: 'credit', amount, reason: 'Payout failed', relatedReference: `WDR-${w.reference}` })
+    const before = await balance(ga.id as number)
+    const raced = await Promise.allSettled([rev(400), rev(400)])
     assert.equal(raced.filter(r => r.status === 'fulfilled').length, 1)
     assert.equal(await balance(ga.id as number), before + 400)
+    const w2 = await paidWithdrawal('bank-account', 400)
+    const rev2 = (amount: number) => postAdjustment(payload, undefined, { accountId: ga.id, kind: 'reversal', direction: 'credit', amount, reason: 'Partial correction', relatedReference: `WDR-${w2.reference}` })
+    await rev2(100); await rev2(300)
+    await denied(rev2(1))
     await recOk()
   })
   await check('settlement is recorded without moving money; a later return still credits back once', async () => {

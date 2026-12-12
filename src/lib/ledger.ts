@@ -52,15 +52,17 @@ export async function payoutRecovery(payload: Payload, req: Partial<PayloadReque
 }
 
 /**
- * Whether a posting has already been reversed: any reversal on the same account, in the opposite direction, that
- * quotes its reference. Used so a payout returned by a provider and a staff reversal can never both credit it back.
+ * How much of a posting has been reversed so far: reversals on the same account, in the opposite direction, that quote
+ * its reference (staff corrections, full or partial, and provider returns). A posting can never be reversed for more
+ * than its amount, so a payout returned by a provider and a staff reversal can never both credit it back in full.
  */
-export async function postingReversed(payload: Payload, req: Partial<PayloadRequest> | undefined, reference: string) {
+export async function reversedSoFar(payload: Payload, req: Partial<PayloadRequest> | undefined, reference: string) {
   const tx = (await payload.find({ collection: 'transactions', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: reference } } })).docs[0]
-  if (!tx) return false
+  if (!tx) return null
   const account = typeof tx.account === 'object' && tx.account ? tx.account.id : tx.account
-  const n = await payload.count({ collection: 'transactions', req: req as PayloadRequest, overrideAccess: true, where: { and: [{ relatedReference: { equals: reference } }, { type: { equals: 'reversal' } }, { direction: { equals: tx.direction === 'debit' ? 'credit' : 'debit' } }, { account: { equals: account } }] } })
-  return n.totalDocs > 0
+  const rows = await payload.find({ collection: 'transactions', req: req as PayloadRequest, depth: 0, limit: 500, pagination: false, overrideAccess: true, select: { amount: true }, where: { and: [{ relatedReference: { equals: reference } }, { type: { equals: 'reversal' } }, { direction: { equals: tx.direction === 'debit' ? 'credit' : 'debit' } }, { account: { equals: account } }] } })
+  const reversed = rows.docs.reduce((n, r) => n + (r.amount ?? 0), 0)
+  return { posting: tx, reversed, remaining: Math.max(0, tx.amount - reversed) }
 }
 
 export const limits = () => ({
@@ -332,9 +334,12 @@ export async function postAdjustment(payload: Payload, req: Partial<PayloadReque
       // A recovery of a loan payout cannot be cancelled: the loan was declined on the strength of it.
       if (target?.type === 'reversal' && target.relatedReference?.startsWith('LOAN-')) throw new APIError('This reversal recovered a loan payout and cannot be cancelled.', 409)
     }
-    // A posting is reversed once: a second reversal (by staff, or after a provider returned the payout) is refused.
-    // The machine's own "cash not paid" settlement (cassette or settlement step) has its once-per-payout check below.
-    if (input.kind === 'reversal' && input.relatedReference && !input.then && !input.cassette && await postingReversed(payload, request, input.relatedReference)) throw new APIError('This posting has already been reversed.', 409)
+    // A posting is never reversed for more than its amount, across staff corrections (full or partial) and provider
+    // returns. The machine's own "cash not paid" settlement (cassette or settlement step) has its once-per-payout check below.
+    if (input.kind === 'reversal' && input.relatedReference && !input.then && !input.cassette) {
+      const so = await reversedSoFar(payload, request, input.relatedReference)
+      if (so && so.posting.direction !== input.direction && input.amount > so.remaining) throw new APIError(so.remaining === 0 ? 'This posting has already been reversed in full.' : `Only ${formatMoney(so.remaining)} of this posting is left to reverse.`, 409)
+    }
     if (input.kind === 'reversal' && !input.contra && input.relatedReference) {
       const mirror = await mirrorOfPosting(payload, request, input.relatedReference, input.accountId, input.direction, input.amount)
       if (mirror) { contra = mirror.contra; extraLines = mirror.extraLines }
