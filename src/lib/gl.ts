@@ -14,7 +14,7 @@ import { sql } from '@payloadcms/db-sqlite'
 export type GlType = 'asset' | 'liability' | 'equity' | 'income' | 'expense'
 export type GlCode =
   | '1010' | '1020' | '1030' | '1040' | '1200' | '1900' | '1950' | '1960' | '1990'
-  | '2010' | '2020' | '2030' | '2300'
+  | '2010' | '2020' | '2030' | '2300' | '2400'
   | '4100' | '4200' | '5100'
 
 export const CHART: Record<GlCode, { name: string; type: GlType; description: string }> = {
@@ -31,6 +31,7 @@ export const CHART: Record<GlCode, { name: string; type: GlType; description: st
   '2020': { name: 'Customer deposits: Savings', type: 'liability', description: 'Balances of Savings accounts.' },
   '2030': { name: 'Customer deposits: Business', type: 'liability', description: 'Balances of Business accounts.' },
   '2300': { name: 'Unearned loan interest', type: 'liability', description: 'Agreed loan interest not yet earned.' },
+  '2400': { name: 'Card scheme settlement payable', type: 'liability', description: 'Captured card purchases owed to the card scheme (less card refunds) until the scheme settlement is paid.' },
   '4100': { name: 'Fee income', type: 'income', description: 'Bank charges. Fee refunds are debited here.' },
   '4200': { name: 'Interest income', type: 'income', description: 'Loan interest earned.' },
   '5100': { name: 'Interest expense', type: 'expense', description: 'Interest paid to savers.' },

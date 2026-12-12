@@ -14,7 +14,7 @@ const privateCollections = [
   'scheduled-transfers', 'deposits', 'atm-sessions', 'atm-transactions', 'atms', 'cash-out-codes',
   'commitment-fees', 'otp-challenges', 'risk-flags', 'whatsapp-sessions', 'push-subscriptions',
   'job-applications', 'job-application-documents', 'support-requests', 'careers-audit', 'vacancies',
-  'folders', 'tags', 'gl-accounts', 'journal-entries', 'atm-cash-events',
+  'folders', 'tags', 'gl-accounts', 'journal-entries', 'atm-cash-events', 'holds', 'card-transactions',
 ]
 // Public by design: site images and published leadership profiles.
 const publicCollections = ['media', 'leaders']
@@ -127,6 +127,15 @@ await check('GET /staff/reports/ledger shows no ledger data without login', asyn
   expect(/Sign in to the/.test(r.text), 'expected the sign-in message')
   expect(!/Trial balance|Reconciliation|Migration suspense/.test(r.text), 'ledger figures shown to an anonymous visitor')
 })
+
+// The card network accepts only authenticated messages through its adapter; anonymous or unsigned messages get nothing.
+for (const op of ['authorize', 'capture', 'reverse', 'refund']) {
+  await check(`POST /card-network/${op} without a valid signature is refused and processes nothing`, async () => {
+    const r = await call(`/card-network/${op}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ networkReference: 'PROBE-123456', cardToken: 'tok_probe_000', amount: 100, currency: 'ZMW', merchant: { name: 'Probe', country: 'ZM' }, channel: 'pos' }) })
+    expect(r.status === 503 || r.status === 401, `expected 503 (not configured) or 401 (bad signature), got ${r.status}: ${r.text.slice(0, 160)}`)
+    expect(!r.body || r.body.approved !== true, 'a card payment was approved without a signature')
+  })
+}
 
 // Without an origin the cross-site request check must refuse it first.
 await check('POST /banking/transfer without an origin is refused by the origin check', async () => {

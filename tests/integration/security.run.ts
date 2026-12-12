@@ -973,6 +973,154 @@ await check('the general ledger cut-over runs once only', async () => {
   })
 }
 
+// ---- Cards and holds (Phase 7) ----
+{
+  const { authorizeCardPayment, captureCardPayment, reverseCardAuthorization, refundCardPayment } = await import('../../src/lib/card-auth')
+  const { availableBalance, heldAmount, postDeposit: dep } = await import('../../src/lib/ledger')
+  const { mockAdapter, signMockMessage, activeCardNetwork } = await import('../../src/lib/card-network')
+  const recOk = async () => { const rec = await reconcile(payload); assert.ok(rec.ok, rec.checks.filter(c => !c.ok).map(c => `${c.name}: expected ${c.expected}, got ${c.actual}`).join('; ')) }
+  const glOf = async (code: string) => (await trialBalance(payload)).rows.find(r => r.code === code)?.balance ?? 0
+  const carol = await mkUser('cardholder-c'), dave = await mkUser('cardholder-d')
+  const ca = await mkAccount(carol.id as number, 871), da = await mkAccount(dave.id as number, 872)
+  await dep(payload, undefined, { accountId: ca.id, amount: 100_000, method: 'cash', externalReference: `CF-${run}` })
+  await dep(payload, undefined, { accountId: da.id, amount: 50_000, method: 'cash', externalReference: `DF-${run}` })
+  const mkCard = (owner: unknown, account: unknown, token: string, extra: object = {}) => payload.create({ collection: 'cards', overrideAccess: true, data: { reference: `CRD${token}`, owner, account, status: 'active', processorRef: token, last4: '4242', expiry: '12/30', ...extra } as never })
+  const card = await mkCard(carol.id, ca.id, `tok_c_${run}`), daveCard = await mkCard(dave.id, da.id, `tok_d_${run}`)
+  let n = 0
+  const ref = () => `NET-${run}-${++n}`
+  const auth = (amount: number, extra: Partial<Parameters<typeof authorizeCardPayment>[1]> = {}) => authorizeCardPayment(payload, { networkReference: ref(), cardToken: card.processorRef!, amount, currency: 'ZMW', merchant: { name: 'Shoprite Manda Hill', category: '5411', country: 'ZM' }, channel: 'pos', adapter: 'test', ...extra })
+
+  await check('a card authorisation holds funds: available balance falls, the balance does not, and nothing else can spend them', async () => {
+    const r = await auth(30_000)
+    assert.equal(r.approved, true)
+    assert.equal(await balance(ca.id as number), 100_000); assert.equal(await heldAmount(payload, undefined, ca.id), 30_000); assert.equal(await availableBalance(payload, undefined, ca.id), 70_000)
+    await assert.rejects(postWithdrawal(payload, undefined, { accountId: ca.id, amount: 80_000, reference: `HW-${run}`, payout: 'cash' }), /reserved for pending card payments/)
+    await assert.rejects(postTransfer(payload, { fromAccountNumber: ca.accountNumber!, toAccountNumber: da.accountNumber!, amount: 70_001, narrative: 'test', idempotencyKey: `HT-${run}`, ownerId: carol.id }), /reserved for pending card payments|Insufficient/)
+    assert.equal(await balance(ca.id as number), 100_000)
+    await reverseCardAuthorization(payload, { networkReference: r.networkReference })
+    assert.equal(await availableBalance(payload, undefined, ca.id), 100_000)
+  })
+  await check('card controls and limits decline without holding anything', async () => {
+    const before = await heldAmount(payload, undefined, ca.id)
+    const expect = async (p: Promise<{ approved: boolean; code: string }>, code: string) => { const r = await p; assert.equal(r.approved, false); assert.equal(r.code, code) }
+    await expect(auth(1_000, { cardToken: 'tok_nobody_123' }), 'unknown_card')
+    await expect(auth(1_000, { currency: 'USD' }), 'currency_not_supported')
+    await expect(auth(1_000, { channel: 'atm' }), 'atm_not_supported')
+    await expect(auth(1_000, { merchant: { name: 'Amazon', country: 'US' } }), 'international_disabled')
+    await expect(auth(500_000), 'insufficient_funds')
+    await payload.update({ collection: 'cards', id: card.id, overrideAccess: true, data: { onlineEnabled: false, contactlessEnabled: false, dailyLimit: 5_000 } as never })
+    await expect(auth(1_000, { channel: 'online' }), 'online_disabled')
+    await expect(auth(1_000, { channel: 'contactless' }), 'contactless_disabled')
+    await expect(auth(6_000), 'daily_limit')
+    await payload.update({ collection: 'cards', id: card.id, overrideAccess: true, data: { status: 'blocked' } as never })
+    await expect(auth(1_000), 'card_not_active')
+    await payload.update({ collection: 'cards', id: card.id, overrideAccess: true, data: { status: 'active', onlineEnabled: true, contactlessEnabled: true, dailyLimit: null } as never })
+    assert.equal(await heldAmount(payload, undefined, ca.id), before)
+    const declined = await payload.count({ collection: 'card-transactions', overrideAccess: true, where: { and: [{ card: { equals: card.id } }, { status: { equals: 'declined' } }] } })
+    assert.ok(declined.totalDocs >= 8)
+  })
+  await check('a repeated authorisation message returns the first answer and holds once', async () => {
+    const networkReference = ref()
+    const msg = { networkReference, cardToken: card.processorRef!, amount: 2_000, currency: 'ZMW', merchant: { name: 'Pick n Pay', country: 'ZM' }, channel: 'pos' as const, adapter: 'test' }
+    const [x, y] = await Promise.all([authorizeCardPayment(payload, msg), authorizeCardPayment(payload, msg)])
+    assert.deepEqual(x, y)
+    assert.equal((await payload.count({ collection: 'holds', overrideAccess: true, where: { sourceReference: { equals: networkReference } } })).totalDocs, 1)
+    await reverseCardAuthorization(payload, { networkReference })
+  })
+  await check('a capture posts once, spends only its hold, frees any remainder, and books customer deposits to card settlement (2400)', async () => {
+    const settle = await glOf('2400'), deposits = await glOf('2010')
+    const r = await auth(10_000)
+    await assert.rejects(captureCardPayment(payload, { networkReference: r.networkReference, amount: 10_001 }), /more than the amount authorised/)
+    const c = await captureCardPayment(payload, { networkReference: r.networkReference, amount: 8_000 })
+    assert.equal(c.captured, true)
+    assert.equal(await balance(ca.id as number), 92_000); assert.equal(await heldAmount(payload, undefined, ca.id), 0)
+    assert.equal(await glOf('2400'), settle + 8_000); assert.equal(await glOf('2010'), deposits - 8_000)
+    const again = await captureCardPayment(payload, { networkReference: r.networkReference, amount: 8_000 })
+    assert.equal(again.ledgerReference, c.ledgerReference); assert.equal(await balance(ca.id as number), 92_000)
+    await assert.rejects(captureCardPayment(payload, { networkReference: r.networkReference, amount: 1_000 }), /already been captured/)
+    await assert.rejects(reverseCardAuthorization(payload, { networkReference: r.networkReference }), /send a refund instead/)
+    const postedTx = (await payload.find({ collection: 'transactions', overrideAccess: true, where: { reference: { equals: c.ledgerReference } } })).docs[0]
+    const j = (await allJournals()).find(x => String(x.transaction) === String(postedTx.id))!
+    assert.equal(j.lines.reduce((t, l) => t + (l.debit ?? 0), 0), j.lines.reduce((t, l) => t + (l.credit ?? 0), 0))
+    assert.deepEqual(j.lines.map(l => [l.code, l.debit ?? 0, l.credit ?? 0]).sort(), [['2010', 8_000, 0], ['2400', 0, 8_000]].sort())
+    await recOk()
+  })
+  await check('refunds credit the customer from card settlement, can never exceed the capture, and repeat safely', async () => {
+    const r = await auth(6_000)
+    await captureCardPayment(payload, { networkReference: r.networkReference, amount: 6_000 })
+    const bal = await balance(ca.id as number), settle = await glOf('2400')
+    const r1 = ref()
+    await refundCardPayment(payload, { networkReference: r1, originalReference: r.networkReference, amount: 4_000, adapter: 'test' })
+    await refundCardPayment(payload, { networkReference: r1, originalReference: r.networkReference, amount: 4_000, adapter: 'test' })
+    assert.equal(await balance(ca.id as number), bal + 4_000); assert.equal(await glOf('2400'), settle - 4_000)
+    await assert.rejects(refundCardPayment(payload, { networkReference: r1, originalReference: r.networkReference, amount: 1_000, adapter: 'test' }), /different message/)
+    await assert.rejects(refundCardPayment(payload, { networkReference: ref(), originalReference: r.networkReference, amount: 2_001, adapter: 'test' }), /more than the card payment/)
+    await refundCardPayment(payload, { networkReference: ref(), originalReference: r.networkReference, amount: 2_000, adapter: 'test' })
+    const original = (await payload.find({ collection: 'card-transactions', overrideAccess: true, where: { networkReference: { equals: r.networkReference } } })).docs[0]
+    assert.equal(original.status, 'refunded'); assert.equal(original.refundedAmount, 6_000)
+    const u = await auth(1_000)
+    await assert.rejects(refundCardPayment(payload, { networkReference: ref(), originalReference: u.networkReference, amount: 1_000, adapter: 'test' }), /Only a captured card payment/)
+    await reverseCardAuthorization(payload, { networkReference: u.networkReference })
+    await recOk()
+  })
+  await check('an expired hold frees the funds, and a late capture is refused and reversed', async () => {
+    const r = await auth(5_000)
+    const tx = (await payload.find({ collection: 'card-transactions', overrideAccess: true, where: { networkReference: { equals: r.networkReference } } })).docs[0]
+    const holdId = typeof tx.hold === 'object' ? tx.hold!.id : tx.hold!
+    await payload.update({ collection: 'holds', id: holdId, overrideAccess: true, data: { expiresAt: new Date(Date.now() - 1000).toISOString() } as never })
+    assert.equal(await heldAmount(payload, undefined, ca.id), 0)
+    const bal = await balance(ca.id as number)
+    const late = await captureCardPayment(payload, { networkReference: r.networkReference, amount: 5_000 })
+    assert.equal(late.captured, false); assert.equal((late as { code?: string }).code, 'authorization_expired')
+    assert.equal(await balance(ca.id as number), bal)
+    assert.equal((await payload.findByID({ collection: 'holds', id: holdId, overrideAccess: true })).status, 'expired')
+    assert.equal((await payload.findByID({ collection: 'card-transactions', id: tx.id, overrideAccess: true })).status, 'reversed')
+  })
+  await check('two authorisations racing for the last funds: one is approved, the other declined, nothing overspent', async () => {
+    const available = await availableBalance(payload, undefined, da.id)
+    const both = await Promise.all([1, 2].map(() => authorizeCardPayment(payload, { networkReference: ref(), cardToken: daveCard.processorRef!, amount: available, currency: 'ZMW', merchant: { name: 'Game', country: 'ZM' }, channel: 'pos', adapter: 'test' })))
+    assert.equal(both.filter(r => r.approved).length, 1); assert.equal(both.find(r => !r.approved)?.code, 'insufficient_funds')
+    assert.equal(await availableBalance(payload, undefined, da.id), 0)
+    for (const r of both.filter(x => x.approved)) await reverseCardAuthorization(payload, { networkReference: r.networkReference })
+  })
+  await check('customers see only their own card transactions and holds, and nobody can write either through the API', async () => {
+    const r = await auth(1_000)
+    const asCarol = as({ ...carol, collection: 'users' }), asDave = as({ ...dave, collection: 'users' })
+    assert.ok((await payload.find({ collection: 'card-transactions', ...asCarol, where: { networkReference: { equals: r.networkReference } } })).docs.length === 1)
+    assert.equal((await payload.find({ collection: 'card-transactions', ...asDave, where: { networkReference: { equals: r.networkReference } } })).docs.length, 0)
+    assert.equal((await payload.find({ collection: 'holds', ...asDave, where: { sourceReference: { equals: r.networkReference } } })).docs.length, 0)
+    await denied(payload.create({ collection: 'holds', ...asCarol, data: { reference: 'x', account: ca.id, owner: carol.id, amount: 1, source: 'card', status: 'active', expiresAt: new Date().toISOString() } as never }))
+    await denied(payload.create({ collection: 'card-transactions', ...asOps1(), data: { networkReference: 'x'.repeat(8), kind: 'purchase', amount: 1, status: 'captured' } as never }))
+    const h = (await payload.find({ collection: 'holds', overrideAccess: true, where: { sourceReference: { equals: r.networkReference } } })).docs[0]
+    await denied(payload.update({ collection: 'holds', id: h.id, ...asOps1(), data: { status: 'released' } as never }))
+    await denied(payload.delete({ collection: 'holds', id: h.id, ...asOps1() }))
+    await reverseCardAuthorization(payload, { networkReference: r.networkReference })
+  })
+  await check('the mock card network adapter accepts only correctly signed, fresh messages, and never in production', async () => {
+    const body = JSON.stringify({ networkReference: 'abc123456' })
+    const now = Math.floor(Date.now() / 1000)
+    const h = (ts: number, sig: string) => new Headers({ 'x-card-timestamp': String(ts), 'x-card-signature': sig })
+    const prev = { ...process.env }
+    try {
+      delete process.env.CARD_NETWORK_WEBHOOK_SECRET
+      assert.equal(mockAdapter.parse('reverse', body, h(now, 'a'.repeat(64))).ok, false)
+      process.env.CARD_NETWORK_WEBHOOK_SECRET = 's'.repeat(40)
+      const good = signMockMessage(process.env.CARD_NETWORK_WEBHOOK_SECRET, now, body)
+      assert.equal(mockAdapter.parse('reverse', body, h(now, good)).ok, true)
+      assert.equal(mockAdapter.parse('reverse', body + ' ', h(now, good)).ok, false)
+      assert.equal(mockAdapter.parse('reverse', body, h(now - 600, signMockMessage(process.env.CARD_NETWORK_WEBHOOK_SECRET, now - 600, body))).ok, false)
+      assert.equal(mockAdapter.parse('reverse', body, h(now, signMockMessage('t'.repeat(40), now, body))).ok, false)
+      assert.equal(mockAdapter.parse('steal', body, h(now, signMockMessage(process.env.CARD_NETWORK_WEBHOOK_SECRET, now, body))).ok, false)
+      process.env.CARD_NETWORK = 'mock'
+      assert.equal(activeCardNetwork()?.name, 'mock')
+      ;(process.env as Record<string, string>).NODE_ENV = 'production'
+      assert.equal(activeCardNetwork(), null)
+    } finally {
+      for (const k of ['CARD_NETWORK', 'CARD_NETWORK_WEBHOOK_SECRET', 'NODE_ENV']) { if (prev[k] === undefined) delete process.env[k]; else (process.env as Record<string, string>)[k] = prev[k]! }
+    }
+  })
+}
+
 // Last: it fences the shared connection on purpose, then resets it.
 await check('a rollback that cannot be confirmed fences the database instead of letting work run inside it', async () => {
   const ok = { execute: async (q: unknown) => { if (q === 'BEGIN') return; return } }

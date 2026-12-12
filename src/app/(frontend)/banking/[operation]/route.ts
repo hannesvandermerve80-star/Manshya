@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { checkOrigin, rateLimit, readJsonObject, readMultipart } from '@/lib/request-security'
 import { validateSupport, type SupportValues } from '@/lib/support-validation'
 import { otpRequired, sendOtp, verifyOtp, type Channel } from '@/lib/otp'
-import { isBankingLive, limits, postTransfer, maskName, requireBankingLive } from '@/lib/ledger'
+import { heldAmount, isBankingLive, limits, postTransfer, maskName, requireBankingLive } from '@/lib/ledger'
 import { formatMoney, isValidAccountNumber, parseKwacha } from '@/lib/money'
 import { handlePost, handlePublic, handleRead, postOperations, readOperations, spendingAccount } from '@/lib/banking-ops'
 import { emailAlert } from '@/lib/alerts'
@@ -60,19 +60,21 @@ export async function GET(_request: Request, context: Context) {
       const cashflow = Array.from({ length: 6 }, (_, i) => { const d = new Date(since); d.setUTCMonth(d.getUTCMonth() + i); return { month: monthKey(new Date(d.getTime() + 3 * 86_400_000)), income: 0, spending: 0 } })
       for (const r of flowRows) { if (String(r.type).startsWith('own-transfer')) continue; const slot = cashflow.find(c => c.month === monthKey(new Date(r.createdAt))); if (slot) { if (r.direction === 'credit') slot.income += r.amount; else slot.spending += r.amount } }
       // Spending tracker: this month's money out grouped by what it was for, with last month's total for comparison.
-      const spendLabel: Record<string, string> = { 'transfer-out': 'Sent to people', payment: 'Bills and payments', withdrawal: 'Cash withdrawals', fee: 'Fees', 'loan-repayment': 'Loan repayments' }
+      const spendLabel: Record<string, string> = { 'transfer-out': 'Sent to people', payment: 'Bills and payments', withdrawal: 'Cash withdrawals', fee: 'Fees', 'loan-repayment': 'Loan repayments' , 'card-purchase': 'Card payments' }
       const thisMonth = cashflow[cashflow.length - 1]?.month, lastMonth = cashflow[cashflow.length - 2]?.month
       const byCategory = new Map<string, number>()
       for (const r of flowRows) { if (r.direction !== 'debit' || String(r.type).startsWith('own-transfer')) continue; if (monthKey(new Date(r.createdAt)) !== thisMonth) continue; const k = spendLabel[String(r.type)] ?? 'Other'; byCategory.set(k, (byCategory.get(k) ?? 0) + r.amount) }
       const spendTracker = { month: thisMonth ?? null, previousTotal: cashflow.find(c => c.month === lastMonth)?.spending ?? 0, categories: [...byCategory.entries()].map(([name, amount]) => ({ name, amount })).sort((a, b) => b.amount - a.amount) }
       const max = limits()
+      // Funds reserved by pending card payments: shown so "available" never includes money that is already spoken for.
+      const held = new Map<string, number>(await Promise.all(accounts.docs.map(async a => [String(a.id), await heldAmount(payload, undefined, a.id)] as [string, number])))
       return json({
         cashflow, spendTracker,
         live: isBankingLive(), limits: { perTransfer: max.perTransfer, perDay: max.perDay },
         depositInstructions: process.env.DEPOSIT_INSTRUCTIONS || null,
         commitment: account && account.type !== 'Savings' ? { feeNgwee: commitmentFeeNgwee(), termsVersion: COMMITMENT_TERMS_VERSION, points: commitmentPoints(formatMoney(commitmentFeeNgwee())), phrase: COMMITMENT_PHRASE, acceptedAt: account.commitmentAcceptedAt ?? null, paidAt: account.commitmentPaidAt ?? null, instructions: process.env.COMMITMENT_INSTRUCTIONS || process.env.DEPOSIT_INSTRUCTIONS || null } : null,
-        accounts: accounts.docs.map(a => ({ accountNumber: a.accountNumber, type: a.type, nickname: a.nickname ?? null, status: a.status, balance: a.balance ?? 0, savingsTarget: a.savingsTarget ?? null, lockedUntil: a.lockedUntil ?? null, targetDate: a.targetDate ?? null })),
-        account: account ? { accountNumber: account.accountNumber, type: account.type, nickname: account.nickname ?? null, status: account.status, balance: account.balance ?? 0, currency: 'ZMW', activatedAt: account.activatedAt ?? null, savingsTarget: account.savingsTarget ?? null, targetDate: account.targetDate ?? null } : null,
+        accounts: accounts.docs.map(a => ({ accountNumber: a.accountNumber, type: a.type, nickname: a.nickname ?? null, status: a.status, balance: a.balance ?? 0, held: held.get(String(a.id)) ?? 0, savingsTarget: a.savingsTarget ?? null, lockedUntil: a.lockedUntil ?? null, targetDate: a.targetDate ?? null })),
+        account: account ? { accountNumber: account.accountNumber, type: account.type, nickname: account.nickname ?? null, status: account.status, balance: account.balance ?? 0, held: held.get(String(account.id)) ?? (await heldAmount(payload, undefined, account.id)), currency: 'ZMW', activatedAt: account.activatedAt ?? null, savingsTarget: account.savingsTarget ?? null, targetDate: account.targetDate ?? null } : null,
         transactions: transactions?.docs.map(r => ({ id: r.id, createdAt: r.createdAt, reference: r.reference, type: r.type, direction: r.direction, amount: r.amount, balanceAfter: r.balanceAfter, narrative: r.narrative, counterpartyAccount: r.counterpartyAccount ?? null, counterpartyName: r.counterpartyName ?? null })) ?? [],
         totalPages: transactions?.totalPages ?? 0, page,
         withdrawals: withdrawals?.docs.map(r => ({ id: r.id, reference: r.reference, amount: r.amount, status: r.status, payoutMethod: r.payoutMethod, createdAt: r.createdAt, staffNote: r.staffNote ?? null })) ?? [],
@@ -194,7 +196,7 @@ export async function POST(request: Request, context: Context) {
       }
       const method = body.payoutMethod, details = typeof body.payoutDetails === 'string' ? body.payoutDetails.trim() : ''
       if (!['bank-account', 'mobile-money'].includes(String(method)) || details.length < 6 || details.length > 200) return json({ error: 'Tell us where to send the money.', errors: { payoutDetails: 'Enter the bank account or mobile money number (6-200 characters).' } }, 400)
-      if (amount > (mine.balance ?? 0)) return json({ error: 'Insufficient funds.', errors: { amount: 'More than your balance.' } }, 409)
+      if (amount > (mine.balance ?? 0) - await heldAmount(payload, undefined, mine.id)) return json({ error: 'Insufficient funds.', errors: { amount: 'More than your available balance.' } }, 409)
       const open = await payload.count({ collection: 'withdrawal-requests', overrideAccess: true, where: { and: [{ account: { equals: mine.id } }, { status: { in: ['pending', 'approved'] } }] } })
       if (open.totalDocs >= 3) return json({ error: 'You already have 3 withdrawal requests waiting. Please wait for them to be processed.' }, 409)
       const reference = `WD-${randomUUID().slice(0, 8).toUpperCase()}`
