@@ -31,7 +31,8 @@ on:
     types: [completed]
   schedule:
     - cron: '*/15 * * * *'
-  workflow_dispatch:
+  # No manual dispatch: a dispatch can pick another ref, which would run that ref's version of this file. These events
+  # always run the definition on main.
 
 permissions:
   contents: write
@@ -47,6 +48,8 @@ concurrency:
 jobs:
   merge:
     name: Merge pull requests that passed every gate
+    # Defence in depth: only ever act from main's definition.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

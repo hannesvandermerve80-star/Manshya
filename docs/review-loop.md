@@ -42,8 +42,9 @@ current number, or choose 0 or 1; a reduction is confirmed first. If you decline
 is already on from an earlier run, the script says so and offers to switch it off. To switch automatic merging off at any time: set `AUTO_MERGE_ENABLED` to `false`
 (Settings → Secrets and variables → Actions → Variables).
 
-To check whether a pull request is ready to merge at any time: `gh workflow run auto-merge.yml`. Its log lists, per
-pull request, every gate that is not yet met.
+The merge check runs after every check and every Tests or Security scans run, and every 15 minutes. Its log (Actions →
+Auto-merge) lists, per pull request, every gate that is not yet met. It cannot be started by hand on purpose: a manual
+start can pick another branch, which would run that branch's version of the workflow.
 
 ## Day to day
 
