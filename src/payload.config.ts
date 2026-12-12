@@ -111,7 +111,7 @@ const baseConfig: Omit<Config, 'db' | 'editor' | 'secret'> = {
     dashboard: {
       widgets: [
         { slug: 'manshya-welcome', label: 'Welcome', Component: '/components/admin/widgets/Welcome#WelcomeWidget', minWidth: 'large' },
-        { slug: 'manshya-work', label: 'Waiting for you', Component: '/components/admin/widgets/WorkQueue#WorkQueueWidget', minWidth: 'medium' },
+        { slug: 'manshya-work', label: 'Open work', Component: '/components/admin/widgets/WorkQueue#WorkQueueWidget', minWidth: 'medium' },
         { slug: 'manshya-status', label: 'System status', Component: '/components/admin/widgets/SystemStatus#SystemStatusWidget', minWidth: 'small', maxWidth: 'medium' },
       ],
       // Greeting first, then the work waiting, then (for roles that run money services) the service status.

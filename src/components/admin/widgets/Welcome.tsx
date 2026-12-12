@@ -12,7 +12,7 @@ const actions: Action[] = [
   { href: '/staff/reports/ledger', label: 'Ledger and reconciliation', roles: ['operations', 'compliance'] },
   { href: '/staff/reports/compliance', label: 'Compliance report', roles: ['compliance'] },
   { href: '/staff/reports/gateway', label: 'Payment gateway', roles: ['operations'] },
-  { href: '/staff/reports', label: 'Operations summary', roles: ['operations', 'compliance', 'support'] },
+  { href: '/staff/reports', label: 'Operations summary', roles: ['operations', 'compliance'] },
   { href: '/admin/collections/support-requests', label: 'Customer enquiries', roles: ['support'] },
   { href: '/admin/collections/vacancies', label: 'Vacancies', roles: ['hr'] },
 ]

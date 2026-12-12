@@ -83,7 +83,7 @@
 
 /* "Waiting for you" tiles */
 .mb-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
-.mb-head a { font-size: 13px; font-weight: 600; color: var(--color-text-brand); text-decoration: none; }
+.mb-head a { white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--color-text-brand); text-decoration: none; }
 .mb-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
 .mb-tile {
   display: flex;
@@ -107,6 +107,8 @@ html[data-theme='dark'] .mb-tile--attention .mb-tile-count { color: #f0c96a; }
 .mb-tile--urgent { border-color: var(--color-border-danger, #b42330); }
 .mb-tile--urgent .mb-tile-count { color: var(--color-text-danger); }
 .mb-tile--clear .mb-tile-count { color: var(--color-text-secondary); }
+.mb-tile--unread { border-style: dashed; border-color: var(--color-border-danger, #b42330); }
+.mb-tile--unread .mb-tile-count { color: var(--color-text-danger); }
 .mb-empty { margin: 0; font-size: 13px; color: var(--color-text-secondary); }
 
 /* System status */
