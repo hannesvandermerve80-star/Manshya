@@ -62,7 +62,7 @@ New financial behaviour needs a new check in `tests/integration/security.run.ts`
   1. Claude builds on a branch and opens a pull request into `main`.
   2. CodeRabbit reviews. When it requests changes, `.github/workflows/claude-fix.yml` runs Claude to verify each finding, fix the real ones, run the mandatory tests and push one fix commit (`Auto-fix-round: N`). CodeRabbit reviews again.
   3. After 5 fix rounds without approval the loop stops, labels the pull request `needs-human` and asks the owner.
-  4. `.github/workflows/auto-merge.yml` merges only when CodeRabbit has approved the exact latest commit, every required check (unit and banking security tests, migration and ledger cut-over, Semgrep, CodeQL, Trivy, CodeRabbit) passed on it, nobody else requests changes, and the pull request does not touch `.github/`, `.coderabbit.yaml`, `CLAUDE.md` or `AGENTS.md` (those always need the owner's own merge).
+  4. `.github/workflows/auto-merge.yml` merges only when CodeRabbit has approved the exact latest commit, every required check (unit and banking security tests, migration and ledger cut-over, Semgrep, CodeQL, Trivy, CodeRabbit) passed on it, nobody else requests changes, the pull request does not reduce the number of tests, it is up to date with `main`, and it does not touch `.github/`, `.coderabbit.yaml`, `CLAUDE.md`, `AGENTS.md`, `package.json` or `pnpm-lock.yaml`, at either end of a rename (those always need the owner's own merge). Labels and reviews are read again immediately before the merge.
   Label a pull request `no-auto-merge` to keep it for the owner, or `no-auto-fix` to stop Claude's fixes on it. The automated fixer never weakens tests or security checks, never pushes to `main`, never merges and never approves.
 
 ## Reporting

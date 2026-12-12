@@ -20,6 +20,8 @@ ask() { local reply; read -r -p "  $1 [y/N] " reply; [[ "$reply" =~ ^[Yy]$ ]]; }
 
 bold "Step 0 of 6: check your access"
 command -v gh > /dev/null || fail "GitHub CLI (gh) is not installed: https://cli.github.com"
+command -v jq > /dev/null || fail "jq is not installed: https://jqlang.org/download/"
+command -v python3 > /dev/null || fail "python3 is not installed."
 gh auth status > /dev/null 2>&1 || fail "Sign in first: gh auth login"
 admin=$(gh api "repos/$REPO" --jq '.permissions.admin' 2>/dev/null || echo false)
 [[ "$admin" == "true" ]] || fail "You need admin rights on $REPO for these steps. Ask the repository owner to run this script."
@@ -39,9 +41,13 @@ if ask "Is the Claude GitHub App installed on $REPO?"; then ok "Claude GitHub Ap
 
 bold "Step 3 of 6: give the workflow a Claude credential (encrypted Actions secret)"
 secrets=$(gh secret list --repo "$REPO" --json name --jq '.[].name' 2>/dev/null || true)
-if grep -qxE 'CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY' <<< "$secrets"; then
-  ok "A Claude credential is already set ($(grep -xE 'CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY' <<< "$secrets" | paste -sd ' ' -))"
-else
+existing=$(grep -xE 'CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY' <<< "$secrets" | paste -sd ' ' - || true)
+set_secret=true
+if [[ -n "$existing" ]]; then
+  ok "A Claude credential is already set ($existing)"
+  ask "Replace it with a new one?" || set_secret=false
+fi
+if [[ "$set_secret" == true ]]; then
   echo "  Choose one:"
   echo "    1) CLAUDE_CODE_OAUTH_TOKEN: uses your Claude subscription. Make one now with:  claude setup-token"
   echo "    2) ANTHROPIC_API_KEY: an API key from https://platform.claude.com (billed per use)"
@@ -49,7 +55,8 @@ else
   case "$choice" in 1) name=CLAUDE_CODE_OAUTH_TOKEN ;; 2) name=ANTHROPIC_API_KEY ;; *) fail "Choose 1 or 2." ;; esac
   read -r -s -p "  Paste the $name here (it will not be shown): " value; echo
   [[ ${#value} -ge 20 ]] || fail "That does not look like a full credential."
-  printf '%s' "$value" | gh secret set "$name" --repo "$REPO" --body - > /dev/null
+  # No --body: gh then reads the secret from standard input, so it never appears on a command line.
+  printf '%s' "$value" | gh secret set "$name" --repo "$REPO" > /dev/null
   unset value
   ok "$name saved as an encrypted Actions secret"
 fi
@@ -59,28 +66,41 @@ perm=$(gh api "repos/$REPO/actions/permissions/workflow" --jq '.default_workflow
 echo "  The workflows ask for exactly the permissions they need in their own files; no repository-wide change is needed."
 ok "Default workflow token permission: $perm (left as it is)"
 
-bold "Step 5 of 6: protect main (second lock: nothing reaches production without the gates)"
-echo "  This requires a pull request with 1 approval (CodeRabbit's counts), these checks passing on the latest commit,"
-echo "  and the branch up to date with main:"
+bold "Step 5 of 6: protect main (second lock: nothing reaches production around the gates)"
+current=$(gh api "repos/$REPO/branches/main/protection" 2>/dev/null || true)
+current_reviews=0
+if [[ -n "$current" ]]; then
+  current_reviews=$(jq -r '.required_pull_request_reviews.required_approving_review_count // 0' <<< "$current" 2>/dev/null || echo 0)
+  ok "main already has protection (required approvals: $current_reviews). Stricter existing settings are kept."
+fi
+echo "  The protection requires every change to come through a pull request, with these checks passing on the latest"
+echo "  commit and the branch up to date with main:"
 printf '    - %s\n' "${REQUIRED_CHECKS[@]}"
-echo "  Admins can still merge in an emergency (enforce_admins off). No force-pushes or deletion of main."
-if ask "Apply this protection to main?"; then
-  checks_json=$(printf '%s\n' "${REQUIRED_CHECKS[@]}" | python3 -c 'import json,sys; print(json.dumps([{"context": l.strip()} for l in sys.stdin if l.strip()]))')
-  python3 - "$checks_json" > /tmp/manshya-protection.json <<'PY'
-import json, sys
+echo "  No force-pushes or deletion of main. Admins can still merge in an emergency (enforce_admins off)."
+echo
+echo "  Required approvals: 1 is recommended, so nobody with write access can merge without an approval. The automatic"
+echo "  merge relies on CodeRabbit's approval counting. If GitHub does not count it on this repository, automatic merges"
+echo "  wait instead (the auto-merge log then shows 'blocked'): approve yourself, or run this script again and choose 0."
+reviews=$current_reviews
+if ask "Require 1 approval for every merge into main?"; then (( reviews < 1 )) && reviews=1; fi
+if ask "Apply this protection to main (required approvals: $reviews)?"; then
+  payload=$(mktemp)
+  trap 'rm -f "$payload"' EXIT
+  CHECKS="$(printf '%s\n' "${REQUIRED_CHECKS[@]}")" REVIEWS="$reviews" python3 - > "$payload" <<'PY'
+import json, os
+checks = [{"context": c.strip()} for c in os.environ["CHECKS"].splitlines() if c.strip()]
 print(json.dumps({
-  "required_status_checks": {"strict": True, "checks": json.loads(sys.argv[1])},
+  "required_status_checks": {"strict": True, "checks": checks},
   "enforce_admins": False,
-  "required_pull_request_reviews": {"required_approving_review_count": 0, "dismiss_stale_reviews": True},
+  "required_pull_request_reviews": {"required_approving_review_count": int(os.environ["REVIEWS"]), "dismiss_stale_reviews": True},
   "restrictions": None,
   "allow_force_pushes": False,
   "allow_deletions": False,
-  "required_conversation_resolution": False,
 }))
 PY
-  gh api -X PUT "repos/$REPO/branches/main/protection" --input /tmp/manshya-protection.json > /dev/null
-  rm -f /tmp/manshya-protection.json
-  ok "main is protected"
+  gh api -X PUT "repos/$REPO/branches/main/protection" --input "$payload" > /dev/null
+  effective=$(gh api "repos/$REPO/branches/main/protection")
+  ok "main is protected. Effective: approvals $(jq -r '.required_pull_request_reviews.required_approving_review_count // 0' <<< "$effective"), up to date with main $(jq -r '.required_status_checks.strict' <<< "$effective"), checks: $(jq -r '[.required_status_checks.checks[].context] | join(", ")' <<< "$effective")"
 else
   todo "Skipped. You can run this script again at any time."
 fi

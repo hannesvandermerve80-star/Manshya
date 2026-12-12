@@ -42,15 +42,38 @@ jobs:
       id-token: write
       actions: read
     steps:
+      # The event is only a first filter: re-read the pull request now. A queued run must not act on a pull request
+      # that was closed, made a draft, labelled for the owner, or moved on to a commit CodeRabbit has not reviewed.
+      - name: Recheck the pull request
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REVIEWED: ${{ github.event.review.commit_id }}
+        run: |
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR")
+          state=$(jq -r .state <<< "$pr"); draft=$(jq -r .draft <<< "$pr"); head=$(jq -r .head.sha <<< "$pr")
+          stop=$(jq -r '[.labels[].name | select(. == "needs-human" or . == "no-auto-fix")] | join(",")' <<< "$pr")
+          go=true
+          if [ "$state" != open ]; then echo "Pull request is $state."; go=false; fi
+          if [ "$draft" = true ]; then echo "Pull request is a draft."; go=false; fi
+          if [ -n "$stop" ]; then echo "Labelled: $stop."; go=false; fi
+          if [ "$head" != "$REVIEWED" ]; then echo "Head $head is newer than the reviewed commit $REVIEWED; CodeRabbit will review it."; go=false; fi
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: steps.current.outputs.go == 'true'
         with:
-          ref: ${{ github.event.pull_request.head.ref }}
+          # The exact commit CodeRabbit reviewed: a push from here fails if the branch moved on meanwhile.
+          ref: ${{ github.event.review.commit_id }}
           fetch-depth: 0
           lfs: true
 
       # Stop after MAX_ROUNDS automatic fix commits on this pull request and hand it to the owner.
       - name: Count fix rounds
         id: rounds
+        if: steps.current.outputs.go == 'true'
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
@@ -60,7 +83,7 @@ jobs:
           echo "Automatic fix rounds so far: $rounds of $MAX_ROUNDS"
 
       - name: Hand over to the owner after the last round
-        if: ${{ fromJSON(steps.rounds.outputs.done) >= fromJSON(env.MAX_ROUNDS) }}
+        if: steps.current.outputs.go == 'true' && fromJSON(steps.rounds.outputs.done) >= fromJSON(env.MAX_ROUNDS)
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
@@ -69,17 +92,17 @@ jobs:
           gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "Claude has made $MAX_ROUNDS automatic fix rounds and CodeRabbit still requests changes. The loop has stopped and this pull request will not merge automatically. Please read the open findings and decide: ask Claude to fix specific ones, or approve the merge yourself."
 
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-        if: ${{ fromJSON(steps.rounds.outputs.done) < fromJSON(env.MAX_ROUNDS) }}
+        if: steps.current.outputs.go == 'true' && fromJSON(steps.rounds.outputs.done) < fromJSON(env.MAX_ROUNDS)
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        if: ${{ fromJSON(steps.rounds.outputs.done) < fromJSON(env.MAX_ROUNDS) }}
+        if: steps.current.outputs.go == 'true' && fromJSON(steps.rounds.outputs.done) < fromJSON(env.MAX_ROUNDS)
         with:
           node-version: 24
           cache: pnpm
-      - if: ${{ fromJSON(steps.rounds.outputs.done) < fromJSON(env.MAX_ROUNDS) }}
+      - if: steps.current.outputs.go == 'true' && fromJSON(steps.rounds.outputs.done) < fromJSON(env.MAX_ROUNDS)
         run: pnpm install --frozen-lockfile
 
       - name: Claude reads, verifies and fixes the findings
-        if: ${{ fromJSON(steps.rounds.outputs.done) < fromJSON(env.MAX_ROUNDS) }}
+        if: steps.current.outputs.go == 'true' && fromJSON(steps.rounds.outputs.done) < fromJSON(env.MAX_ROUNDS)
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -113,7 +136,9 @@ jobs:
             5. Commit all fixes as ONE commit on this branch. The commit message must start with a one-line summary
                and end with the trailer line exactly:
                Auto-fix-round: ${{ steps.rounds.outputs.next }}
-               Then push to origin ${{ github.event.pull_request.head.ref }}. Never push to main, never merge, never
-               approve, never force-push.
+               You are on the exact commit CodeRabbit reviewed (detached). Push with
+               `git push origin HEAD:refs/heads/${{ github.event.pull_request.head.ref }}` (a normal, fast-forward push:
+               if the branch moved on meanwhile it fails, and you then stop and say so). Never push to main, never
+               merge, never approve, never force-push.
             6. Comment on the pull request: which findings you fixed, which you did not and why, and the test results.
                Never put secrets in commits, comments or logs.
