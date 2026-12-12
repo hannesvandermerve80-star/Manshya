@@ -2279,8 +2279,22 @@ await check('the general ledger cut-over runs once only', async () => {
     assert.throws(() => money.receiptDate('2026-12-13', new Date('2026-12-11T22:30:00Z')))
     assert.equal(money.receiptDate('2026-02-28').slice(0, 10), '2026-02-28')
     await denied(money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 5, method: 'cheque', externalReference: `SMD-${'x'.repeat(1001)}` }))
+    // The longest receipt reference (1,000) can still be corrected: its posting reference is quoted whole.
+    const longest = `SMD-MAX-${run}-`.padEnd(1000, 'z')
+    await money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 2, method: 'cheque', externalReference: longest })
+    const beforeRev = await balance(smdAcc.id as number)
+    const rev = await money.createAdjustment(payload, ops1S, { accountId: smdAcc.id, kind: 'reversal', direction: 'debit', amountKwacha: 2, reason: 'Entered in error', relatedReference: `DEP-${longest}` })
+    await money.decideAdjustment(payload, ops2S, { id: rev.id, decision: 'approve' })
+    assert.equal(await balance(smdAcc.id as number), beforeRev - 200)
     // A short or long (but bounded) provider reference is taken exactly as given.
-    await money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 1, method: 'cheque', externalReference: 'Q7' })
+    // Two characters, unused on this database (so a rerun on the same database never reuses a committed one).
+    let short = ''
+    for (let i = 0; i < 50 && !short; i++) {
+      const c = Math.random().toString(36).slice(2, 4).toUpperCase()
+      if (c.length === 2 && !(await payload.count({ collection: 'transactions', overrideAccess: true, where: { reference: { equals: `DEP-${c}` } } })).totalDocs) short = c
+    }
+    assert.equal(short.length, 2, 'no unused two-character reference found')
+    await money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 1, method: 'cheque', externalReference: short })
     await money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 1, method: 'mobile-money', externalReference: `SMD-LONG-${run}-${'y'.repeat(120)}` })
     await denied(money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 5, method: 'cheque', externalReference: `SMD-FUT-${run}`, receivedAt: new Date(Date.now() + 86_400_000).toISOString() }))
     await denied(money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 5, method: 'cheque', externalReference: `SMD-BAD-${run}`, receivedAt: 'not a date' }))
@@ -2320,7 +2334,7 @@ await check('the general ledger cut-over runs once only', async () => {
     await denied(money.createAdjustment(payload, ops1S, { accountId: smdAcc.id, kind: 'reversal', direction: 'debit', amountKwacha: 1, reason: 'No reference' }))
     await denied(money.createAdjustment(payload, ops1S, { accountId: smdAcc.id, kind: 'adjustment', amountKwacha: 1, reason: 'No direction' }))
     // A long reference is refused whole, never shortened onto a different posting.
-    await denied(money.createAdjustment(payload, ops1S, { accountId: smdAcc.id, kind: 'reversal', direction: 'credit', amountKwacha: 1, reason: 'Long ref', relatedReference: `DEP-${'x'.repeat(1001)}` }))
+    await denied(money.createAdjustment(payload, ops1S, { accountId: smdAcc.id, kind: 'reversal', direction: 'credit', amountKwacha: 1, reason: 'Long ref', relatedReference: `DEP-${'x'.repeat(1097)}` }))
   })
   await check('loan payout and its loan record commit together; a failed payout leaves the loan approved and the balance alone', async () => {
     const l = await payload.create({ collection: 'loan-applications', overrideAccess: true, data: { reference: `SMDP-${run}`, owner: smd.id, account: smdAcc.id, amount: 5_000, termMonths: 6, purpose: 'business', employment: 'Shop', monthlyIncome: 500_000 } as never })

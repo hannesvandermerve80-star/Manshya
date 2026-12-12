@@ -69,7 +69,7 @@ export async function POST(request: Request, context: { params: Promise<{ operat
     if (operation === 'adjustment') {
       const kind = pick(body.kind, ['fee', 'refund', 'reversal', 'adjustment'] as const)
       if (!kind) return json({ error: 'Choose the kind of adjustment.' }, 400)
-      const doc = await createAdjustment(payload, staff, { accountId: await accountByNumber(body.accountNumber), kind, direction: pick(body.direction, ['credit', 'debit'] as const) ?? undefined, amountKwacha: amount(body.amountKwacha), reason: text(body.reason, 300), relatedReference: ident(body.relatedReference, 1000, 'transaction reference') || undefined })
+      const doc = await createAdjustment(payload, staff, { accountId: await accountByNumber(body.accountNumber), kind, direction: pick(body.direction, ['credit', 'debit'] as const) ?? undefined, amountKwacha: amount(body.amountKwacha), reason: text(body.reason, 300), relatedReference: ident(body.relatedReference, 1100, 'transaction reference') || undefined })
       return json({ ok: true, status: doc.status })
     }
     if (operation === 'adjustment-decision') {

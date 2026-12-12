@@ -103,7 +103,7 @@ export async function createAdjustment(payload: Payload, staff: Staff, input: { 
   if (reason.length < 3 || reason.length > 200) throw new APIError('Give a reason the customer will see (up to 200 characters).', 400)
   // The reference names the exact posting to correct: never shortened, refused when too long.
   const relatedReference = input.relatedReference ? String(input.relatedReference).trim() : undefined
-  if (relatedReference && relatedReference.length > 1000) throw new APIError('That transaction reference is too long. Copy it exactly from the transaction.', 400)
+  if (relatedReference && relatedReference.length > 1100) /* a posting reference: a prefix such as DEP- plus a receipt reference of up to 1,000 */ throw new APIError('That transaction reference is too long. Copy it exactly from the transaction.', 400)
   if (input.kind === 'reversal' && !relatedReference) throw new APIError('Enter the reference of the transaction you are reversing.', 400)
   const base = { account: input.accountId as number, kind: input.kind as 'fee', direction: direction as 'credit', amountKwacha: amount / 100, reason, relatedReference, createdBy: staff.id as number }
   const queue = after()
