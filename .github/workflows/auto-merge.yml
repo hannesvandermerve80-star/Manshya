@@ -1,0 +1,269 @@
+name: Auto-merge when review and checks pass
+
+# The review loop, final step. Merges a pull request into main (which deploys to production) only when every gate
+# below holds on the pull request's exact latest commit. This is the project owner's standing approval for
+# production deployment (CLAUDE.md, Deployment rules); anything outside these gates still needs the owner.
+#
+# Gates, all required:
+#   - base is main, branch is in this repository, not a draft, no `no-auto-merge` or `needs-human` label;
+#   - CodeRabbit's latest review is APPROVED and was made on the latest commit, and no one else's latest review
+#     requests changes;
+#   - every required check below completed successfully on the latest commit (a skipped or paused CodeRabbit does
+#     not count) and no other check failed;
+#   - the pull request does not touch the pipeline, the rulebook or how tests and dependencies are run (.github/,
+#     .coderabbit.yaml, CLAUDE.md, AGENTS.md, package.json, pnpm-lock.yaml), including either end of a rename: those
+#     always need the owner's own merge;
+#   - it does not reduce the number of tests (checks in the banking security and API probe suites, unit tests);
+#   - GitHub reports it mergeable and up to date with main (a branch behind main is reported, not updated: an update
+#     made with this workflow's token would not start the required tests);
+#   - labels and reviews are read again immediately before the merge, so a late stop label or veto still counts.
+# Switched off until the repository variable AUTO_MERGE_ENABLED is 'true' (set by scripts/setup-review-loop.sh as its
+# last step). After each merge it starts the Tests and Security scans workflows on main.
+#
+# Runs from main's copy of this file (check_run, workflow_run and schedule events always use the default branch),
+# so a pull request cannot change its own merge rules.
+
+on:
+  check_run:
+    types: [completed]
+  workflow_run:
+    workflows: ['Tests', 'Security scans']
+    types: [completed]
+  schedule:
+    - cron: '*/15 * * * *'
+  # No manual dispatch: a dispatch can pick another ref, which would run that ref's version of this file. These events
+  # always run the definition on main.
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+  statuses: read
+  actions: write
+
+concurrency:
+  group: auto-merge
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    name: Merge pull requests that passed every gate
+    # Defence in depth: only ever act from main's definition.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Off until the owner's setup has finished: scripts/setup-review-loop.sh sets AUTO_MERGE_ENABLED=true as its last
+      # step, after branch protection, the Claude app and the credential are in place.
+      - name: Automatic merging is switched on
+        if: vars.AUTO_MERGE_ENABLED != 'true'
+        run: echo "Automatic merging is off (repository variable AUTO_MERGE_ENABLED is not 'true'). Run scripts/setup-review-loop.sh to finish setup."
+      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        if: vars.AUTO_MERGE_ENABLED == 'true'
+        with:
+          script: |
+            const { owner, repo } = context.repo
+            const REQUIRED = ['Unit and banking security tests', 'Migration and ledger cut-over on existing data', 'Semgrep', 'CodeQL', 'Trivy', 'CodeRabbit']
+            const PROTECTED = [/^\.github\//, /^\.coderabbit\.ya?ml$/, /^CLAUDE\.md$/, /^AGENTS\.md$/, /^package\.json$/, /^pnpm-lock\.yaml$/]
+            const COUNTED = [['tests/integration/security.run.ts', /await check\(/g], ['tests/integration/api-probe.mjs', /await check\(/g]]
+            const STOP = ['no-auto-merge', 'needs-human']
+            // Count only active test code: block comments and whole-line // comments are removed first, so a test that
+            // is commented out no longer counts. A file that does not exist counts 0; any other read failure is
+            // "unknown" (null) and holds the merge.
+            // A small JavaScript lexer: comments, string, template and regular-expression contents are blanked, so
+            // commented-out tests and text inside titles, fixtures or patterns are not counted. Template literals nest
+            // (${ … } is scanned as code), a / is a regular expression only where an operand cannot precede it, and
+            // anything it cannot close (an unterminated string, template, comment or regular expression) makes the
+            // count unknown, which holds the merge. A static guard, not a full parser.
+            const active = src => {
+              const n = src.length, word = /[A-Za-z0-9_$]/
+              // A / starts a regular expression after an operator or punctuator, after a reserved word that takes an
+              // operand, or after the ) of if / while / for / with; after an identifier, number, string, ) or ] it divides.
+              const regexAfter = /(?:^|[(,=:[!&|?{};+\-*%<>~^]|\b(?:return|typeof|case|do|else|in|new|delete|void|throw|instanceof|yield|await))$/
+              let out = '', i = 0, prev = ''
+              const depth = [], parens = []
+              const template = () => {
+                while (i < n) {
+                  if (src[i] === '\\') { i += src[i + 1] === '\r' && src[i + 2] === '\n' ? 3 : 2; continue }
+                  if (src[i] === '`') { i++; out += '`'; prev = '`'; return true }
+                  if (src[i] === '$' && src[i + 1] === '{') { i += 2; depth.push(0); out += '${'; prev = '{'; return true }
+                  i++
+                }
+                return false
+              }
+              while (i < n) {
+                const c = src[i], d = src[i + 1]
+                if (c === '/' && d === '/') { while (i < n && src[i] !== '\n') i++; continue }
+                if (c === '/' && d === '*') { const e = src.indexOf('*/', i + 2); if (e < 0) return null; i = e + 2; out += ' '; continue }
+                if (c === "'" || c === '"') {
+                  i++
+                  while (i < n && src[i] !== c) {
+                    if (src[i] === '\\') { i += src[i + 1] === '\r' && src[i + 2] === '\n' ? 3 : 2; continue }
+                    if (src[i] === '\n' || src[i] === '\r') return null
+                    i++
+                  }
+                  if (i >= n) return null
+                  i++; out += c + c; prev = c; continue
+                }
+                if (c === '`') { i++; out += '`'; if (!template()) return null; continue }
+                if (c === '}' && depth.length) {
+                  if (depth[depth.length - 1] === 0) { depth.pop(); i++; out += '}'; if (!template()) return null; continue }
+                  depth[depth.length - 1]--
+                }
+                if (c === '{' && depth.length) depth[depth.length - 1]++
+                if (c === '(') parens.push(/\b(?:if|while|for|with)$/.test(prev))
+                if (c === ')') { const head = parens.pop(); out += c; i++; prev = head ? '(' : ')'; continue }
+                if (c === '/' && regexAfter.test(prev)) {
+                  i++
+                  let cls = false
+                  while (i < n) {
+                    const r = src[i]
+                    if (r === '\\') { i += 2; continue }
+                    if (r === '\n') return null
+                    if (r === '[') cls = true
+                    else if (r === ']') cls = false
+                    else if (r === '/' && !cls) break
+                    i++
+                  }
+                  if (i >= n) return null
+                  i++
+                  while (i < n && word.test(src[i])) i++
+                  out += '/r/'; prev = 'r'; continue
+                }
+                out += c; i++
+                if (/\s/.test(c)) continue
+                prev = word.test(c) && word.test(prev.slice(-1)) ? prev + c : c
+              }
+              return depth.length ? null : out
+            }
+            const countIn = async (path, ref, re) => {
+              try {
+                const f = (await github.rest.repos.getContent({ owner, repo, path, ref })).data
+                const code = active(Buffer.from(f.content, 'base64').toString('utf8'))
+                return code === null ? null : (code.match(re) ?? []).length
+              } catch (e) { return e.status === 404 ? 0 : null }
+            }
+            const unitFiles = async ref => {
+              try { return (await github.rest.repos.getContent({ owner, repo, path: 'tests', ref })).data.filter(x => x.type === 'file' && x.name.endsWith('.test.mjs')).map(x => x.path) }
+              catch (e) { return e.status === 404 ? [] : null }
+            }
+            const total = async (paths, ref, re) => {
+              if (paths === null) return null
+              let n = 0
+              for (const p of paths) { const c = await countIn(p, ref, re); if (c === null) return null; n += c }
+              return n
+            }
+            const unitTests = async ref => total(await unitFiles(ref), ref, /^[ \t]*(?:test|it)\(/gm)
+            // Ways to switch a registered test off without removing it: { skip: … } / { todo: … } / { only: … } options,
+            // and .skip( / .todo( / .only( calls (test.skip, describe.skip, t.skip, …). Their number may not grow.
+            const SKIP = /\b(?:skip|todo|only)['"]?\s*:(?!\s*false\b)|\.(?:skip|todo|only)\s*\(/g
+            const skips = async ref => {
+              const files = await unitFiles(ref)
+              return files === null ? null : total([...files, ...COUNTED.map(([p]) => p)], ref, SKIP)
+            }
+            // Second opinion for skips that does not depend on the lexer: whole-line // and /* */ comments removed,
+            // strings kept. The gate holds when either count grows, so a lexer mistake can hold a merge for the owner
+            // (for example a new test title containing "skip:") but can never let an added skip through.
+            // Linear-time: block comments cut with indexOf, line comments matched within one line ([ \t], not \s).
+            const plain = src => {
+              let out = '', i = 0
+              for (let s = src.indexOf('/*'); s >= 0; s = src.indexOf('/*', i)) {
+                const e = src.indexOf('*/', s + 2)
+                out += src.slice(i, s); i = e < 0 ? src.length : e + 2
+              }
+              return (out + src.slice(i)).replace(/^[ \t]*\/\/[^\n]*$/gm, '')
+            }
+            const plainSkips = async ref => {
+              const files = await unitFiles(ref)
+              if (files === null) return null
+              let n = 0
+              for (const path of [...files, ...COUNTED.map(([p]) => p)]) {
+                try {
+                  const f = (await github.rest.repos.getContent({ owner, repo, path, ref })).data
+                  n += (plain(Buffer.from(f.content, 'base64').toString('utf8')).match(SKIP) ?? []).length
+                } catch (e) { if (e.status !== 404) return null }
+              }
+              return n
+            }
+            const vetoes = async n => {
+              const pr = (await github.rest.pulls.get({ owner, repo, pull_number: n })).data
+              const out = pr.labels.map(l => l.name).filter(l => STOP.includes(l)).map(l => `labelled ${l}`)
+              const reviews = await github.paginate(github.rest.pulls.listReviews, { owner, repo, pull_number: n, per_page: 100 })
+              const latest = new Map()
+              for (const r of reviews) if (['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state)) latest.set(r.user.login, r)
+              for (const [who, r] of latest) if (r.state === 'CHANGES_REQUESTED') out.push(`${who} requests changes`)
+              const rabbit = latest.get(CODERABBIT)
+              if (!rabbit || rabbit.state !== 'APPROVED' || rabbit.commit_id !== pr.head.sha) out.push('CodeRabbit approval is not on the latest commit')
+              return { out, sha: pr.head.sha }
+            }
+            const CODERABBIT = 'coderabbitai[bot]'
+
+            const prs = await github.paginate(github.rest.pulls.list, { owner, repo, state: 'open', base: 'main', per_page: 100 })
+            for (const listed of prs) {
+              const n = listed.number
+              const why = []
+              const pr = (await github.rest.pulls.get({ owner, repo, pull_number: n })).data
+              const sha = pr.head.sha
+              const labels = pr.labels.map(l => l.name)
+              if (pr.draft) why.push('draft')
+              if (pr.head.repo?.full_name !== `${owner}/${repo}`) why.push('branch outside this repository')
+              if (labels.some(l => STOP.includes(l))) why.push('labelled for the owner')
+
+              const files = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: n, per_page: 100 })
+              // Both ends of a rename count: moving a protected file away is a change to it.
+              const guarded = [...new Set(files.flatMap(f => [f.filename, f.previous_filename].filter(Boolean)))].filter(f => PROTECTED.some(p => p.test(f)))
+              if (guarded.length) why.push(`changes the pipeline or rulebook (${guarded.join(', ')}): owner merges these`)
+
+              const reviews = await github.paginate(github.rest.pulls.listReviews, { owner, repo, pull_number: n, per_page: 100 })
+              const latest = new Map()
+              for (const r of reviews) if (['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state)) latest.set(r.user.login, r)
+              const rabbit = latest.get(CODERABBIT)
+              if (!rabbit || rabbit.state !== 'APPROVED') why.push('CodeRabbit has not approved')
+              else if (rabbit.commit_id !== sha) why.push('CodeRabbit approved an older commit')
+              for (const [who, r] of latest) if (who !== CODERABBIT && r.state === 'CHANGES_REQUESTED') why.push(`${who} requests changes`)
+
+              const runs = await github.paginate(github.rest.checks.listForRef, { owner, repo, ref: sha, per_page: 100 })
+              for (const name of REQUIRED) {
+                const mine = runs.filter(r => r.name === name)
+                if (!mine.length) why.push(`check "${name}" has not run`)
+                else if (mine.some(r => r.status !== 'completed')) why.push(`check "${name}" is still running`)
+                else if (mine.some(r => r.conclusion !== 'success')) why.push(`check "${name}" did not pass (${mine.map(r => r.conclusion).join(', ')})`)
+              }
+              const failed = runs.filter(r => !REQUIRED.includes(r.name) && r.name !== 'Merge pull requests that passed every gate' && r.status === 'completed' && ['failure', 'timed_out', 'action_required', 'cancelled'].includes(r.conclusion))
+              if (failed.length) why.push(`other checks failed: ${failed.map(r => r.name).join(', ')}`)
+
+              // Tests may be added, never removed: compare each suite's number of checks with main.
+              for (const [path, re] of COUNTED) {
+                const before = await countIn(path, pr.base.ref, re), after = await countIn(path, sha, re)
+                if (before === null || after === null) why.push(`could not read or analyse ${path} to compare test counts`)
+                else if (after < before) why.push(`${path} has fewer active checks than main (${after} < ${before})`)
+              }
+              const unitBefore = await unitTests(pr.base.ref), unitAfter = await unitTests(sha)
+              if (unitBefore === null || unitAfter === null) why.push('could not read or analyse the unit tests to compare counts')
+              else if (unitAfter < unitBefore) why.push(`fewer active unit tests than main (${unitAfter} < ${unitBefore})`)
+              const skipBefore = await skips(pr.base.ref), skipAfter = await skips(sha)
+              if (skipBefore === null || skipAfter === null) why.push('could not read or analyse the tests to compare skipped tests')
+              else if (skipAfter > skipBefore) why.push(`more skipped, todo or only tests than main (${skipAfter} > ${skipBefore})`)
+              const plainBefore = await plainSkips(pr.base.ref), plainAfter = await plainSkips(sha)
+              if (plainBefore === null || plainAfter === null) why.push('could not read the tests to compare skip markers')
+              else if (plainAfter > plainBefore && !(skipAfter > skipBefore)) why.push(`more skip, todo or only markers in the test sources than main (${plainAfter} > ${plainBefore}), possibly only in text such as a test title: owner check`)
+
+              if (why.length) { core.info(`#${n}: not merging: ${why.join('; ')}`); continue }
+
+              if (pr.mergeable_state === 'behind') { core.info(`#${n}: not merging: behind main. Update the branch (merge main into it) so the checks and review run on the combined code.`); continue }
+              if (pr.mergeable !== true || !['clean', 'has_hooks'].includes(pr.mergeable_state)) { core.info(`#${n}: not merging: GitHub reports ${pr.mergeable_state}${pr.mergeable_state === 'blocked' ? ' (branch protection: for example a required approval GitHub does not count)' : ''}`); continue }
+
+              // Last look, immediately before merging: a stop label, a veto or a new commit since the checks above wins.
+              const last = await vetoes(n)
+              if (last.sha !== sha) { core.info(`#${n}: not merging: a new commit arrived`); continue }
+              if (last.out.length) { core.info(`#${n}: not merging: ${last.out.join('; ')}`); continue }
+
+              const merged = (await github.rest.pulls.merge({ owner, repo, pull_number: n, sha, merge_method: 'squash' })).data
+              // A merge made with this token does not trigger push workflows on main: start them explicitly.
+              for (const workflow_id of ['tests.yml', 'security.yml']) {
+                try { await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id, ref: 'main' }) }
+                catch (e) { core.warning(`#${n}: merged ${merged.sha}, but could not start ${workflow_id} on main: ${e.message}`) }
+              }
+              await github.rest.issues.createComment({ owner, repo, issue_number: n, body: `Merged automatically into main at ${sha.slice(0, 7)}: CodeRabbit approved this commit and every required check passed. This deploys to production.` })
+              core.info(`#${n}: merged`)
+            }
