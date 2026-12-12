@@ -2331,6 +2331,21 @@ await check('the general ledger cut-over runs once only', async () => {
     const done = await money.decideLoan(payload, ops2S, { id: l.id, decision: 'disburse', interestRatePct: 1.6e-13, agreementSigned: true })
     assert.ok((done.totalRepayable ?? 0) >= 60_000, `booked ${done.totalRepayable} for 60,000 lent`)
   })
+  await check('a payout booked with the earlier instalment formula completes on retry with its booked terms, credited once', async () => {
+    // K129,654 over 3 months at 1%: the earlier formula gives 4,329,006 a month, the current one 4,329,005.
+    const principal = 12_965_400, n = 3, r = 1 / 100 / 12, earlier = Math.ceil((principal * r) / (1 - (1 + r) ** -n))
+    assert.notEqual(earlier, Math.ceil((principal * r) / -Math.expm1(-n * Math.log1p(r))), 'the two formulas must differ for this case')
+    const l = await payload.create({ collection: 'loan-applications', overrideAccess: true, data: { reference: `SMDE-${run}`, owner: smd.id, account: smdAcc.id, amount: principal, termMonths: n, purpose: 'business', employment: 'Shop', monthlyIncome: 50_000_000 } as never })
+    await money.decideLoan(payload, ops1S, { id: l.id, decision: 'approve', note: 'Approved' })
+    // The payout committed under the earlier formula, but the loan was never saved as disbursed.
+    await postLoanDisbursement(payload, undefined, { accountId: smdAcc.id, amount: principal, loanReference: `SMDE-${run}`, totalRepayable: earlier * n })
+    const before = await balance(smdAcc.id as number)
+    const done = await money.decideLoan(payload, ops2S, { id: l.id, decision: 'disburse', interestRatePct: 1, agreementSigned: true })
+    assert.equal(done.status, 'disbursed'); assert.equal(done.totalRepayable, earlier * n); assert.equal(done.monthlyInstalment, earlier)
+    assert.equal(await balance(smdAcc.id as number), before, 'completing an existing payout must not credit again')
+    const rec = await reconcile(payload)
+    assert.ok(rec.ok, rec.checks.filter(c => !c.ok).map(c => `${c.name}: expected ${c.expected}, got ${c.actual}`).join('; '))
+  })
 }
 
 // Last: it fences the shared connection on purpose, then resets it.

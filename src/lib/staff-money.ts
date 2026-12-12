@@ -181,7 +181,16 @@ export async function decideLoan(payload: Payload, staff: Staff, input: { id: nu
     if (!signed) throw new APIError('Confirm the signed loan agreement is on file before paying out.', 400)
     const principal = Number(loan.amount), n = Number(loan.termMonths), r = rate / 100 / 12
     // Annuity instalment. expm1/log1p keep precision for very small rates, where 1 - (1 + r)^-n loses it.
-    const instalment = Math.ceil(r === 0 ? principal / n : (principal * r) / -Math.expm1(-n * Math.log1p(r)))
+    let instalment = Math.ceil(r === 0 ? principal / n : (principal * r) / -Math.expm1(-n * Math.log1p(r)))
+    // Completing a payout that already committed (loan still approved): it may have been booked with the earlier
+    // formula, which can differ by a ngwee. Keep the terms actually booked when they match that formula exactly.
+    const earlier = Math.ceil(r === 0 ? principal / n : (principal * r) / (1 - (1 + r) ** -n))
+    if (earlier !== instalment) {
+      const paid = (await payload.find({ collection: 'transactions', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: `LOAN-${loan.reference}` } } })).docs[0]
+      const journal = paid ? (await payload.find({ collection: 'journal-entries', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { transaction: { equals: paid.id } } })).docs[0] : undefined
+      const booked = (journal?.lines ?? []).filter(l => l.code === '1200').reduce((t, l) => t + (l.debit ?? 0), 0)
+      if (journal && booked === earlier * n) instalment = earlier
+    }
     if (!Number.isFinite(instalment) || instalment * n < principal) throw new APIError('These terms do not repay the amount lent. Check the rate and the term.', 400)
     await save({ agreementSigned: true, interestRatePct: rate })
     await postLoanDisbursement(payload, req, { accountId: idOf(loan.account)!, amount: principal, loanReference: loan.reference!, totalRepayable: instalment * n, loan: { id: loan.id, interestRatePct: rate, monthlyInstalment: instalment, disbursedBy: staff.id } })
