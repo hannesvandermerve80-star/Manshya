@@ -2098,6 +2098,80 @@ await check('the general ledger cut-over runs once only', async () => {
   })
 }
 
+// ---- Payout monitoring and correction-history limits ----
+{
+  const { createHeldRequest, postDeposit: dep, reversedSoFar } = await import('../../src/lib/ledger')
+  const { sql } = await import('@payloadcms/db-sqlite')
+  const raw = (q: unknown) => (payload.db as unknown as { drizzle: { run: (q: unknown) => Promise<unknown> } }).drizzle.run(q)
+  const large = riskLimitsTest(), just = large - 100
+  const target = await mkUser('monitor-target')
+  const ta = await mkAccount(target.id as number, 931)
+  await dep(payload, undefined, { accountId: ta.id, amount: 100, method: 'cash', externalReference: `MON-T-${run}` })
+  const setup = async (name: string, n: number) => {
+    const u = await mkUser(name)
+    const acct = await mkAccount(u.id as number, n)
+    await dep(payload, undefined, { accountId: acct.id, amount: large * 6, method: 'cash', externalReference: `MON-${name}-${run}` })
+    await decisions.setKycLevel(payload, { id: ops1.id, role: 'super-admin' }, { userId: u.id, level: 'enhanced' })
+    await payload.create({ collection: 'beneficiaries', overrideAccess: true, data: { owner: u.id, name: 'Target', kind: 'manshya', accountNumber: ta.accountNumber, createdAt: new Date(Date.now() - 3 * 86_400_000).toISOString() } as never })
+    let k = 0
+    const send = () => postTransfer(payload, { fromAccountNumber: acct.accountNumber!, toAccountNumber: ta.accountNumber!, amount: just, narrative: 'm', idempotencyKey: `MON-${name}-${run}-${++k}`.padEnd(36, '0').slice(0, 36).replace(/[^0-9a-f-]/gi, 'a'), ownerId: u.id as number })
+    const flags = async () => (await payload.find({ collection: 'risk-flags', overrideAccess: true, where: { and: [{ account: { equals: acct.id } }, { rule: { equals: 'structuring' } }] } })).docs.length
+    return { u, acct, send, flags }
+  }
+  await check('payout monitoring: a request reserved today is flagged once (at request), not again when paid', async () => {
+    const { u, acct, send, flags } = await setup('mon-same-day', 932)
+    await send(); await send()
+    const w = await createHeldRequest(payload, { collection: 'withdrawal-requests', accountId: acct.id as number, amount: just, reference: `MONW1-${run}`, data: { owner: u.id, payoutMethod: 'bank-account', payoutDetails: 'Test 000111' } })
+    assert.equal(await flags(), 1)
+    await decisions.decideRequest(payload, staffOf(ops1), { collection: 'withdrawal-requests', id: w.id, decision: 'approve' })
+    await decisions.decideRequest(payload, staffOf(ops2), { collection: 'withdrawal-requests', id: w.id, decision: 'pay' })
+    assert.equal(await flags(), 1, 'paying it does not flag it a second time')
+  })
+  await check('payout monitoring: a request reserved on an earlier day is monitored when it is paid', async () => {
+    const { u, acct, send, flags } = await setup('mon-earlier-day', 933)
+    const w = await createHeldRequest(payload, { collection: 'withdrawal-requests', accountId: acct.id as number, amount: just, reference: `MONW2-${run}`, data: { owner: u.id, payoutMethod: 'bank-account', payoutDetails: 'Test 000111' } })
+    const doc = await payload.findByID({ collection: 'withdrawal-requests', id: w.id, overrideAccess: true, depth: 0 })
+    await raw(sql`UPDATE holds SET created_at = ${new Date(Date.now() - 86_400_000 * 1.5).toISOString()} WHERE id = ${doc.hold as number}`)
+    await send(); await send()
+    assert.equal(await flags(), 0)
+    await decisions.decideRequest(payload, staffOf(ops1), { collection: 'withdrawal-requests', id: w.id, decision: 'approve' })
+    await decisions.decideRequest(payload, staffOf(ops2), { collection: 'withdrawal-requests', id: w.id, decision: 'pay' })
+    assert.equal(await flags(), 1)
+  })
+  await check('payout monitoring: a payout with no reservation (cash) is monitored', async () => {
+    const { acct, send, flags } = await setup('mon-no-hold', 934)
+    await send(); await send()
+    await postWithdrawal(payload, undefined, { accountId: acct.id, amount: just, reference: `MONC-${run}`, payout: 'cash' })
+    assert.equal(await flags(), 1)
+  })
+  await check('correction chains are capped in depth when posted, and every accepted chain can be read', async () => {
+    const u = await mkUser('deep-chain'), acct = await mkAccount(u.id as number, 935)
+    await dep(payload, undefined, { accountId: acct.id, amount: 10_000, method: 'cash', externalReference: `DEEP-${run}` })
+    const payout = await postWithdrawal(payload, undefined, { accountId: acct.id, amount: 1_000, reference: `DEEPW-${run}`, payout: 'bank-account' })
+    let parent = payout.reference, direction: 'credit' | 'debit' = 'credit', accepted = 0, refused = false
+    for (let i = 0; i < 12; i++) {
+      try {
+        const c = await postAdjustment(payload, undefined, { accountId: acct.id, kind: 'reversal', direction, amount: 100, reason: `Layer ${i}`, relatedReference: parent })
+        parent = c.reference; direction = direction === 'credit' ? 'debit' : 'credit'; accepted++
+      } catch (e) { assert.match(String((e as Error).message), /too many layers/); refused = true; break }
+    }
+    assert.ok(refused, 'a correction beyond the cap is refused'); assert.ok(accepted >= 6 && accepted <= 9, `accepted ${accepted} layers`)
+    const so = await reversedSoFar(payload, undefined, payout.reference)
+    assert.ok(so && so.reversed <= 1_000, 'the accepted chain is read in full')
+  })
+  await check('a correction history longer than 500 rows is read in full', async () => {
+    const u = await mkUser('long-history'), acct = await mkAccount(u.id as number, 936)
+    await dep(payload, undefined, { accountId: acct.id, amount: 10_000, method: 'cash', externalReference: `LONG-${run}` })
+    const payout = await postWithdrawal(payload, undefined, { accountId: acct.id, amount: 1_000, reference: `LONGW-${run}`, payout: 'bank-account' })
+    // Throwaway database: 501 one-ngwee correction rows are written directly (no balance change) to test the reader.
+    for (let i = 0; i < 501; i++) {
+      await raw(sql`INSERT INTO transactions (reference, account_id, owner_id, type, direction, amount, balance_after, narrative, group_id, status, related_reference, updated_at, created_at) VALUES (${`LONGC-${run}-${i}`}, ${acct.id}, ${u.id}, 'reversal', 'credit', 1, 0, 'test row', ${`g-${run}-${i}`}, 'posted', ${payout.reference}, ${new Date().toISOString()}, ${new Date().toISOString()})`)
+    }
+    const so = await reversedSoFar(payload, undefined, payout.reference)
+    assert.equal(so?.reversed, 501); assert.equal(so?.remaining, 499)
+  })
+}
+
 // Last: it fences the shared connection on purpose, then resets it.
 await check('a rollback that cannot be confirmed fences the database instead of letting work run inside it', async () => {
   const ok = { execute: async (q: unknown) => { if (q === 'BEGIN') return; return } }

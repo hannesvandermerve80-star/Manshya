@@ -27,8 +27,10 @@ export const BillPayments: CollectionConfig = {
       const owner = ownerId(doc.owner)
       const title = doc.status === 'paid' ? 'Payment made' : 'Payment could not be made'
       const body = doc.status === 'paid' ? `${formatMoney(doc.amount)} was paid to ${doc.biller} (${doc.reference}).` : `Your payment ${doc.reference} to ${doc.biller} was not made. ${doc.staffNote ?? ''}`
+      // The in-app notification is written in the decision's transaction. The email is sent by the decision only after
+      // that transaction commits (src/lib/staff-decisions.ts), so a decision that rolls back never emails the customer.
       await addNotification(req.payload, req, owner, title, body, 'money')
-      void emailAlert(req.payload, owner, title, body)
+      if (req.context?.staffDecision !== true) void emailAlert(req.payload, owner, title, body)
     }],
   },
   fields: [

@@ -62,15 +62,21 @@ const MAX_CORRECTION_DEPTH = 8
 
 /** The posting a correction chain starts from (following relatedReference through reversals and adjustments), and how deep the given one sits. */
 async function correctionRoot(payload: Payload, req: Partial<PayloadRequest> | undefined, reference: string) {
+  const find = async (r: string) => (await payload.find({ collection: 'transactions', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: r } } })).docs[0]
+  const accountOf = (t: { account?: unknown }) => String(t.account && typeof t.account === 'object' ? (t.account as { id: unknown }).id : t.account)
   let ref = reference, depth = 0
   for (;;) {
-    const tx = (await payload.find({ collection: 'transactions', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: ref } } })).docs[0]
+    const tx = await find(ref)
     if (!tx || !(tx.type === 'reversal' || tx.type === 'adjustment') || !tx.relatedReference || depth > MAX_CORRECTION_DEPTH + 2) return { root: ref, depth }
+    // A chain stays on one account (as restoration is counted): a correction quoting a posting on another account
+    // starts its own chain.
+    const parent = await find(tx.relatedReference)
+    if (!parent || accountOf(parent) !== accountOf(tx)) return { root: ref, depth }
     ref = tx.relatedReference; depth++
   }
 }
 
-export async function reversedSoFar(payload: Payload, req: Partial<PayloadRequest> | undefined, reference: string) {
+export async function reversedSoFar(payload: Payload, req: Partial<PayloadRequest> | undefined, reference: string, before?: string) {
   // Every matching row (no page limit), so a long correction history is never cut short.
   const find = (where: object) => payload.find({ collection: 'transactions', req: req as PayloadRequest, depth: 0, limit: 0, pagination: false, overrideAccess: true, where: where as never })
   const tx = (await find({ reference: { equals: reference } })).docs[0]
@@ -85,7 +91,8 @@ export async function reversedSoFar(payload: Payload, req: Partial<PayloadReques
   // those corrections (cancellations), and so on, each step in the opposite direction to the one before.
   const walk = async (parentRef: string, direction: 'credit' | 'debit', depth: number) => {
     if (depth > MAX_CORRECTION_DEPTH + 2) throw new APIError('This posting has too many layers of corrections to work out what was restored. Ask operations to review it.', 409)
-    const rows = await find({ and: [{ relatedReference: { equals: parentRef } }, { type: { in: ['reversal', 'adjustment'] } }, { direction: { equals: direction } }, { account: { equals: account } }] })
+    // `before`: only corrections made before that moment (reconciliation recomputes what a return should have moved).
+    const rows = await find({ and: [{ relatedReference: { equals: parentRef } }, { type: { in: ['reversal', 'adjustment'] } }, { direction: { equals: direction } }, { account: { equals: account } }, ...(before ? [{ createdAt: { less_than: before } }] : [])] })
     for (const row of rows.docs) {
       reversed += direction === restoring ? row.amount ?? 0 : -(row.amount ?? 0)
       const journal = (await payload.find({ collection: 'journal-entries', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { transaction: { equals: row.id } } })).docs[0]

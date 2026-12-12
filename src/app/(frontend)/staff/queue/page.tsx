@@ -22,11 +22,12 @@ export default async function StaffQueue() {
   }
   const isOps = role === 'operations' || role === 'super-admin', isCompliance = role === 'compliance' || role === 'super-admin'
   const open = { status: { in: ['pending', 'approved'] } }
-  // On behalf of the signed-in staff member: collection access applies as well as the role check above.
+  // On behalf of the signed-in staff member: collection access applies as well as the role check above. Every open
+  // item is shown (no page cut-off): the queue is the only place they can be decided.
   const [withdrawals, bills, hits] = await Promise.all([
-    isOps ? payload.find({ collection: 'withdrawal-requests', user, overrideAccess: false, depth: 0, limit: 100, sort: 'createdAt', where: open as never }).then(r => r.docs) : [],
-    isOps ? payload.find({ collection: 'bill-payments', user, overrideAccess: false, depth: 0, limit: 100, sort: 'createdAt', where: open as never }).then(r => r.docs) : [],
-    isCompliance ? payload.find({ collection: 'screening-hits', user, overrideAccess: false, depth: 0, limit: 100, sort: 'createdAt', where: { status: { equals: 'open' } } }).then(r => r.docs) : [],
+    isOps ? payload.find({ collection: 'withdrawal-requests', user, overrideAccess: false, depth: 0, limit: 0, pagination: false, sort: 'createdAt', where: open as never }).then(r => r.docs) : [],
+    isOps ? payload.find({ collection: 'bill-payments', user, overrideAccess: false, depth: 0, limit: 0, pagination: false, sort: 'createdAt', where: open as never }).then(r => r.docs) : [],
+    isCompliance ? payload.find({ collection: 'screening-hits', user, overrideAccess: false, depth: 0, limit: 0, pagination: false, sort: 'createdAt', where: { status: { equals: 'open' } } }).then(r => r.docs) : [],
   ])
   const decisionFor = (status: string | null | undefined): [string, string][] => status === 'approved' ? [['pay', 'Pay (second person)'], ['reject', 'Reject']] : [['approve', 'Approve'], ['reject', 'Reject']]
   const card = 'mt-4 rounded-2xl border border-[var(--line)] p-5'

@@ -1,6 +1,8 @@
 import { APIError, type Payload, type PayloadRequest } from 'payload'
 import { inLedgerTransaction, postPayment, postWithdrawal, releaseRequestHold } from './ledger'
 import { kycLevels, logCompliance } from './compliance'
+import { emailAlert } from './alerts'
+import { formatMoney } from './money'
 
 /**
  * Staff decisions that change a record's state, each made in one ledger transaction: the checks, the record's new
@@ -26,7 +28,7 @@ export async function decideRequest(payload: Payload, staff: Staff, input: { col
   if (!ops(staff)) throw new APIError('Only operations staff decide payments.', 403)
   const withdrawal = input.collection === 'withdrawal-requests'
   const closed = withdrawal ? 'rejected' : 'failed'
-  return inLedgerTransaction(payload, undefined, async req => {
+  const result = await inLedgerTransaction(payload, undefined, async req => {
     const doc = await payload.findByID({ collection: input.collection, id: input.id, req: req as PayloadRequest, depth: 0, overrideAccess: true })
     if (doc.status === 'paid' || doc.status === closed) throw new APIError(withdrawal ? 'This request is already closed.' : 'This payment is already closed.', 409)
     const update = (data: Record<string, unknown>) => payload.update({ collection: input.collection, id: doc.id, req: req as PayloadRequest, depth: 0, overrideAccess: true, context: decided, data: data as never })
@@ -53,6 +55,13 @@ export async function decideRequest(payload: Payload, staff: Staff, input: { col
     await releaseRequestHold(payload, req, idOf(doc.hold))
     return saved
   })
+  // Emails only after the decision has committed.
+  if (!withdrawal && (result.status === 'paid' || result.status === 'failed')) {
+    const b = result as { owner: unknown; amount: number; biller: string; reference?: string | null; staffNote?: string | null }
+    const paid = result.status === 'paid'
+    void emailAlert(payload, idOf(b.owner) as number, paid ? 'Payment made' : 'Payment could not be made', paid ? `${formatMoney(b.amount)} was paid to ${b.biller} (${b.reference}).` : `Your payment ${b.reference} to ${b.biller} was not made. ${b.staffNote ?? ''}`)
+  }
+  return result
 }
 
 /** Clear or confirm a possible sanctions match, once, with a note. The decision and its audit event commit together. */

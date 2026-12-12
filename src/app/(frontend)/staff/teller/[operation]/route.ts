@@ -1,6 +1,7 @@
 import { APIError, getPayload } from 'payload'
 import config from '@payload-config'
 import { checkOrigin, rateLimit, readJsonObject } from '@/lib/request-security'
+import { roleOf } from '@/collections/banking-access'
 import { decideDrawerClose, decideTellerTransaction, openDrawer, recordTellerTransaction, requestDrawerClose, type TellerKind } from '@/lib/teller'
 import { parseKwacha } from '@/lib/money'
 
@@ -16,7 +17,8 @@ export async function POST(request: Request, context: { params: Promise<{ operat
     const payload = await getPayload({ config })
     const { user } = await payload.auth({ headers: request.headers })
     if (!user || user.collection !== 'admins') { rateLimit(request, 'teller-auth'); return json({ error: 'Sign in as staff first.' }, 401) }
-    const staff = { id: user.id, role: (user as { role?: string | null }).role }
+    rateLimit(request, `teller-action:${user.id}`)
+    const staff = { id: user.id, role: roleOf({ user }) }
     const { operation } = await context.params
     const body = await readJsonObject(request)
     const text = (v: unknown, max = 300) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
@@ -34,7 +36,7 @@ export async function POST(request: Request, context: { params: Promise<{ operat
       if (counted === null) return json({ error: 'Enter the cash you counted.' }, 400)
       return json({ ok: true, drawer: await requestDrawerClose(payload, staff, { countedCash: counted }) })
     }
-    const decision = body.decision === 'approve' ? 'approve' : body.decision === 'reject' ? 'reject' : null
+    const decision = typeof body.decision === 'string' && (body.decision === 'approve' || body.decision === 'reject') ? body.decision : null
     if (!decision) return json({ error: 'Approve or reject.' }, 400)
     if (operation === 'decide') return json({ ok: true, tx: await decideTellerTransaction(payload, staff, { id: String(body.id ?? ''), decision, note: text(body.note) }) })
     if (operation === 'decide-close') return json({ ok: true, drawer: await decideDrawerClose(payload, staff, { drawerId: String(body.id ?? ''), decision, note: text(body.note) }) })
