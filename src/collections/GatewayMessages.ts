@@ -19,7 +19,7 @@ export const GatewayMessages: CollectionConfig = {
     { name: 'fingerprint', access: { create: noField, update: noField }, type: 'text', required: true, admin: { description: 'SHA-256 of the message content. A repeated reference must carry the same content.' } },
     { name: 'status', access: { create: noField, update: noField }, type: 'select', required: true, index: true, options: [
       { label: 'Credited to the customer', value: 'posted' }, { label: 'No matching account (held in suspense)', value: 'unmatched' },
-      { label: 'Payout settled', value: 'settled' }, { label: 'Payout returned (customer credited back)', value: 'returned' },
+      { label: 'Payout settled', value: 'settled' }, { label: 'Payout returned (credited back, or held in suspense)', value: 'returned' },
     ] },
     { name: 'amount', access: { create: noField, update: noField }, type: 'number', required: true, admin: { description: 'In ngwee.' } },
     { name: 'accountNumber', access: { create: noField, update: noField }, type: 'text', admin: { description: 'The account number the provider named (credits).' } },

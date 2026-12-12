@@ -3,7 +3,7 @@ import { useRouter } from 'next/navigation'
 import { useState, useTransition } from 'react'
 
 /** Forms for the teller page. Every rule is enforced on the server (src/lib/teller.ts); this only sends the request. */
-export function TellerAction({ operation, fields, label, extra }: { operation: string; label: string; extra?: Record<string, string>; fields: { name: string; label: string; type?: 'text' | 'select'; options?: [string, string][]; placeholder?: string }[] }) {
+export function TellerAction({ operation, fields, label, extra, base = '/staff/teller' }: { operation: string; label: string; base?: string; extra?: Record<string, string>; fields: { name: string; label: string; type?: 'text' | 'select'; options?: [string, string][]; placeholder?: string }[] }) {
   const router = useRouter()
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
   const [pending, start] = useTransition()
@@ -11,7 +11,7 @@ export function TellerAction({ operation, fields, label, extra }: { operation: s
     e.preventDefault()
     const data = Object.fromEntries(new FormData(e.currentTarget).entries())
     start(async () => {
-      const res = await fetch(`/staff/teller/${operation}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...extra, ...data }) })
+      const res = await fetch(`${base}/${operation}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...extra, ...data }) })
       const body = await res.json().catch(() => ({}))
       setMessage(res.ok ? { ok: true, text: body.status === 'pending-approval' ? `Recorded ${body.reference}: waiting for a second person to approve.` : 'Done.' } : { ok: false, text: body.error ?? 'Something went wrong.' })
       if (res.ok) router.refresh()

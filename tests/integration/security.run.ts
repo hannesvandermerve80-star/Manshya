@@ -44,6 +44,11 @@ await postDeposit(payload, undefined, { accountId: a.id, amount: 100_000, method
 await postDeposit(payload, undefined, { accountId: b.id, amount: 50_000, method: 'cash', externalReference: `seed-b-${run}` })
 const as = (user: unknown) => ({ user: user as never, overrideAccess: false as const })
 const asOps1 = () => as({ ...ops1, collection: 'admins' }), asOps2 = () => as({ ...ops2, collection: 'admins' })
+// Staff decisions go through src/lib/staff-decisions.ts (the staff queue); the admin panel and API cannot make them.
+const decisions = await import('../../src/lib/staff-decisions')
+const staffOf = (u: unknown) => ({ id: (u as { id: number }).id, role: (u as { role?: string }).role ?? null })
+const decideAs = (collection: 'withdrawal-requests' | 'bill-payments', id: unknown, u: unknown, data: Record<string, unknown>) =>
+  decisions.decideRequest(payload, staffOf(u), { collection, id: id as number, decision: data.status === 'approved' ? 'approve' : data.status === 'paid' ? 'pay' : 'reject', note: data.staffNote as string | undefined })
 // ATM cash moves only through approved cash events: recorded by one operations user, approved by another.
 const mkAtm = (id: string) => payload.create({ collection: 'atms', overrideAccess: true, data: { terminalId: id, displayName: 'Test ATM', status: 'maintenance', location: { address: 'Test road', city: 'Lusaka' }, newTerminalKey: `k${id}`.padEnd(40, 'x') } as never })
 const cashEvent = async (atm: number | string, kind: 'load' | 'unload' | 'count', notes: { notes20?: number; notes50?: number; notes100?: number }) => {
@@ -125,7 +130,7 @@ await check('parallel different transfers cannot overdraw the account', async ()
 await check('a customer cannot transfer from someone else’s account', () => denied(postTransfer(payload, { fromAccountNumber: b.accountNumber, toAccountNumber: a.accountNumber, amount: 1_000, narrative: 'x', idempotencyKey: `steal-${run}`, ownerId: alice.id as number })))
 await check('a withdrawal needs two different staff to approve and pay', async () => {
   const w = await payload.create({ collection: 'withdrawal-requests', overrideAccess: true, data: { reference: `W-${run}`, account: a.id, owner: alice.id, amount: 1_000, payoutMethod: 'bank-account', payoutDetails: 'Test bank 123', status: 'pending' } as never })
-  const upd = (u: unknown, status: string) => payload.update({ collection: 'withdrawal-requests', id: w.id, ...as({ ...(u as object), collection: 'admins' }), data: { status } as never })
+  const upd = (u: unknown, status: string) => decideAs('withdrawal-requests', w.id, u, { status })
   const before = await balance(a.id as number)
   await denied(upd(ops1, 'paid'))
   await upd(ops1, 'approved')
@@ -139,7 +144,7 @@ await check('a withdrawal needs two different staff to approve and pay', async (
 })
 await check('a bill payment needs two different staff to approve and pay', async () => {
   const w = await payload.create({ collection: 'bill-payments', overrideAccess: true, data: { reference: `B-${run}`, account: a.id, owner: alice.id, category: 'other', biller: 'Test biller', customerReference: '1', amount: 500, status: 'pending' } as never })
-  const upd = (u: unknown, status: string) => payload.update({ collection: 'bill-payments', id: w.id, ...as({ ...(u as object), collection: 'admins' }), data: { status } as never })
+  const upd = (u: unknown, status: string) => decideAs('bill-payments', w.id, u, { status })
   const before = await balance(a.id as number)
   await denied(upd(ops1, 'paid')); await upd(ops1, 'approved'); await denied(upd(ops1, 'paid'))
   await upd(ops2, 'paid'); assert.equal(await balance(a.id as number), before - 500)
@@ -1251,7 +1256,7 @@ await check('the general ledger cut-over runs once only', async () => {
   let n = 0
   const wd = (accountId: unknown, owner: unknown, amount: number) => createHeldRequest(payload, { collection: 'withdrawal-requests', accountId: accountId as number, amount, reference: `PHW-${run}-${++n}`, data: { owner, payoutMethod: 'bank-account', payoutDetails: 'Test bank 000111' } })
   const bp = (accountId: unknown, owner: unknown, amount: number) => createHeldRequest(payload, { collection: 'bill-payments', accountId: accountId as number, amount, reference: `PHB-${run}-${++n}`, data: { owner, category: 'electricity', biller: 'Test power', customerReference: 'M-1' } })
-  const setStatus = (collection: 'withdrawal-requests' | 'bill-payments', id: unknown, u: unknown, data: Record<string, unknown>) => payload.update({ collection, id: id as number, ...as({ ...(u as object), collection: 'admins' }), data: data as never })
+  const setStatus = (collection: 'withdrawal-requests' | 'bill-payments', id: unknown, u: unknown, data: Record<string, unknown>) => data.status !== undefined ? decideAs(collection, id, u, data) : payload.update({ collection, id: id as number, ...as({ ...(u as object), collection: 'admins' }), data: data as never })
   const holdOf = async (collection: 'withdrawal-requests' | 'bill-payments', id: unknown) => {
     const doc = await payload.findByID({ collection, id: id as number, overrideAccess: true, depth: 0 })
     return payload.findByID({ collection: 'holds', id: doc.hold as number, overrideAccess: true, depth: 0 })
@@ -1311,8 +1316,12 @@ await check('the general ledger cut-over runs once only', async () => {
     for (let round = 0; round < 3; round++) {
       const w = await wd(ea.id, erin.id, 1_000)
       const raced = await Promise.allSettled([setStatus('withdrawal-requests', w.id, ops1, { status: 'approved' }), setStatus('withdrawal-requests', w.id, ops2, { status: 'rejected', staffNote: 'Details did not match.' })])
-      assert.equal(raced.filter(r => r.status === 'fulfilled').length, 1, `round ${round}: exactly one decision`)
+      // Decisions run one after another under the ledger lock: approve-then-reject is a valid sequence, reject-then-
+      // approve is refused. Either way the record and its hold agree.
       const doc = await payload.findByID({ collection: 'withdrawal-requests', id: w.id, overrideAccess: true, depth: 0 })
+      const ok = raced.filter(r => r.status === 'fulfilled').length
+      assert.ok(ok >= 1, `round ${round}: a decision applied`)
+      if (ok === 2) assert.equal(doc.status, 'rejected', `round ${round}: both applied only as approve then reject`)
       const hold = await holdOf('withdrawal-requests', w.id)
       assert.equal(hold.status, doc.status === 'rejected' ? 'released' : 'active', `round ${round}: ${doc.status} with hold ${hold.status}`)
       if (doc.status === 'approved') {
@@ -1469,8 +1478,8 @@ await check('the general ledger cut-over runs once only', async () => {
   // Payout results for a released withdrawal.
   const paidWithdrawal = async (method: 'bank-account' | 'mobile-money', amount: number, account: { id: unknown } = ga, owner: unknown = gina.id) => {
     const w = await payload.create({ collection: 'withdrawal-requests', overrideAccess: true, data: { reference: `GWD-${run}-${++n}`, account: account.id, owner, amount, payoutMethod: method, payoutDetails: 'Test 000111222', status: 'pending' } as never })
-    await payload.update({ collection: 'withdrawal-requests', id: w.id, ...asOps1(), data: { status: 'approved' } as never })
-    await payload.update({ collection: 'withdrawal-requests', id: w.id, ...asOps2(), data: { status: 'paid' } as never })
+    await decideAs('withdrawal-requests', w.id, ops1, { status: 'approved' })
+    await decideAs('withdrawal-requests', w.id, ops2, { status: 'paid' })
     return w
   }
   const result = (reference: string, outcome: 'settled' | 'returned', extra: Partial<Parameters<typeof gw.receivePayoutResult>[1]> = {}) => gw.receivePayoutResult(payload, { rail: 'eft', providerReference: pref(), payoutReference: reference, result: outcome, reason: 'Account closed at receiving bank', adapter: 'test', ...extra })
@@ -1552,6 +1561,17 @@ await check('the general ledger cut-over runs once only', async () => {
     assert.equal(await glOf('1030'), bank0, '1030 is back where it was'); assert.equal(await glOf('1900'), susp0, 'suspense is settled')
     await recOk()
   })
+  await check('correcting a cancellation is held to the original payout: it can never restore more than was paid out', async () => {
+    const w = await paidWithdrawal('bank-account', 1_000)
+    const start = await balance(ga.id as number)
+    const c1 = await postAdjustment(payload, undefined, { accountId: ga.id, kind: 'reversal', direction: 'credit', amount: 1_000, reason: 'Payout failed', relatedReference: `WDR-${w.reference}` })
+    const k1 = await postAdjustment(payload, undefined, { accountId: ga.id, kind: 'reversal', direction: 'debit', amount: 1_000, reason: 'Payout went through after all', relatedReference: c1.reference })
+    await postAdjustment(payload, undefined, { accountId: ga.id, kind: 'reversal', direction: 'credit', amount: 1_000, reason: 'Payout failed after all', relatedReference: `WDR-${w.reference}` })
+    // The cancellation itself still has 1,000 "left to reverse", but the original payout is fully restored already.
+    await denied(postAdjustment(payload, undefined, { accountId: ga.id, kind: 'reversal', direction: 'credit', amount: 1_000, reason: 'Undo the cancellation', relatedReference: k1.reference }))
+    assert.equal(await balance(ga.id as number), start + 1_000)
+    await recOk()
+  })
   await check('a payout returned to an approved (not active) account goes to suspense', async () => {
     const owner = await mkUser('gw-return-approved')
     const acct = await mkAccount(owner.id as number, 896)
@@ -1602,7 +1622,7 @@ await check('the general ledger cut-over runs once only', async () => {
     const released = new Date(Date.now() - 3 * 86_400_000).toISOString()
     const { sql } = await import('@payloadcms/db-sqlite')
     await (payload.db as unknown as { drizzle: { run: (q: unknown) => Promise<unknown> } }).drizzle.run(sql`UPDATE transactions SET created_at = ${released} WHERE id = ${tx.id}`)
-    await payload.update({ collection: 'withdrawal-requests', id: w.id, ...asOps1(), data: { staffNote: 'Customer called to confirm the account details.' } as never })
+    await payload.update({ collection: 'withdrawal-requests', id: w.id, overrideAccess: true, data: { staffNote: 'Customer called to confirm the account details.' } as never })
     const eft = (since: Date) => gw.gatewayReport(payload, since).then(r => r.find(x => x.rail === 'eft')!)
     const wide = await eft(new Date(Date.now() - 4 * 86_400_000))
     const overdue = wide.awaitingResult.find(p => p.reference === w.reference)
@@ -1703,18 +1723,18 @@ await check('the general ledger cut-over runs once only', async () => {
   await dep(payload, undefined, { accountId: ia.id, amount: 1_000_000, method: 'cash', externalReference: `KYC-I-${run}` })
   let n = 0
   const send = (from: typeof ha, to: typeof ia, amount: number, owner: unknown) => postTransfer(payload, { fromAccountNumber: from.accountNumber!, toAccountNumber: to.accountNumber!, amount, narrative: 'test', idempotencyKey: `KYC-${run}-${++n}`.padEnd(36, '0').slice(0, 36).replace(/[^0-9a-f-]/gi, 'a'), ownerId: owner as number })
-  const setLevel = (u: unknown, level: string, who: () => ReturnType<typeof as>) => payload.update({ collection: 'users', id: u as number, ...who(), data: { kycLevel: level } as never })
+  const setLevel = (u: unknown, level: string, who: unknown) => decisions.setKycLevel(payload, staffOf(who), { userId: u as number, level })
   const levelOf = async (u: unknown) => (await payload.findByID({ collection: 'users', id: u as number, overrideAccess: true, depth: 0 }))
   // Saved beneficiaries remove the new-recipient cap, so only KYC limits decide.
   await payload.create({ collection: 'beneficiaries', overrideAccess: true, data: { owner: hana.id, name: 'Ivan', kind: 'manshya', accountNumber: ia.accountNumber, createdAt: new Date(Date.now() - 3 * 86_400_000).toISOString() } as never })
 
   await check('new customers start at the standard KYC level; only compliance can change it, and the change is logged', async () => {
     assert.equal((await levelOf(hana.id)).kycLevel, 'standard')
-    await setLevel(hana.id, 'enhanced', asOps1).catch(() => {})
+    await setLevel(hana.id, 'enhanced', ops1).catch(() => {})
     assert.equal((await levelOf(hana.id)).kycLevel, 'standard', 'operations cannot change a KYC level')
     await payload.update({ collection: 'users', id: hana.id, ...as({ ...hana, collection: 'users' }), context: { accountMutation: true }, data: { kycLevel: 'enhanced' } as never }).catch(() => {})
     assert.equal((await levelOf(hana.id)).kycLevel, 'standard', 'a customer cannot raise their own level')
-    await setLevel(hana.id, 'basic', asOfficer)
+    await setLevel(hana.id, 'basic', officer)
     const u = await levelOf(hana.id)
     assert.equal(u.kycLevel, 'basic'); assert.equal(String(u.kycReviewedBy), String(officer.id)); assert.ok(u.kycReviewedAt)
     const log = await payload.find({ collection: 'compliance-log', overrideAccess: true, where: { and: [{ kind: { equals: 'kyc-level' } }, { user: { equals: hana.id } }] } })
@@ -1743,11 +1763,11 @@ await check('the general ledger cut-over runs once only', async () => {
     assert.equal(await comp.outflowToday(payload, undefined, hana.id as number), 200_000)
   })
   await check('enhanced level raises the limits', async () => {
-    await setLevel(hana.id, 'enhanced', asOfficer)
+    await setLevel(hana.id, 'enhanced', officer)
     await send(ha, ia, 1_500_000 > (await balance(ha.id as number)) ? 300_000 : 1_500_000, hana.id)
   })
   await check('concurrent outflows cannot both use the same daily headroom', async () => {
-    await setLevel(ivan.id, 'basic', asOfficer)
+    await setLevel(ivan.id, 'basic', officer)
     const used = await comp.outflowToday(payload, undefined, ivan.id as number)
     const room = 200_000 - used
     assert.ok(room > 0, `ivan has ${room} headroom`)
@@ -1790,13 +1810,13 @@ await check('the general ledger cut-over runs once only', async () => {
     assert.equal(await balance(la.id as number), before + 2_000)
   })
   await check('deciding a match needs compliance and a note; it is decided once, and the decision is logged', async () => {
-    await denied(payload.update({ collection: 'screening-hits', id: hitId, ...asOps1(), data: { status: 'cleared', decisionNote: 'Checked the date of birth and NRC' } as never }))
-    await denied(payload.update({ collection: 'screening-hits', id: hitId, ...asOfficer(), data: { status: 'cleared' } as never }))
+    await denied(decisions.decideScreeningHit(payload, staffOf(ops1), { id: hitId, decision: 'clear', note: 'Checked the date of birth and NRC' }))
+    await denied(decisions.decideScreeningHit(payload, staffOf(officer), { id: hitId, decision: 'clear', note: '' }))
     await denied(payload.create({ collection: 'screening-hits', ...asOfficer(), data: { user: listed.id, screenedName: 'x', listedName: 'y', status: 'open' } as never }))
-    await payload.update({ collection: 'screening-hits', id: hitId, ...asOfficer(), data: { status: 'cleared', decisionNote: 'Different person: date of birth and NRC do not match the listing.' } as never })
+    await decisions.decideScreeningHit(payload, staffOf(officer), { id: hitId, decision: 'clear', note: 'Different person: date of birth and NRC do not match the listing.' })
     const hit = await payload.findByID({ collection: 'screening-hits', id: hitId, overrideAccess: true, depth: 0 })
     assert.equal(String(hit.decidedBy), String(officer.id))
-    await denied(payload.update({ collection: 'screening-hits', id: hitId, ...as({ ...officer2, collection: 'admins' }), data: { status: 'confirmed', decisionNote: 'Changing my mind after the fact' } as never }))
+    await denied(decisions.decideScreeningHit(payload, staffOf(officer2), { id: hitId, decision: 'confirm', note: 'Changing my mind after the fact' }))
     assert.equal((await payload.find({ collection: 'compliance-log', overrideAccess: true, where: { and: [{ kind: { equals: 'hit-decision' } }, { user: { equals: listed.id } }] } })).docs.length, 1)
     await send(la, ia, 1_000, listed.id)
   })
@@ -1811,7 +1831,7 @@ await check('the general ledger cut-over runs once only', async () => {
     const jo = await mkUser('structurer')
     const ja = await mkAccount(jo.id as number, 905)
     await dep(payload, undefined, { accountId: ja.id, amount: large * 4, method: 'cash', externalReference: `STR-${run}` })
-    await payload.update({ collection: 'users', id: jo.id, ...asOfficer(), data: { kycLevel: 'enhanced' } as never })
+    await setLevel(jo.id, 'enhanced', officer)
     await payload.create({ collection: 'beneficiaries', overrideAccess: true, data: { owner: jo.id, name: 'Ivan', kind: 'manshya', accountNumber: ia.accountNumber, createdAt: new Date(Date.now() - 3 * 86_400_000).toISOString() } as never })
     const just = large - 100
     await send(ja, ia, just, jo.id); await send(ja, ia, just, jo.id)
@@ -1848,8 +1868,8 @@ await check('the general ledger cut-over runs once only', async () => {
     await payload.create({ collection: 'sanctions-entries', ...asOfficer(), data: { name: 'Mwila Chanda', listSource: 'Test list ref 003' } as never })
     const hit = (await payload.find({ collection: 'screening-hits', overrideAccess: true, where: { user: { equals: pat.id } } })).docs[0]
     const raced = await Promise.allSettled([
-      payload.update({ collection: 'screening-hits', id: hit.id, ...asOfficer(), data: { status: 'confirmed', decisionNote: 'Date of birth and NRC match the listing.' } as never }),
-      payload.update({ collection: 'screening-hits', id: hit.id, ...as({ ...officer2, collection: 'admins' }), data: { status: 'cleared', decisionNote: 'Looks like a different person to me.' } as never }),
+      decisions.decideScreeningHit(payload, staffOf(officer), { id: hit.id, decision: 'confirm', note: 'Date of birth and NRC match the listing.' }),
+      decisions.decideScreeningHit(payload, staffOf(officer2), { id: hit.id, decision: 'clear', note: 'Looks like a different person to me.' }),
     ])
     assert.equal(raced.filter(r => r.status === 'fulfilled').length, 1, 'exactly one decision wins')
     assert.equal((await payload.find({ collection: 'compliance-log', overrideAccess: true, where: { and: [{ kind: { equals: 'hit-decision' } }, { user: { equals: pat.id } }] } })).docs.length, 1, 'one decision event')
@@ -1862,7 +1882,7 @@ await check('the general ledger cut-over runs once only', async () => {
     await payload.update({ collection: 'users', id: quinn.id, overrideAccess: true, data: { name: 'Mulenga Test Phiri' } as never })
     const entry = await payload.create({ collection: 'sanctions-entries', ...asOfficer(), data: { name: 'Phiri Mulenga', listSource: 'Test list ref 004' } as never })
     const first = (await payload.find({ collection: 'screening-hits', overrideAccess: true, where: { user: { equals: quinn.id } } })).docs[0]
-    await payload.update({ collection: 'screening-hits', id: first.id, ...asOfficer(), data: { status: 'cleared', decisionNote: 'Different person: checked date of birth.' } as never })
+    await decisions.decideScreeningHit(payload, staffOf(officer), { id: first.id, decision: 'clear', note: 'Different person: checked date of birth.' })
     await payload.update({ collection: 'sanctions-entries', id: entry.id, ...asOfficer(), data: { aliases: 'Mulenga T. Phiri' } as never })
     assert.equal((await payload.find({ collection: 'screening-hits', overrideAccess: true, where: { and: [{ user: { equals: quinn.id } }, { status: { equals: 'open' } }] } })).docs.length, 0, 'the same listed name is still covered by the clearance')
     await payload.update({ collection: 'sanctions-entries', id: entry.id, ...asOfficer(), data: { name: 'Test Phiri Mulenga' } as never })
@@ -1876,11 +1896,11 @@ await check('the general ledger cut-over runs once only', async () => {
     const ra = await mkAccount(rae.id as number, 908)
     await dep(payload, undefined, { accountId: ra.id, amount: 50_000, method: 'cash', externalReference: `QUEUE-${run}` })
     const w = await createHeldRequest(payload, { collection: 'withdrawal-requests', accountId: ra.id as number, amount: 2_000, reference: `QW-${run}`, data: { owner: rae.id, payoutMethod: 'bank-account', payoutDetails: 'Test 000111' } })
-    await payload.update({ collection: 'withdrawal-requests', id: w.id, ...asOps1(), data: { status: 'approved' } as never })
+    await decideAs('withdrawal-requests', w.id, ops1, { status: 'approved' })
     await payload.update({ collection: 'users', id: rae.id, overrideAccess: true, data: { name: 'Lungu Test Banda' } as never })
     await payload.create({ collection: 'sanctions-entries', ...asOfficer(), data: { name: 'Banda Lungu', listSource: 'Test list ref 005' } as never })
     const bal = await balance(ra.id as number)
-    await denied(payload.update({ collection: 'withdrawal-requests', id: w.id, ...asOps2(), data: { status: 'paid' } as never }))
+    await denied(decideAs('withdrawal-requests', w.id, ops2, { status: 'paid' }))
     await denied(postWithdrawal(payload, undefined, { accountId: ra.id, amount: 1_000, reference: `QC-${run}`, payout: 'cash' }))
     assert.equal(await balance(ra.id as number), bal)
   })
@@ -1889,7 +1909,7 @@ await check('the general ledger cut-over runs once only', async () => {
     const sam = await mkUser('card-structurer')
     const sa = await mkAccount(sam.id as number, 909)
     await dep(payload, undefined, { accountId: sa.id, amount: large * 4, method: 'cash', externalReference: `CSTR-${run}` })
-    await payload.update({ collection: 'users', id: sam.id, overrideAccess: true, data: { kycLevel: 'enhanced' } as never })
+    await decisions.setKycLevel(payload, { id: ops1.id, role: 'super-admin' }, { userId: sam.id, level: 'enhanced' })
     const card = await payload.create({ collection: 'cards', overrideAccess: true, data: { reference: `CRDSTR${run}`, owner: sam.id, account: sa.id, status: 'active', processorRef: `tok_str_${run}`, last4: '3333', expiry: '12/30', dailyLimit: large * 10 } as never })
     for (let i = 1; i <= 3; i++) {
       const r = await authorizeCardPayment(payload, { networkReference: `STR-NET-${run}-${i}`, cardToken: card.processorRef!, amount: large - 100, currency: 'ZMW', merchant: { name: 'Shop', country: 'ZM' }, channel: 'pos', adapter: 'test' })
@@ -1905,6 +1925,9 @@ await check('the general ledger cut-over runs once only', async () => {
     assert.equal(`${asked.fromDay}-to-${asked.toDay}`, '2026-12-01-to-2026-12-12')
     assert.equal(asked.start.toISOString(), '2026-11-30T22:00:00.000Z'); assert.equal(asked.end.toISOString(), '2026-12-12T22:00:00.000Z')
     assert.equal(exportRange('2025-01-01', '2026-12-12'), null)
+    assert.equal(exportRange('2026-02-31', '2026-03-05'), null, 'an impossible date is refused, not rolled over')
+    assert.equal(exportRange('not-a-date', null), null, 'a supplied invalid date is refused, not replaced by the default')
+    assert.equal(exportRange(null, '2026-13-01'), null)
     await denied(complianceCsv(payload, asked.start, asked.end, { ...ops1, collection: 'admins' }))
     assert.match(await complianceCsv(payload, new Date(Date.now() - 86_400_000), new Date(Date.now() + 86_400_000), { ...officer, collection: 'admins' }), /compliance-log/)
   })
@@ -1990,9 +2013,9 @@ await check('the general ledger cut-over runs once only', async () => {
     process.env.PAYOUTS_PAUSED = 'true'
     try { await assert.rejects(tl.recordTellerTransaction(payload, T1, { kind: 'cash-withdrawal', amount: 1_000, accountNumber: ka.accountNumber!, identityChecked: 'nrc' }), /paused/) }
     finally { delete process.env.PAYOUTS_PAUSED }
-    await payload.update({ collection: 'users', id: kim.id, overrideAccess: true, data: { kycLevel: 'basic' } as never })
+    await decisions.setKycLevel(payload, { id: ops1.id, role: 'super-admin' }, { userId: kim.id, level: 'basic' })
     await denied(tl.recordTellerTransaction(payload, T1, { kind: 'cash-withdrawal', amount: 150_000, accountNumber: ka.accountNumber!, identityChecked: 'nrc' }))
-    await payload.update({ collection: 'users', id: kim.id, overrideAccess: true, data: { kycLevel: 'standard' } as never })
+    await decisions.setKycLevel(payload, { id: ops1.id, role: 'super-admin' }, { userId: kim.id, level: 'standard' })
     assert.equal((await drawerOf(drawer.id)).expectedCash, 1_010_000)
   })
   await check('teller drawers and movements cannot be created or changed through the API, and tellers read only their own', async () => {
@@ -2027,6 +2050,161 @@ await check('the general ledger cut-over runs once only', async () => {
     assert.equal(await glOf('1011'), drawerGl - 510_000); assert.equal(await glOf('1010'), vault + 509_000); assert.equal(await glOf('1965'), diff + 1_000)
     await recOk()
     await tl.openDrawer(payload, T1, { branch: 'Next shift' })
+  })
+}
+
+// ---- Staff decisions only through the staff queue (one transaction each) ----
+{
+  const { createHeldRequest } = await import('../../src/lib/ledger')
+  const vic = await mkUser('decision-path')
+  const va = await mkAccount(vic.id as number, 921)
+  await postDeposit(payload, undefined, { accountId: va.id, amount: 50_000, method: 'cash', externalReference: `DEC-${run}` })
+  await check('request statuses cannot be changed through the admin panel or API, by anyone', async () => {
+    const w = await createHeldRequest(payload, { collection: 'withdrawal-requests', accountId: va.id as number, amount: 1_000, reference: `DW-${run}`, data: { owner: vic.id, payoutMethod: 'bank-account', payoutDetails: 'Test 000111' } })
+    const p = await createHeldRequest(payload, { collection: 'bill-payments', accountId: va.id as number, amount: 1_000, reference: `DB-${run}`, data: { owner: vic.id, category: 'other', biller: 'Test', customerReference: 'R-1' } })
+    await denied(payload.update({ collection: 'withdrawal-requests', id: w.id, ...asOps1(), data: { status: 'approved' } as never }))
+    await denied(payload.update({ collection: 'bill-payments', id: p.id, ...asOps1(), data: { status: 'approved' } as never }))
+    // Even server code with full access must go through the decision functions.
+    await denied(payload.update({ collection: 'withdrawal-requests', id: w.id, overrideAccess: true, data: { status: 'paid' } as never }))
+    await denied(payload.update({ collection: 'bill-payments', id: p.id, overrideAccess: true, data: { status: 'failed' } as never }))
+    assert.equal((await payload.findByID({ collection: 'withdrawal-requests', id: w.id, overrideAccess: true })).status, 'pending')
+    await denied(decisions.decideRequest(payload, staffOf(teller), { collection: 'withdrawal-requests', id: w.id, decision: 'approve' }))
+    await decisions.decideRequest(payload, staffOf(ops1), { collection: 'withdrawal-requests', id: w.id, decision: 'reject', note: 'Clean-up.' })
+    await decisions.decideRequest(payload, staffOf(ops1), { collection: 'bill-payments', id: p.id, decision: 'reject', note: 'Clean-up.' })
+  })
+  await check('KYC levels and match decisions cannot be changed outside the staff functions; an unrelated edit keeps the current level', async () => {
+    await denied(payload.update({ collection: 'users', id: vic.id, overrideAccess: true, data: { kycLevel: 'enhanced' } as never }))
+    await decisions.setKycLevel(payload, { id: ops1.id, role: 'super-admin' }, { userId: vic.id, level: 'basic' })
+    await payload.update({ collection: 'users', id: vic.id, overrideAccess: true, data: { lowBalanceThreshold: 5_000 } as never })
+    assert.equal((await payload.findByID({ collection: 'users', id: vic.id, overrideAccess: true })).kycLevel, 'basic')
+    await denied(decisions.setKycLevel(payload, staffOf(ops1), { userId: vic.id, level: 'enhanced' }))
+    await denied(decisions.setKycLevel(payload, { id: ops1.id, role: 'super-admin' }, { userId: vic.id, level: 'platinum' }))
+    const hit = (await payload.find({ collection: 'screening-hits', overrideAccess: true, limit: 1, where: { status: { equals: 'open' } } })).docs[0]
+    if (hit) await denied(payload.update({ collection: 'screening-hits', id: hit.id, overrideAccess: true, data: { status: 'cleared', decisionNote: 'Forged through the API' } as never }))
+    await decisions.setKycLevel(payload, { id: ops1.id, role: 'super-admin' }, { userId: vic.id, level: 'standard' })
+  })
+  await check('a pay decision that fails (payouts paused) changes nothing: status, hold and balance stay as they were', async () => {
+    const w = await createHeldRequest(payload, { collection: 'withdrawal-requests', accountId: va.id as number, amount: 1_200, reference: `DP-${run}`, data: { owner: vic.id, payoutMethod: 'bank-account', payoutDetails: 'Test 000111' } })
+    await decisions.decideRequest(payload, staffOf(ops1), { collection: 'withdrawal-requests', id: w.id, decision: 'approve' })
+    const bal = await balance(va.id as number)
+    process.env.PAYOUTS_PAUSED = 'true'
+    try { await assert.rejects(decisions.decideRequest(payload, staffOf(ops2), { collection: 'withdrawal-requests', id: w.id, decision: 'pay' }), /paused/) }
+    finally { delete process.env.PAYOUTS_PAUSED }
+    const doc = await payload.findByID({ collection: 'withdrawal-requests', id: w.id, overrideAccess: true, depth: 0 })
+    assert.equal(doc.status, 'approved'); assert.equal(await balance(va.id as number), bal)
+    assert.equal((await payload.findByID({ collection: 'holds', id: doc.hold as number, overrideAccess: true })).status, 'active')
+    await decisions.decideRequest(payload, staffOf(ops2), { collection: 'withdrawal-requests', id: w.id, decision: 'pay' })
+    assert.equal(await balance(va.id as number), bal - 1_200)
+  })
+}
+
+// ---- Payout monitoring and correction-history limits ----
+{
+  const { createHeldRequest, postDeposit: dep, reversedSoFar } = await import('../../src/lib/ledger')
+  const { sql } = await import('@payloadcms/db-sqlite')
+  const raw = (q: unknown) => (payload.db as unknown as { drizzle: { run: (q: unknown) => Promise<unknown> } }).drizzle.run(q)
+  const large = riskLimitsTest(), just = large - 100
+  const target = await mkUser('monitor-target')
+  const ta = await mkAccount(target.id as number, 931)
+  await dep(payload, undefined, { accountId: ta.id, amount: 100, method: 'cash', externalReference: `MON-T-${run}` })
+  const setup = async (name: string, n: number) => {
+    const u = await mkUser(name)
+    const acct = await mkAccount(u.id as number, n)
+    await dep(payload, undefined, { accountId: acct.id, amount: large * 6, method: 'cash', externalReference: `MON-${name}-${run}` })
+    await decisions.setKycLevel(payload, { id: ops1.id, role: 'super-admin' }, { userId: u.id, level: 'enhanced' })
+    await payload.create({ collection: 'beneficiaries', overrideAccess: true, data: { owner: u.id, name: 'Target', kind: 'manshya', accountNumber: ta.accountNumber, createdAt: new Date(Date.now() - 3 * 86_400_000).toISOString() } as never })
+    let k = 0
+    const send = () => postTransfer(payload, { fromAccountNumber: acct.accountNumber!, toAccountNumber: ta.accountNumber!, amount: just, narrative: 'm', idempotencyKey: `MON-${name}-${run}-${++k}`.padEnd(36, '0').slice(0, 36).replace(/[^0-9a-f-]/gi, 'a'), ownerId: u.id as number })
+    const flags = async () => (await payload.find({ collection: 'risk-flags', overrideAccess: true, where: { and: [{ account: { equals: acct.id } }, { rule: { equals: 'structuring' } }] } })).docs.length
+    return { u, acct, send, flags }
+  }
+  await check('payout monitoring: a request reserved today is flagged once (at request), not again when paid', async () => {
+    const { u, acct, send, flags } = await setup('mon-same-day', 932)
+    await send(); await send()
+    const w = await createHeldRequest(payload, { collection: 'withdrawal-requests', accountId: acct.id as number, amount: just, reference: `MONW1-${run}`, data: { owner: u.id, payoutMethod: 'bank-account', payoutDetails: 'Test 000111' } })
+    assert.equal(await flags(), 1)
+    await decisions.decideRequest(payload, staffOf(ops1), { collection: 'withdrawal-requests', id: w.id, decision: 'approve' })
+    await decisions.decideRequest(payload, staffOf(ops2), { collection: 'withdrawal-requests', id: w.id, decision: 'pay' })
+    assert.equal(await flags(), 1, 'paying it does not flag it a second time')
+  })
+  await check('payout monitoring: a request reserved on an earlier day is monitored when it is paid', async () => {
+    const { u, acct, send, flags } = await setup('mon-earlier-day', 933)
+    const w = await createHeldRequest(payload, { collection: 'withdrawal-requests', accountId: acct.id as number, amount: just, reference: `MONW2-${run}`, data: { owner: u.id, payoutMethod: 'bank-account', payoutDetails: 'Test 000111' } })
+    const doc = await payload.findByID({ collection: 'withdrawal-requests', id: w.id, overrideAccess: true, depth: 0 })
+    await raw(sql`UPDATE holds SET created_at = ${new Date(Date.now() - 86_400_000 * 1.5).toISOString()} WHERE id = ${doc.hold as number}`)
+    await send(); await send()
+    assert.equal(await flags(), 0)
+    await decisions.decideRequest(payload, staffOf(ops1), { collection: 'withdrawal-requests', id: w.id, decision: 'approve' })
+    await decisions.decideRequest(payload, staffOf(ops2), { collection: 'withdrawal-requests', id: w.id, decision: 'pay' })
+    assert.equal(await flags(), 1)
+  })
+  await check('payout monitoring: a payout with no reservation (cash) is monitored', async () => {
+    const { acct, send, flags } = await setup('mon-no-hold', 934)
+    await send(); await send()
+    await postWithdrawal(payload, undefined, { accountId: acct.id, amount: just, reference: `MONC-${run}`, payout: 'cash' })
+    assert.equal(await flags(), 1)
+  })
+  await check('correction chains are capped in depth when posted, and every accepted chain can be read', async () => {
+    const u = await mkUser('deep-chain'), acct = await mkAccount(u.id as number, 935)
+    await dep(payload, undefined, { accountId: acct.id, amount: 10_000, method: 'cash', externalReference: `DEEP-${run}` })
+    const payout = await postWithdrawal(payload, undefined, { accountId: acct.id, amount: 1_000, reference: `DEEPW-${run}`, payout: 'bank-account' })
+    let parent = payout.reference, direction: 'credit' | 'debit' = 'credit', accepted = 0, refused = false
+    for (let i = 0; i < 12; i++) {
+      try {
+        const c = await postAdjustment(payload, undefined, { accountId: acct.id, kind: 'reversal', direction, amount: 100, reason: `Layer ${i}`, relatedReference: parent })
+        parent = c.reference; direction = direction === 'credit' ? 'debit' : 'credit'; accepted++
+      } catch (e) { assert.match(String((e as Error).message), /too many layers/); refused = true; break }
+    }
+    assert.ok(refused, 'a correction beyond the cap is refused'); assert.ok(accepted >= 6 && accepted <= 9, `accepted ${accepted} layers`)
+    const so = await reversedSoFar(payload, undefined, payout.reference)
+    assert.ok(so && so.reversed <= 1_000, 'the accepted chain is read in full')
+  })
+  await check('a correction history longer than 500 rows is read in full', async () => {
+    const u = await mkUser('long-history'), acct = await mkAccount(u.id as number, 936)
+    await dep(payload, undefined, { accountId: acct.id, amount: 10_000, method: 'cash', externalReference: `LONG-${run}` })
+    const payout = await postWithdrawal(payload, undefined, { accountId: acct.id, amount: 1_000, reference: `LONGW-${run}`, payout: 'bank-account' })
+    // Throwaway database: 501 one-ngwee correction rows are written directly (no balance change) to test the reader.
+    for (let i = 0; i < 501; i++) {
+      await raw(sql`INSERT INTO transactions (reference, account_id, owner_id, type, direction, amount, balance_after, narrative, group_id, status, related_reference, updated_at, created_at) VALUES (${`LONGC-${run}-${i}`}, ${acct.id}, ${u.id}, 'reversal', 'credit', 1, 0, 'test row', ${`g-${run}-${i}`}, 'posted', ${payout.reference}, ${new Date().toISOString()}, ${new Date().toISOString()})`)
+    }
+    const so = await reversedSoFar(payload, undefined, payout.reference)
+    assert.equal(so?.reversed, 501); assert.equal(so?.remaining, 499)
+  })
+}
+
+// ---- Review follow-ups: same-direction links, clock order, per-user limits ----
+{
+  const { postDeposit: dep } = await import('../../src/lib/ledger')
+  const gw = await import('../../src/lib/payment-gateway')
+  const { rateLimitSubject } = await import('../../src/lib/rate-limit')
+  const { sql } = await import('@payloadcms/db-sqlite')
+  const raw = (q: unknown) => (payload.db as unknown as { drizzle: { run: (q: unknown) => Promise<unknown> } }).drizzle.run(q)
+  await check('a further debit quoting a payout is not a correction of it: reversing that debit is held only to its own amount', async () => {
+    const u = await mkUser('same-direction'), acct = await mkAccount(u.id as number, 941)
+    await dep(payload, undefined, { accountId: acct.id, amount: 10_000, method: 'cash', externalReference: `SAME-${run}` })
+    const payout = await postWithdrawal(payload, undefined, { accountId: acct.id, amount: 100, reference: `SAMEW-${run}`, payout: 'bank-account' })
+    const debit = await postAdjustment(payload, undefined, { accountId: acct.id, kind: 'adjustment', direction: 'debit', amount: 200, reason: 'Charge linked to the payout', relatedReference: payout.reference })
+    const bal = await balance(acct.id as number)
+    await postAdjustment(payload, undefined, { accountId: acct.id, kind: 'reversal', direction: 'credit', amount: 200, reason: 'Charge reversed', relatedReference: debit.reference })
+    assert.equal(await balance(acct.id as number), bal + 200)
+  })
+  await check('reconciliation follows ledger order, not clock order: a correction timestamped after its return still counts', async () => {
+    const u = await mkUser('clock-skew'), acct = await mkAccount(u.id as number, 942)
+    await dep(payload, undefined, { accountId: acct.id, amount: 10_000, method: 'cash', externalReference: `SKEW-${run}` })
+    const w = await payload.create({ collection: 'withdrawal-requests', overrideAccess: true, data: { reference: `SKEWW-${run}`, account: acct.id, owner: u.id, amount: 1_000, payoutMethod: 'bank-account', payoutDetails: 'Test 000111222', status: 'pending' } as never })
+    await decideAs('withdrawal-requests', w.id, ops1, { status: 'approved' }); await decideAs('withdrawal-requests', w.id, ops2, { status: 'paid' })
+    const corr = await postAdjustment(payload, undefined, { accountId: acct.id, kind: 'reversal', direction: 'credit', amount: 300, reason: 'Partial correction', relatedReference: `WDR-${w.reference}` })
+    await gw.receivePayoutResult(payload, { rail: 'eft', providerReference: `SKEW-PRV-${run}`, payoutReference: w.reference!, result: 'returned', adapter: 'test' })
+    // The correction's clock time is moved after the return (a clock that stepped back, or skew between instances).
+    await raw(sql`UPDATE transactions SET created_at = ${new Date(Date.now() + 3_600_000).toISOString()} WHERE id = ${corr.id}`)
+    const reports = await gw.gatewayReport(payload, new Date(Date.now() - 86_400_000))
+    for (const r of reports) for (const c of r.checks) assert.ok(c.ok, `${r.rail}: ${c.name} (${c.detail})`)
+  })
+  await check('the staff action limit is per account, whatever address the requests come from', async () => {
+    const subject = `admin:probe-${run}`
+    for (let i = 0; i < 60; i++) rateLimitSubject(subject, 'test-action')
+    assert.throws(() => rateLimitSubject(subject, 'test-action'), /Too many requests/)
+    rateLimitSubject(`admin:other-${run}`, 'test-action')
   })
 }
 

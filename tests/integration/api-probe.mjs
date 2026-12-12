@@ -167,9 +167,21 @@ await check('the teller page shows nothing to an anonymous visitor, and teller a
   expect(page.status === 200 && /Sign in to the/.test(page.text), `expected the sign-in message, got ${page.status}`)
   expect(!/Your drawer|Waiting for a second person/.test(page.text), 'teller content shown to an anonymous visitor')
   for (const op of ['open', 'record', 'close', 'decide', 'decide-close']) {
-    const r = await call(`/staff/teller/${op}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ branch: 'Probe', kind: 'float-in', amount: '100', countedCash: '0', decision: 'approve', id: '1' }) })
-    expect(r.status === 401 || r.status === 403, `POST /staff/teller/${op}: expected 401 or 403, got ${r.status}`)
+    // With a valid origin, so the request reaches the staff sign-in check: exactly 401 with the sign-in message.
+    const r = await call(`/staff/teller/${op}`, { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify({ branch: 'Probe', kind: 'float-in', amount: '100', countedCash: '0', decision: 'approve', id: '1' }) })
+    expect(r.status === 401 && /Sign in as staff/.test(r.body?.error ?? ''), `POST /staff/teller/${op}: expected 401 sign-in refusal, got ${r.status}: ${r.text.slice(0, 120)}`)
     expect(!r.body || r.body.ok !== true, `POST /staff/teller/${op} succeeded anonymously`)
+  }
+})
+
+await check('the staff queue shows nothing to an anonymous visitor, and staff decisions are refused', async () => {
+  const page = await call('/staff/queue')
+  expect(page.status === 200 && /Sign in to the/.test(page.text), `expected the sign-in message, got ${page.status}`)
+  expect(!/Withdrawal requests|Possible sanctions matches|Change a KYC level/.test(page.text), 'queue content shown to an anonymous visitor')
+  for (const op of ['request', 'match', 'kyc']) {
+    const r = await call(`/staff/queue/${op}`, { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify({ collection: 'withdrawal-requests', id: '1', decision: 'approve', email: 'x@test.local', level: 'enhanced', note: 'probe probe probe' }) })
+    expect(r.status === 401 && /Sign in as staff/.test(r.body?.error ?? ''), `POST /staff/queue/${op}: expected 401 sign-in refusal, got ${r.status}: ${r.text.slice(0, 120)}`)
+    expect(!r.body || r.body.ok !== true, `POST /staff/queue/${op} succeeded anonymously`)
   }
 })
 
@@ -178,6 +190,13 @@ await check('POST /banking/transfer without an origin is refused by the origin c
   const r = await call('/banking/transfer', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
   expect(r.status === 403, `expected 403, got ${r.status}`)
   expect(r.body && /origin/i.test(r.body.error ?? ''), `expected an origin error, got: ${r.text.slice(0, 160)}`)
+})
+
+await check('staff actions without an origin are refused by the origin check', async () => {
+  for (const path of ['/staff/queue/request', '/staff/teller/open']) {
+    const r = await call(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+    expect(r.status === 403 && /origin/i.test(r.body?.error ?? ''), `${path}: expected 403 origin refusal, got ${r.status}: ${r.text.slice(0, 120)}`)
+  }
 })
 
 let failed = 0

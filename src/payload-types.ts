@@ -383,7 +383,7 @@ export interface Admin {
 export interface User {
   id: number;
   /**
-   * Verification level: sets the customer's per-payment and daily outflow limits. Compliance only.
+   * Verification level: sets the customer's per-payment and daily outflow limits. Changed by compliance on the staff queue.
    */
   kycLevel?: ('basic' | 'standard' | 'enhanced') | null;
   kycReviewedBy?: (number | null) | Admin;
