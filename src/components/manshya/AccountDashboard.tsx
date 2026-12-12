@@ -69,7 +69,7 @@ export default function AccountDashboard() {
       <p className="text-xs font-semibold tracking-[2px] text-[#6ce0b9]">MANSHYA {account.type.toUpperCase()} ACCOUNT · {account.currency}{account.nickname ? ` · ${account.nickname.toUpperCase()}` : ''}</p>
       <p className="mt-4 text-sm text-[#c3d2de]">Available balance</p>
       <p className="mt-1 text-[40px] leading-tight font-semibold tracking-[-1px]" aria-live="polite">{active || account.balance ? formatMoney(account.balance - (account.held ?? 0)) : 'K 0.00'}</p>
-      {(account.held ?? 0) > 0 && <p className="mt-1 text-sm text-[#c3d2de]">{formatMoney(account.held ?? 0)} reserved for pending card payments. Balance {formatMoney(account.balance)}.</p>}
+      {(account.held ?? 0) > 0 && <p className="mt-1 text-sm text-[#c3d2de]">{formatMoney(account.held ?? 0)} reserved for pending payments. Balance {formatMoney(account.balance)}.</p>}
       <div className="mt-5 flex flex-wrap items-center gap-x-8 gap-y-2 text-sm"><span>Account number <b className="font-mono tracking-wide">{account.accountNumber}</b></span><span className="rounded-full border border-[#40566c] px-3 py-1 text-xs">{statusText[account.status] ?? account.status}</span>
         <button type="button" className="min-h-11 underline" onClick={() => void navigator.clipboard?.writeText(account.accountNumber)}>Copy number</button></div>
     </div>

@@ -144,12 +144,12 @@ async function post(payload: Payload, req: Partial<PayloadRequest>, entry: Entry
     if (entry.captureHold !== undefined) {
       const hold = await payload.findByID({ collection: 'holds', id: entry.captureHold, req: req as PayloadRequest, depth: 0, overrideAccess: true })
       const holdAccount = typeof hold.account === 'object' ? hold.account.id : hold.account
-      if (hold.status !== 'active' || new Date(hold.expiresAt) <= new Date() || String(holdAccount) !== String(account.id)) throw new APIError('The funds for this card payment are no longer held.', 409)
+      if (hold.status !== 'active' || new Date(hold.expiresAt) <= new Date() || String(holdAccount) !== String(account.id)) throw new APIError('The funds for this payment are no longer held.', 409)
       if (entry.amount > hold.amount) throw new APIError('A capture cannot be more than the amount authorised.', 409)
       held -= hold.amount
       await payload.update({ collection: 'holds', id: hold.id, req: req as PayloadRequest, depth: 0, overrideAccess: true, data: { status: 'captured', closedAt: new Date().toISOString() } })
     }
-    if (next < held) throw new APIError('Insufficient funds: some of your balance is reserved for pending card payments.', 409)
+    if (next < held) throw new APIError('Insufficient funds: some of your balance is reserved for pending payments.', 409)
   }
   if (!Number.isSafeInteger(next)) throw new APIError('Amount is too large.', 400)
   const activating = account.status === 'approved'
@@ -224,11 +224,12 @@ export async function postDeposit(payload: Payload, req: Partial<PayloadRequest>
 }
 
 /** Staff-paid withdrawal. The debit is only posted when staff mark the request as paid. */
-export async function postWithdrawal(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; reference: string; payout: string; cassette?: CassetteChange; then?: (entry: Awaited<ReturnType<typeof post>>, req: Partial<PayloadRequest>) => Promise<unknown> }) {
+export async function postWithdrawal(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; reference: string; payout: string; cassette?: CassetteChange; holdId?: number | string | null; then?: (entry: Awaited<ReturnType<typeof post>>, req: Partial<PayloadRequest>) => Promise<unknown> }) {
   requireBankingLive()
   requirePayoutsOpen()
   return inLedgerTransaction(payload, req, async request => { const entry = await post(payload, request, {
     accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'withdrawal', contra: settlementAccountFor(input.payout), cassette: input.cassette,
+    captureHold: await capturableHold(payload, request, input.holdId, input.accountId, input.amount),
     narrative: `Withdrawal ${input.reference} to ${input.payout}`, groupId: randomUUID(), reference: `WDR-${input.reference}`,
   })
     // The machine's own record of the operation commits with the money, so a count can always see an open payout.
@@ -238,10 +239,55 @@ export async function postWithdrawal(payload: Payload, req: Partial<PayloadReque
 }
 
 /** Staff-paid bill. The debit is only posted when staff mark the payment as paid. */
-export async function postPayment(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; reference: string; narrative: string }) {
+export async function postPayment(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; reference: string; narrative: string; holdId?: number | string | null; then?: (entry: Awaited<ReturnType<typeof post>>, req: Partial<PayloadRequest>) => Promise<unknown> }) {
   requireBankingLive()
   requirePayoutsOpen()
-  return inLedgerTransaction(payload, req, request => post(payload, request, { accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'payment', contra: '1030', narrative: input.narrative, groupId: randomUUID(), reference: `PAY-${input.reference}` }))
+  return inLedgerTransaction(payload, req, async request => {
+    const entry = await post(payload, request, {
+      accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'payment', contra: '1030', narrative: input.narrative, groupId: randomUUID(), reference: `PAY-${input.reference}`,
+      captureHold: await capturableHold(payload, request, input.holdId, input.accountId, input.amount),
+    })
+    if (input.then) await input.then(entry, request)
+    return entry
+  })
+}
+
+/**
+ * The hold a staff payout should spend: the request's own hold while it is still active, unexpired, on the same
+ * account and for at least the amount. Otherwise none, and the payout is checked against the available balance like
+ * any other debit (a request from before holds existed, or one whose hold expired while it waited).
+ */
+async function capturableHold(payload: Payload, req: Partial<PayloadRequest>, holdId: number | string | null | undefined, accountId: number | string, amount: number) {
+  if (holdId === undefined || holdId === null) return undefined
+  const hold = await payload.findByID({ collection: 'holds', id: holdId, req: req as PayloadRequest, depth: 0, overrideAccess: true, disableErrors: true })
+  if (!hold || hold.status !== 'active') return undefined
+  // An expired hold reserves nothing: close it now so it is not left "active" after the payout.
+  if (new Date(hold.expiresAt) <= new Date()) { await releaseHold(payload, req, hold.id); return undefined }
+  if (hold.amount < amount) return undefined
+  const holdAccount = typeof hold.account === 'object' ? hold.account.id : hold.account
+  return String(holdAccount) === String(accountId) ? hold.id : undefined
+}
+
+/** How long a customer's withdrawal or bill payment request keeps its funds reserved while it waits for staff. */
+export const requestHoldDays = () => { const n = Number(process.env.REQUEST_HOLD_DAYS); return Number.isInteger(n) && n >= 1 && n <= 90 ? n : 30 }
+
+/**
+ * Create a customer's withdrawal request or bill payment with its funds reserved, in one ledger transaction: the
+ * availability check, the hold and the request commit together, so two requests (or a request and a card payment or
+ * transfer) can never both count the same money. Staff paying it out spend the hold; rejecting it releases the hold.
+ */
+export async function createHeldRequest<C extends 'withdrawal-requests' | 'bill-payments'>(payload: Payload, input: { collection: C; accountId: number | string; amount: number; reference: string; data: Record<string, unknown> }) {
+  requireBankingLive()
+  return inLedgerTransaction(payload, undefined, async req => {
+    const hold = await placeHold(payload, req, { accountId: input.accountId, amount: input.amount, sourceReference: input.reference, expiresAt: new Date(Date.now() + requestHoldDays() * 86_400_000), source: input.collection === 'withdrawal-requests' ? 'withdrawal' : 'bill-payment' })
+    return payload.create({ collection: input.collection, req: req as PayloadRequest, depth: 0, overrideAccess: true, data: { ...input.data, reference: input.reference, account: input.accountId, amount: input.amount, hold: hold.id, status: 'pending' } as never })
+  })
+}
+
+/** Release the funds a rejected or failed request reserved. No money moves; releasing a closed hold changes nothing. */
+export async function releaseRequestHold(payload: Payload, req: Partial<PayloadRequest> | undefined, holdId: number | string | null | undefined) {
+  if (holdId === undefined || holdId === null) return
+  await inLedgerTransaction(payload, req, request => releaseHold(payload, request, holdId))
 }
 
 /** Bank charges, refunds, reversals and corrections posted by staff. Always a new entry; history is never edited. */
@@ -711,7 +757,7 @@ export async function availableBalance(payload: Payload, req: Partial<PayloadReq
  * Reserve funds. Call only inside a ledger transaction (inLedgerTransaction), so the availability check and the hold
  * are atomic with every posting. Refuses when the account is not active or the funds are not available.
  */
-export async function placeHold(payload: Payload, req: Partial<PayloadRequest>, input: { accountId: number | string; amount: number; sourceReference: string; expiresAt: Date }) {
+export async function placeHold(payload: Payload, req: Partial<PayloadRequest>, input: { accountId: number | string; amount: number; sourceReference: string; expiresAt: Date; source?: 'card' | 'withdrawal' | 'bill-payment' }) {
   if (!Number.isSafeInteger(input.amount) || input.amount <= 0) throw new APIError('Enter a valid amount.', 400)
   const account = await payload.findByID({ collection: 'accounts', id: input.accountId, req: req as PayloadRequest, depth: 0, overrideAccess: true })
   if (account.status !== 'active') throw new APIError('This account is not active.', 409)
@@ -720,7 +766,7 @@ export async function placeHold(payload: Payload, req: Partial<PayloadRequest>, 
   if (input.amount > available) throw new APIError('Insufficient funds.', 409)
   const owner = typeof account.owner === 'object' ? account.owner.id : account.owner
   return payload.create({ collection: 'holds', req: req as PayloadRequest, depth: 0, overrideAccess: true, data: {
-    reference: `HLD-${randomUUID()}`, account: account.id, owner, amount: input.amount, source: 'card', sourceReference: input.sourceReference, status: 'active', expiresAt: input.expiresAt.toISOString(),
+    reference: `HLD-${randomUUID()}`, account: account.id, owner, amount: input.amount, source: input.source ?? 'card', sourceReference: input.sourceReference, status: 'active', expiresAt: input.expiresAt.toISOString(),
   } })
 }
 

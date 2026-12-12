@@ -24,6 +24,7 @@ import * as migration_20261212_092135_atm_cash_management from './20261212_09213
 import * as migration_20261212_095016_card_holds from './20261212_095016_card_holds';
 import * as migration_20261212_111013_card_token_unique from './20261212_111013_card_token_unique';
 import * as migration_20261212_121402_card_token_fingerprint from './20261212_121402_card_token_fingerprint';
+import * as migration_20261212_152438_payment_holds from './20261212_152438_payment_holds';
 
 export const migrations = [
   {
@@ -154,6 +155,11 @@ export const migrations = [
   {
     up: migration_20261212_121402_card_token_fingerprint.up,
     down: migration_20261212_121402_card_token_fingerprint.down,
-    name: '20261212_121402_card_token_fingerprint'
+    name: '20261212_121402_card_token_fingerprint',
+  },
+  {
+    up: migration_20261212_152438_payment_holds.up,
+    down: migration_20261212_152438_payment_holds.down,
+    name: '20261212_152438_payment_holds'
   },
 ];
