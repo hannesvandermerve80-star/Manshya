@@ -871,6 +871,17 @@ export async function postGatewayEntry(payload: Payload, req: Partial<PayloadReq
 }
 
 /**
+ * Post a counter cash deposit or withdrawal against cash in teller drawers (1011). Call only inside a ledger
+ * transaction: the teller code (src/lib/teller.ts) owns that, and moves the drawer's cash in the same transaction.
+ */
+export async function postTellerEntry(payload: Payload, req: Partial<PayloadRequest>, input: { kind: 'deposit' | 'withdrawal'; accountId: number | string; amount: number; reference: string; narrative: string }) {
+  return post(payload, req, {
+    accountId: input.accountId, direction: input.kind === 'deposit' ? 'credit' : 'debit', amount: input.amount, type: input.kind, contra: '1011', allowApproved: input.kind === 'deposit',
+    narrative: input.narrative.slice(0, 200), groupId: randomUUID(), reference: input.reference,
+  })
+}
+
+/**
  * Post a card purchase capture (debit, spending its hold) or a card refund (credit), against card scheme settlement
  * payable (2400). Call only inside a ledger transaction: the card processing code (src/lib/card-auth.ts) owns that.
  */

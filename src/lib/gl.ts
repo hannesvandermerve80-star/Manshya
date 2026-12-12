@@ -13,18 +13,20 @@ import { sql } from '@payloadcms/db-sqlite'
  */
 export type GlType = 'asset' | 'liability' | 'equity' | 'income' | 'expense'
 export type GlCode =
-  | '1010' | '1020' | '1030' | '1040' | '1200' | '1900' | '1950' | '1960' | '1990'
+  | '1010' | '1011' | '1020' | '1030' | '1040' | '1200' | '1900' | '1950' | '1960' | '1965' | '1990'
   | '2010' | '2020' | '2030' | '2300' | '2400'
   | '4100' | '4200' | '5100'
 
 export const CHART: Record<GlCode, { name: string; type: GlType; description: string }> = {
   '1010': { name: 'Cash in vault', type: 'asset', description: 'Notes held at the bank and paid out against cash codes.' },
+  '1011': { name: 'Cash in teller drawers', type: 'asset', description: 'Notes in tellers\' drawers during a shift: floats from the vault, counter deposits in, counter withdrawals out. Returned to the vault when the drawer closes.' },
   '1020': { name: 'Cash in ATMs', type: 'asset', description: 'Notes loaded in ATM cassettes.' },
   '1030': { name: 'Settlement bank account', type: 'asset', description: 'Money held at the settlement bank: bank transfers in, payouts and bill payments out.' },
   '1040': { name: 'Mobile money settlement', type: 'asset', description: 'Money held with mobile money operators.' },
   '1200': { name: 'Loans receivable', type: 'asset', description: 'What customers owe on loans paid out, including agreed interest.' },
   '1900': { name: 'Suspense', type: 'asset', description: 'Reversals and corrections to be investigated and cleared by operations.' },
   '1960': { name: 'ATM cash differences', type: 'asset', description: 'Shortages (debit) and overages (credit) found when ATM cassettes are counted. Operations investigates and clears them.' },
+  '1965': { name: 'Teller cash differences', type: 'asset', description: 'Shortages (debit) and overages (credit) found when a teller drawer is counted at close. Operations investigates and clears them.' },
   '1950': { name: 'Internal transfer clearing', type: 'asset', description: 'Both legs of a transfer between Manshya accounts pass through here. Must always net to zero.' },
   '1990': { name: 'Migration suspense', type: 'asset', description: 'Opening balances brought onto the general ledger at cut-over. Operations clears it against bank and cash records.' },
   '2010': { name: 'Customer deposits: Everyday', type: 'liability', description: 'Balances of Everyday accounts.' },
@@ -250,10 +252,20 @@ export async function reconcile(payload: Payload, req?: Partial<PayloadRequest>)
     if (!res.hasNextPage) break
     page++
   }
+  // Cash expected in teller drawers that are open or waiting for their closing count to be approved, in ngwee.
+  let drawers = 0
+  page = 1
+  for (;;) {
+    const res = await payload.find({ collection: 'teller-drawers', req, depth: 0, limit: 200, page, overrideAccess: true, select: { expectedCash: true }, where: { status: { in: ['open', 'closing'] } } })
+    for (const d of res.docs) drawers += d.expectedCash ?? 0
+    if (!res.hasNextPage) break
+    page++
+  }
   const checks: { name: string; expected: number; actual: number; unit?: 'count' }[] = [
     { name: 'General ledger cut-over committed (GL-CUTOVER journal present)', expected: 1, actual: cutover, unit: 'count' },
     { name: 'ATM cash cut-over committed (ATM-CASH-CUTOVER journal present)', expected: 1, actual: atmCutover, unit: 'count' },
     { name: 'Cash in ATMs (1020) equals the notes in ATM cassettes', expected: cassettes, actual: glBal('1020') },
+    { name: 'Cash in teller drawers (1011) equals the cash expected in open drawers', expected: drawers, actual: glBal('1011') },
     { name: 'Chart of accounts complete', expected: Object.keys(CHART).length, actual: chart, unit: 'count' },
     { name: 'Trial balance: total debits equal total credits', expected: tb.totalDebits, actual: tb.totalCredits },
     { name: 'Loans receivable (1200) equals the amounts owed on loans', expected: owed, actual: glBal('1200') },

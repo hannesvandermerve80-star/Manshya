@@ -27,6 +27,7 @@ import * as migration_20261212_121402_card_token_fingerprint from './20261212_12
 import * as migration_20261212_152438_payment_holds from './20261212_152438_payment_holds';
 import * as migration_20261212_153249_payment_gateway from './20261212_153249_payment_gateway';
 import * as migration_20261212_154157_compliance from './20261212_154157_compliance';
+import * as migration_20261212_155717_teller_cash from './20261212_155717_teller_cash';
 
 export const migrations = [
   {
@@ -172,6 +173,11 @@ export const migrations = [
   {
     up: migration_20261212_154157_compliance.up,
     down: migration_20261212_154157_compliance.down,
-    name: '20261212_154157_compliance'
+    name: '20261212_154157_compliance',
+  },
+  {
+    up: migration_20261212_155717_teller_cash.up,
+    down: migration_20261212_155717_teller_cash.down,
+    name: '20261212_155717_teller_cash'
   },
 ];
