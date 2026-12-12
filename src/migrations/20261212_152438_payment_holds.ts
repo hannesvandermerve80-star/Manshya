@@ -4,7 +4,8 @@ import { MigrateUpArgs, MigrateDownArgs, sql } from '@payloadcms/db-sqlite'
  * Withdrawal requests and bill payments keep the hold that reserved their funds when the customer asked (hold_id).
  * Holds gain the sources "withdrawal" and "bill-payment" (a text column: no schema change needed for that).
  *
- * Atomic and safe to retry in both directions. Rolling back is refused while any request still has funds reserved:
+ * Atomic and safe to retry in both directions. Rolling back is refused while any request still has funds reserved (an
+ * active, unexpired hold):
  * the previous release would neither spend nor release those holds, so the money would stay reserved until expiry.
  * The rollback keeps the (nullable) columns and only clears them: SQLite cannot drop a column with a foreign key
  * without rebuilding the table, and the previous release ignores the extra column.
@@ -42,7 +43,8 @@ export async function up({ db }: MigrateUpArgs): Promise<void> {
 
 export async function down({ db }: MigrateDownArgs): Promise<void> {
   await atomically(db, async () => {
-    const reserved = await db.all<{ n: number }>(sql`SELECT COUNT(*) AS n FROM holds WHERE source IN ('withdrawal', 'bill-payment') AND status = 'active';`)
+    // Only holds that still reserve funds count: an expired hold reserves nothing.
+    const reserved = await db.all<{ n: number }>(sql`SELECT COUNT(*) AS n FROM holds WHERE source IN ('withdrawal', 'bill-payment') AND status = 'active' AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now');`)
     if ((reserved[0]?.n ?? 0) > 0) throw new Error('Withdrawal requests or bill payments still have funds reserved. Pay or reject them (or let the holds expire) before rolling back, or roll forward with a fix.')
     for (const [table, column, index] of columns) {
       await db.run(sql.raw(`DROP INDEX IF EXISTS \`${index}\`;`))

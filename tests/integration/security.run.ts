@@ -1294,6 +1294,18 @@ await check('the general ledger cut-over runs once only', async () => {
     assert.ok(lines.some(l => l.code === '1030' && l.credit === 5_000), 'bank payout credits settlement bank (1030)')
     await recOk()
   })
+  await check('a rejection that fails to save (note too long) keeps the funds reserved', async () => {
+    const w = await wd(ea.id, erin.id, 1_100)
+    await denied(setStatus('withdrawal-requests', w.id, ops1, { status: 'rejected', staffNote: 'x'.repeat(501) }))
+    assert.equal((await payload.findByID({ collection: 'withdrawal-requests', id: w.id, overrideAccess: true })).status, 'pending')
+    assert.equal((await holdOf('withdrawal-requests', w.id)).status, 'active')
+    const p = await bp(ea.id, erin.id, 900)
+    await denied(setStatus('bill-payments', p.id, ops1, { status: 'failed', staffNote: 'y'.repeat(501) }))
+    assert.equal((await holdOf('bill-payments', p.id)).status, 'active')
+    await setStatus('withdrawal-requests', w.id, ops1, { status: 'rejected', staffNote: 'Clean-up.' })
+    await setStatus('bill-payments', p.id, ops1, { status: 'failed', staffNote: 'Clean-up.' })
+    assert.equal((await holdOf('withdrawal-requests', w.id)).status, 'released'); assert.equal((await holdOf('bill-payments', p.id)).status, 'released')
+  })
   await check('rejecting a held withdrawal releases its funds and moves no money', async () => {
     const w = await wd(ea.id, erin.id, 7_000)
     const balBefore = await balance(ea.id as number), availBefore = await availableBalance(payload, undefined, ea.id)
@@ -1333,7 +1345,7 @@ await check('the general ledger cut-over runs once only', async () => {
     const bal = await balance(fa.id as number)
     await setStatus('withdrawal-requests', w.id, ops1, { status: 'approved' }); await setStatus('withdrawal-requests', w.id, ops2, { status: 'paid' })
     assert.equal(await balance(fa.id as number), bal - 1_000)
-    assert.equal((await holdOf('withdrawal-requests', w.id)).status, 'active', 'an expired hold is not captured (it no longer reserves anything)')
+    assert.equal((await holdOf('withdrawal-requests', w.id)).status, 'expired', 'an expired hold is not captured; the payout closes it')
     await recOk()
   })
   await check('a withdrawal paid while the account is reserved elsewhere still cannot overdraw available funds (no hold)', async () => {
