@@ -1,6 +1,7 @@
 import { APIError, getPayload } from 'payload'
 import config from '@payload-config'
 import { checkOrigin, rateLimit, readJsonObject } from '@/lib/request-security'
+import { rateLimitSubject } from '@/lib/rate-limit'
 import { roleOf } from '@/collections/banking-access'
 import { decideDrawerClose, decideTellerTransaction, openDrawer, recordTellerTransaction, requestDrawerClose, type TellerKind } from '@/lib/teller'
 import { parseKwacha } from '@/lib/money'
@@ -17,7 +18,7 @@ export async function POST(request: Request, context: { params: Promise<{ operat
     const payload = await getPayload({ config })
     const { user } = await payload.auth({ headers: request.headers })
     if (!user || user.collection !== 'admins') { rateLimit(request, 'teller-auth'); return json({ error: 'Sign in as staff first.' }, 401) }
-    rateLimit(request, `teller-action:${user.id}`)
+    rateLimitSubject(`admin:${user.id}`, 'teller-action')
     const staff = { id: user.id, role: roleOf({ user }) }
     const { operation } = await context.params
     const body = await readJsonObject(request)

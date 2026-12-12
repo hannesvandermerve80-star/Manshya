@@ -257,22 +257,23 @@ export async function gatewayReport(payload: Payload, since: Date): Promise<Rail
     // or (nothing to credit, or a restricted account) only rail and suspense lines; or nothing at all when staff had
     // already restored it in full on the rail.
     for (const m of returned) {
-      // Recompute what this return should have moved, from the corrections made before it (as the return did): the
+      // Recompute what this return should have moved, from the corrections written before its journal (as the return
+      // saw them; a return that moved nothing is checked against every correction): the
       // rail restored for the part not yet restored on it, the customer credited at most what was still owed, and the
       // rest against suspense.
       const w = m.withdrawal ? await payload.findByID({ collection: 'withdrawal-requests', id: m.withdrawal, overrideAccess: true, depth: 0, disableErrors: true }) : null
-      let lines: Line[] = [], cutoff: string | undefined, customer = 0, journals = 1, txOk = true
+      let lines: Line[] = [], cutoff: number | string | undefined, customer = 0, journals = 1, txOk = true
       if (m.transaction) {
         const tx = await payload.findByID({ collection: 'transactions', id: m.transaction, overrideAccess: true, depth: 0, disableErrors: true })
         const js = tx ? await journalFor({ transaction: { equals: tx.id } }) : []
-        lines = (js[0]?.lines ?? []) as Line[]; journals = js.length; cutoff = tx?.createdAt; customer = customerCredit(lines)
+        lines = (js[0]?.lines ?? []) as Line[]; journals = js.length; cutoff = js[0]?.id; customer = customerCredit(lines)
         txOk = !!tx && tx.direction === 'credit' && customer === tx.amount && lines.every(l => l.customerAccount || l.code === railCode || l.code === '1900')
       } else if (m.journalReference) {
         const js = await journalFor({ reference: { equals: m.journalReference } })
-        lines = (js[0]?.lines ?? []) as Line[]; journals = js.length; cutoff = js[0]?.createdAt
+        lines = (js[0]?.lines ?? []) as Line[]; journals = js.length; cutoff = js[0]?.id
         txOk = lines.every(l => !l.customerAccount && (l.code === railCode || l.code === '1900'))
       }
-      const so = w ? await reversedSoFar(payload, undefined, `WDR-${w.reference}`, cutoff ?? m.createdAt) : null
+      const so = w ? await reversedSoFar(payload, undefined, `WDR-${w.reference}`, cutoff) : null
       if (!so) { missing++; continue }
       const railDue = so.posting.amount - (so.byCode[railCode] ?? 0)
       const expectedSuspense = -(railDue - customer)

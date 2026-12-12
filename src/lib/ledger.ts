@@ -71,12 +71,14 @@ async function correctionRoot(payload: Payload, req: Partial<PayloadRequest> | u
     // A chain stays on one account (as restoration is counted): a correction quoting a posting on another account
     // starts its own chain.
     const parent = await find(tx.relatedReference)
-    if (!parent || accountOf(parent) !== accountOf(tx)) return { root: ref, depth }
+    // A link in the same direction (a further debit quoting a debit) is not a correction of it: counted restoration
+    // only follows alternating links, so the chain stops there too.
+    if (!parent || accountOf(parent) !== accountOf(tx) || parent.direction === tx.direction) return { root: ref, depth }
     ref = tx.relatedReference; depth++
   }
 }
 
-export async function reversedSoFar(payload: Payload, req: Partial<PayloadRequest> | undefined, reference: string, before?: string) {
+export async function reversedSoFar(payload: Payload, req: Partial<PayloadRequest> | undefined, reference: string, beforeJournalId?: number | string) {
   // Every matching row (no page limit), so a long correction history is never cut short.
   const find = (where: object) => payload.find({ collection: 'transactions', req: req as PayloadRequest, depth: 0, limit: 0, pagination: false, overrideAccess: true, where: where as never })
   const tx = (await find({ reference: { equals: reference } })).docs[0]
@@ -91,11 +93,13 @@ export async function reversedSoFar(payload: Payload, req: Partial<PayloadReques
   // those corrections (cancellations), and so on, each step in the opposite direction to the one before.
   const walk = async (parentRef: string, direction: 'credit' | 'debit', depth: number) => {
     if (depth > MAX_CORRECTION_DEPTH + 2) throw new APIError('This posting has too many layers of corrections to work out what was restored. Ask operations to review it.', 409)
-    // `before`: only corrections made before that moment (reconciliation recomputes what a return should have moved).
-    const rows = await find({ and: [{ relatedReference: { equals: parentRef } }, { type: { in: ['reversal', 'adjustment'] } }, { direction: { equals: direction } }, { account: { equals: account } }, ...(before ? [{ createdAt: { less_than: before } }] : [])] })
+    const rows = await find({ and: [{ relatedReference: { equals: parentRef } }, { type: { in: ['reversal', 'adjustment'] } }, { direction: { equals: direction } }, { account: { equals: account } }] })
     for (const row of rows.docs) {
-      reversed += direction === restoring ? row.amount ?? 0 : -(row.amount ?? 0)
       const journal = (await payload.find({ collection: 'journal-entries', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { transaction: { equals: row.id } } })).docs[0]
+      // `beforeJournalId`: only corrections whose journal was written before that journal (reconciliation recomputes
+      // what a return should have moved). Journal ids follow commit order under the ledger lock, unlike clock times.
+      if (beforeJournalId !== undefined && journal && Number(journal.id) >= Number(beforeJournalId)) continue
+      reversed += direction === restoring ? row.amount ?? 0 : -(row.amount ?? 0)
       for (const l of journal?.lines ?? []) if (!l.customerAccount) byCode[l.code as GlCode] = (byCode[l.code as GlCode] ?? 0) + (l.debit ?? 0) - (l.credit ?? 0)
       await walk(row.reference, direction === 'credit' ? 'debit' : 'credit', depth + 1)
     }

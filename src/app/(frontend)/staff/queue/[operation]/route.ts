@@ -1,6 +1,7 @@
 import { APIError, getPayload } from 'payload'
 import config from '@payload-config'
 import { checkOrigin, rateLimit, readJsonObject } from '@/lib/request-security'
+import { rateLimitSubject } from '@/lib/rate-limit'
 import { roleOf } from '@/collections/banking-access'
 import { decideRequest, decideScreeningHit, setKycLevel, type RequestDecision } from '@/lib/staff-decisions'
 
@@ -18,7 +19,7 @@ export async function POST(request: Request, context: { params: Promise<{ operat
     const { user } = await payload.auth({ headers: request.headers })
     if (!user || user.collection !== 'admins') { rateLimit(request, 'queue-auth'); return json({ error: 'Sign in as staff first.' }, 401) }
     // Signed-in staff are rate-limited too, before the body is read.
-    rateLimit(request, `queue-decision:${user.id}`)
+    rateLimitSubject(`admin:${user.id}`, 'queue-decision')
     // The same role reading as the rest of the staff area (an account from before roles existed has full access).
     const staff = { id: user.id, role: roleOf({ user }) }
     const { operation } = await context.params

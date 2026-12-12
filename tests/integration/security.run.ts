@@ -2172,6 +2172,42 @@ await check('the general ledger cut-over runs once only', async () => {
   })
 }
 
+// ---- Review follow-ups: same-direction links, clock order, per-user limits ----
+{
+  const { postDeposit: dep } = await import('../../src/lib/ledger')
+  const gw = await import('../../src/lib/payment-gateway')
+  const { rateLimitSubject } = await import('../../src/lib/rate-limit')
+  const { sql } = await import('@payloadcms/db-sqlite')
+  const raw = (q: unknown) => (payload.db as unknown as { drizzle: { run: (q: unknown) => Promise<unknown> } }).drizzle.run(q)
+  await check('a further debit quoting a payout is not a correction of it: reversing that debit is held only to its own amount', async () => {
+    const u = await mkUser('same-direction'), acct = await mkAccount(u.id as number, 941)
+    await dep(payload, undefined, { accountId: acct.id, amount: 10_000, method: 'cash', externalReference: `SAME-${run}` })
+    const payout = await postWithdrawal(payload, undefined, { accountId: acct.id, amount: 100, reference: `SAMEW-${run}`, payout: 'bank-account' })
+    const debit = await postAdjustment(payload, undefined, { accountId: acct.id, kind: 'adjustment', direction: 'debit', amount: 200, reason: 'Charge linked to the payout', relatedReference: payout.reference })
+    const bal = await balance(acct.id as number)
+    await postAdjustment(payload, undefined, { accountId: acct.id, kind: 'reversal', direction: 'credit', amount: 200, reason: 'Charge reversed', relatedReference: debit.reference })
+    assert.equal(await balance(acct.id as number), bal + 200)
+  })
+  await check('reconciliation follows ledger order, not clock order: a correction timestamped after its return still counts', async () => {
+    const u = await mkUser('clock-skew'), acct = await mkAccount(u.id as number, 942)
+    await dep(payload, undefined, { accountId: acct.id, amount: 10_000, method: 'cash', externalReference: `SKEW-${run}` })
+    const w = await payload.create({ collection: 'withdrawal-requests', overrideAccess: true, data: { reference: `SKEWW-${run}`, account: acct.id, owner: u.id, amount: 1_000, payoutMethod: 'bank-account', payoutDetails: 'Test 000111222', status: 'pending' } as never })
+    await decideAs('withdrawal-requests', w.id, ops1, { status: 'approved' }); await decideAs('withdrawal-requests', w.id, ops2, { status: 'paid' })
+    const corr = await postAdjustment(payload, undefined, { accountId: acct.id, kind: 'reversal', direction: 'credit', amount: 300, reason: 'Partial correction', relatedReference: `WDR-${w.reference}` })
+    await gw.receivePayoutResult(payload, { rail: 'eft', providerReference: `SKEW-PRV-${run}`, payoutReference: w.reference!, result: 'returned', adapter: 'test' })
+    // The correction's clock time is moved after the return (a clock that stepped back, or skew between instances).
+    await raw(sql`UPDATE transactions SET created_at = ${new Date(Date.now() + 3_600_000).toISOString()} WHERE id = ${corr.id}`)
+    const reports = await gw.gatewayReport(payload, new Date(Date.now() - 86_400_000))
+    for (const r of reports) for (const c of r.checks) assert.ok(c.ok, `${r.rail}: ${c.name} (${c.detail})`)
+  })
+  await check('the staff action limit is per account, whatever address the requests come from', async () => {
+    const subject = `admin:probe-${run}`
+    for (let i = 0; i < 60; i++) rateLimitSubject(subject, 'test-action')
+    assert.throws(() => rateLimitSubject(subject, 'test-action'), /Too many requests/)
+    rateLimitSubject(`admin:other-${run}`, 'test-action')
+  })
+}
+
 // Last: it fences the shared connection on purpose, then resets it.
 await check('a rollback that cannot be confirmed fences the database instead of letting work run inside it', async () => {
   const ok = { execute: async (q: unknown) => { if (q === 'BEGIN') return; return } }
