@@ -15,6 +15,7 @@ const privateCollections = [
   'commitment-fees', 'otp-challenges', 'risk-flags', 'whatsapp-sessions', 'push-subscriptions',
   'job-applications', 'job-application-documents', 'support-requests', 'careers-audit', 'vacancies',
   'folders', 'tags', 'gl-accounts', 'journal-entries', 'atm-cash-events', 'holds', 'card-transactions',
+  'gateway-messages',
 ]
 // Public by design: site images and published leadership profiles.
 const publicCollections = ['media', 'leaders']
@@ -136,6 +137,21 @@ for (const op of ['authorize', 'capture', 'reverse', 'refund']) {
     expect(!r.body || r.body.approved !== true, 'a card payment was approved without a signature')
   })
 }
+
+// The payment gateway accepts only authenticated provider messages; anonymous or unsigned messages move no money.
+for (const op of ['credit', 'payout-result']) {
+  await check(`POST /payment-gateway/${op} without a valid signature is refused and processes nothing`, async () => {
+    const r = await call(`/payment-gateway/${op}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ rail: 'eft', providerReference: 'PROBE-123456', accountNumber: '1000000000', amount: 100, currency: 'ZMW', payoutReference: 'WD-PROBE', result: 'returned' }) })
+    expect(r.status === 503 || r.status === 401, `expected 503 (not configured) or 401 (bad signature), got ${r.status}: ${r.text.slice(0, 160)}`)
+    expect(!r.body || !['posted', 'returned', 'unmatched', 'settled'].includes(r.body.status), 'a provider message was processed without a signature')
+  })
+}
+await check('the payment gateway report shows nothing to an anonymous visitor', async () => {
+  const r = await call('/staff/reports/gateway')
+  expect(r.status === 200, `expected 200 with a sign-in message, got ${r.status}`)
+  expect(/Sign in to the/.test(r.text), 'expected the sign-in message')
+  expect(!/Money received and credited|All checks pass|Attention needed/.test(r.text), 'gateway figures shown to an anonymous visitor')
+})
 
 // Without an origin the cross-site request check must refuse it first.
 await check('POST /banking/transfer without an origin is refused by the origin check', async () => {

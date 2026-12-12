@@ -182,6 +182,7 @@ export interface Config {
     'atm-cash-events': AtmCashEvent;
     holds: Hold;
     'card-transactions': CardTransaction;
+    'gateway-messages': GatewayMessage;
     leaders: Leader;
     'whatsapp-sessions': WhatsappSession;
     'push-subscriptions': PushSubscription;
@@ -228,6 +229,7 @@ export interface Config {
     'atm-cash-events': AtmCashEventsSelect<false> | AtmCashEventsSelect<true>;
     holds: HoldsSelect<false> | HoldsSelect<true>;
     'card-transactions': CardTransactionsSelect<false> | CardTransactionsSelect<true>;
+    'gateway-messages': GatewayMessagesSelect<false> | GatewayMessagesSelect<true>;
     leaders: LeadersSelect<false> | LeadersSelect<true>;
     'whatsapp-sessions': WhatsappSessionsSelect<false> | WhatsappSessionsSelect<true>;
     'push-subscriptions': PushSubscriptionsSelect<false> | PushSubscriptionsSelect<true>;
@@ -977,6 +979,10 @@ export interface WithdrawalRequest {
   paidBy?: (number | null) | Admin;
   transaction?: (number | null) | Transaction;
   /**
+   * Set by the payment gateway after the payout is released.
+   */
+  payoutStatus?: ('settled' | 'returned') | null;
+  /**
    * The funds reserved when the customer asked. Paying spends them; rejecting releases them.
    */
   hold?: (number | null) | Hold;
@@ -1568,6 +1574,66 @@ export interface CardTransaction {
   /**
    * Which card network adapter delivered this message. "mock" is the sandbox simulator.
    */
+  adapter?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * EFT and mobile-money messages from payment providers. Read only.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "gateway-messages".
+ */
+export interface GatewayMessage {
+  id: number;
+  /**
+   * Rail and provider reference. The same reference is never processed twice.
+   */
+  reference: string;
+  rail: 'eft' | 'mobile-money';
+  kind: 'credit' | 'payout-result';
+  providerReference: string;
+  /**
+   * SHA-256 of the message content. A repeated reference must carry the same content.
+   */
+  fingerprint: string;
+  status: 'posted' | 'unmatched' | 'settled' | 'returned';
+  /**
+   * In ngwee.
+   */
+  amount: number;
+  /**
+   * The account number the provider named (credits).
+   */
+  accountNumber?: string | null;
+  account?: (number | null) | Account;
+  payerName?: string | null;
+  narrative?: string | null;
+  withdrawal?: (number | null) | WithdrawalRequest;
+  transaction?: (number | null) | Transaction;
+  /**
+   * Suspense journal for money with no matching account.
+   */
+  journalReference?: string | null;
+  detail?: string | null;
   adapter?: string | null;
   createdBy?:
     | ({
@@ -2533,6 +2599,10 @@ export interface PayloadLockedDocument {
         value: number | CardTransaction;
       } | null)
     | ({
+        relationTo: 'gateway-messages';
+        value: number | GatewayMessage;
+      } | null)
+    | ({
         relationTo: 'leaders';
         value: number | Leader;
       } | null)
@@ -3017,6 +3087,7 @@ export interface WithdrawalRequestsSelect<T extends boolean = true> {
   approvedAt?: T;
   paidBy?: T;
   transaction?: T;
+  payoutStatus?: T;
   hold?: T;
   createdBy?: T;
   updatedBy?: T;
@@ -3289,6 +3360,32 @@ export interface CardTransactionsSelect<T extends boolean = true> {
   hold?: T;
   originalReference?: T;
   ledgerReference?: T;
+  adapter?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "gateway-messages_select".
+ */
+export interface GatewayMessagesSelect<T extends boolean = true> {
+  reference?: T;
+  rail?: T;
+  kind?: T;
+  providerReference?: T;
+  fingerprint?: T;
+  status?: T;
+  amount?: T;
+  accountNumber?: T;
+  account?: T;
+  payerName?: T;
+  narrative?: T;
+  withdrawal?: T;
+  transaction?: T;
+  journalReference?: T;
+  detail?: T;
   adapter?: T;
   createdBy?: T;
   updatedBy?: T;
@@ -3789,6 +3886,7 @@ export interface CollectionQueryWidget {
       | 'atm-cash-events'
       | 'holds'
       | 'card-transactions'
+      | 'gateway-messages'
       | 'leaders'
       | 'vacancies'
       | 'job-applications'
@@ -3847,6 +3945,7 @@ export interface ActivityWidget {
           | 'atm-cash-events'
           | 'holds'
           | 'card-transactions'
+          | 'gateway-messages'
           | 'leaders'
           | 'vacancies'
           | 'job-applications'

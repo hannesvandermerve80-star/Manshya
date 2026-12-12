@@ -50,6 +50,18 @@ export async function payoutRecovery(payload: Payload, req: Partial<PayloadReque
   return { payout, recovered, any: recovered > 0, full: recovered >= payout.amount }
 }
 
+/**
+ * Whether a posting has already been reversed: any reversal on the same account, in the opposite direction, that
+ * quotes its reference. Used so a payout returned by a provider and a staff reversal can never both credit it back.
+ */
+export async function postingReversed(payload: Payload, req: Partial<PayloadRequest> | undefined, reference: string) {
+  const tx = (await payload.find({ collection: 'transactions', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: reference } } })).docs[0]
+  if (!tx) return false
+  const account = typeof tx.account === 'object' && tx.account ? tx.account.id : tx.account
+  const n = await payload.count({ collection: 'transactions', req: req as PayloadRequest, overrideAccess: true, where: { and: [{ relatedReference: { equals: reference } }, { type: { equals: 'reversal' } }, { direction: { equals: tx.direction === 'debit' ? 'credit' : 'debit' } }, { account: { equals: account } }] } })
+  return n.totalDocs > 0
+}
+
 export const limits = () => ({
   perTransfer: Math.round(Number(process.env.TRANSFER_LIMIT_ZMW || 20000) * 100),
   perDay: Math.round(Number(process.env.TRANSFER_DAILY_LIMIT_ZMW || 50000) * 100),
@@ -314,6 +326,9 @@ export async function postAdjustment(payload: Payload, req: Partial<PayloadReque
       // A recovery of a loan payout cannot be cancelled: the loan was declined on the strength of it.
       if (target?.type === 'reversal' && target.relatedReference?.startsWith('LOAN-')) throw new APIError('This reversal recovered a loan payout and cannot be cancelled.', 409)
     }
+    // A posting is reversed once: a second reversal (by staff, or after a provider returned the payout) is refused.
+    // The machine's own "cash not paid" settlement (cassette or settlement step) has its once-per-payout check below.
+    if (input.kind === 'reversal' && input.relatedReference && !input.then && !input.cassette && await postingReversed(payload, request, input.relatedReference)) throw new APIError('This posting has already been reversed.', 409)
     if (input.kind === 'reversal' && !input.contra && input.relatedReference) {
       const mirror = await mirrorOfPosting(payload, request, input.relatedReference, input.accountId, input.direction, input.amount)
       if (mirror) { contra = mirror.contra; extraLines = mirror.extraLines }
@@ -769,6 +784,19 @@ export async function releaseHold(payload: Payload, req: Partial<PayloadRequest>
   if (hold.status !== 'active') return hold
   const expired = new Date(hold.expiresAt) <= new Date()
   return payload.update({ collection: 'holds', id: hold.id, req: req as PayloadRequest, depth: 0, overrideAccess: true, data: { status: expired ? 'expired' : 'released', closedAt: new Date().toISOString() } })
+}
+
+/**
+ * Post a payment gateway entry: money received for a customer (credit), or a payout the provider returned (reversal,
+ * crediting the customer back). The contra is the rail's account (settlement bank 1030 or mobile money 1040). Call
+ * only inside a ledger transaction: the gateway code (src/lib/payment-gateway.ts) owns that.
+ */
+export async function postGatewayEntry(payload: Payload, req: Partial<PayloadRequest>, input: { kind: 'credit' | 'return'; accountId: number | string; amount: number; contra: GlCode; reference: string; relatedReference?: string; narrative: string }) {
+  if (input.contra !== '1030' && input.contra !== '1040') throw new APIError('A gateway entry posts against the settlement bank or mobile money account only.', 500)
+  return post(payload, req, {
+    accountId: input.accountId, direction: 'credit', amount: input.amount, type: input.kind === 'credit' ? 'deposit' : 'reversal', contra: input.contra, allowApproved: input.kind === 'credit',
+    relatedReference: input.relatedReference, narrative: input.narrative.slice(0, 200), groupId: randomUUID(), reference: input.reference,
+  })
 }
 
 /**
