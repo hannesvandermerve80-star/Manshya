@@ -11,6 +11,11 @@ reviews:
     drafts: false
     base_branches:
       - main
+  # Generated files CodeRabbit should not read. Payload's migration schema snapshots (src/migrations/*.json) run to
+  # tens of thousands of lines and stall the review. The migration SQL (src/migrations/*.ts) is still reviewed, and
+  # CI still runs the migration and the cut-over check on it.
+  path_filters:
+    - "!src/migrations/*.json"
   path_instructions:
     - path: "src/lib/{ledger,banking-ops,interest,scheduled-transfers,money,commitment,cash-code,atm,card-processor,fx}.ts"
       instructions: |
