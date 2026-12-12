@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { formatMoney } from '@/lib/money'
 import { api, ApiError, Banner, card, Field, PasswordField, primary, secondary, when, Row } from './banking-ui'
 
-export type AccountLite = { accountNumber: string; type: string; nickname: string | null; status: string; balance: number; savingsTarget: number | null; targetDate: string | null; lockedUntil?: string | null }
+export type AccountLite = { accountNumber: string; type: string; nickname: string | null; status: string; balance: number; held?: number; savingsTarget: number | null; targetDate: string | null; lockedUntil?: string | null }
 export type Beneficiary = { id: number; name: string; kind: 'manshya' | 'bank-account' | 'mobile-money'; accountNumber: string | null; holderName: string | null; details: string | null }
 const kindLabel = { manshya: 'Manshya account', 'bank-account': 'Bank account', 'mobile-money': 'Mobile money' }
 const msg = (e: unknown) => e instanceof Error ? e.message : 'Something went wrong. Please try again.'

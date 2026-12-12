@@ -80,9 +80,28 @@ jobs:
           pnpm exec next dev --port 3000 > "$RUNNER_TEMP/next.log" 2>&1 &
           BASE_URL=http://localhost:3000 node tests/integration/api-probe.mjs
 
+      # Card network end to end through the sandbox simulator adapter: signatures, authorise, capture, reverse,
+      # refund and declines, on a separate throwaway database. The webhook secret is generated per run.
+      - name: Card network end-to-end (sandbox simulator)
+        env:
+          BANKING_LIVE: 'true'
+          CARD_NETWORK: mock
+          DATABASE_URL: file:${{ runner.temp }}/card-test.db
+          NODE_OPTIONS: --no-deprecation
+        run: |
+          export PAYLOAD_SECRET="ci-test-$(openssl rand -hex 24)" CARD_NETWORK_WEBHOOK_SECRET="ci-sim-$(openssl rand -hex 24)"
+          pnpm exec payload run tests/integration/seed-card.run.ts
+          # Next.js runs one dev server per project folder: stop the probe's server first.
+          pkill -f "next dev --port 3000" || true
+          for i in $(seq 1 30); do pgrep -f "next dev --port 3000" > /dev/null || break; sleep 1; done
+          pnpm exec next dev --port 3300 > "$RUNNER_TEMP/next-card.log" 2>&1 &
+          ready=0; for i in $(seq 1 90); do if curl -s -o /dev/null http://localhost:3300/; then ready=1; break; fi; sleep 2; done
+          if [ "$ready" != 1 ]; then echo "The card test server did not start."; exit 1; fi
+          BASE=http://localhost:3300 node tests/integration/card.http.mjs
+
       - name: Server log (on failure)
         if: failure()
-        run: tail -n 200 "$RUNNER_TEMP/next.log" || true
+        run: tail -n 200 "$RUNNER_TEMP/next.log" "$RUNNER_TEMP/next-card.log" || true
 
   # Upgrades an existing database: builds one with the base branch's code and migrations, fills it with the base
   # branch's own test data, then applies this branch's migrations and proves the general ledger cut-over reconciles.

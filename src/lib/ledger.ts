@@ -70,7 +70,7 @@ type Entry = {
   accountId: number | string
   direction: 'credit' | 'debit'
   amount: number
-  type: 'deposit' | 'withdrawal' | 'transfer-in' | 'transfer-out' | 'own-transfer-in' | 'own-transfer-out' | 'payment' | 'fee' | 'refund' | 'reversal' | 'adjustment' | 'interest' | 'loan-disbursement' | 'loan-repayment'
+  type: 'deposit' | 'withdrawal' | 'transfer-in' | 'transfer-out' | 'own-transfer-in' | 'own-transfer-out' | 'payment' | 'fee' | 'refund' | 'reversal' | 'adjustment' | 'interest' | 'loan-disbursement' | 'loan-repayment' | 'card-purchase' | 'card-refund'
   relatedReference?: string
   narrative: string
   groupId: string
@@ -85,6 +85,8 @@ type Entry = {
   extraLines?: JournalLine[]
   /** Notes added to or taken from an ATM cassette, in the same database transaction as the posting. */
   cassette?: CassetteChange
+  /** A debit that captures this hold: the held funds are spent by this posting and the hold closes with it. */
+  captureHold?: number | string
 }
 
 /** Notes moved in or out of one ATM's cassettes, by denomination (K20, K50, K100). */
@@ -136,6 +138,19 @@ async function post(payload: Payload, req: Partial<PayloadRequest>, entry: Entry
   const balance = account.balance ?? 0
   const next = entry.direction === 'credit' ? balance + entry.amount : balance - entry.amount
   if (next < 0) throw new APIError('Insufficient funds.', 409)
+  // Funds reserved by holds (card authorisations) cannot be spent by any other debit. A capture spends its own hold.
+  if (entry.direction === 'debit') {
+    let held = await heldAmount(payload, req, account.id)
+    if (entry.captureHold !== undefined) {
+      const hold = await payload.findByID({ collection: 'holds', id: entry.captureHold, req: req as PayloadRequest, depth: 0, overrideAccess: true })
+      const holdAccount = typeof hold.account === 'object' ? hold.account.id : hold.account
+      if (hold.status !== 'active' || new Date(hold.expiresAt) <= new Date() || String(holdAccount) !== String(account.id)) throw new APIError('The funds for this card payment are no longer held.', 409)
+      if (entry.amount > hold.amount) throw new APIError('A capture cannot be more than the amount authorised.', 409)
+      held -= hold.amount
+      await payload.update({ collection: 'holds', id: hold.id, req: req as PayloadRequest, depth: 0, overrideAccess: true, data: { status: 'captured', closedAt: new Date().toISOString() } })
+    }
+    if (next < held) throw new APIError('Insufficient funds: some of your balance is reserved for pending card payments.', 409)
+  }
   if (!Number.isSafeInteger(next)) throw new APIError('Amount is too large.', 400)
   const activating = account.status === 'approved'
   // Database-level guard: only write if the balance is still the one read above.
@@ -170,7 +185,7 @@ async function post(payload: Payload, req: Partial<PayloadRequest>, entry: Entry
     return row
   })
 }
-const titles: Record<Entry['type'], string> = { deposit: 'Deposit received', withdrawal: 'Withdrawal paid', 'transfer-in': 'Money received', 'transfer-out': 'Money sent', 'own-transfer-in': 'Transfer between your accounts', 'own-transfer-out': 'Transfer between your accounts', payment: 'Payment made', fee: 'Bank charge', refund: 'Refund received', reversal: 'Reversal', adjustment: 'Account adjustment', interest: 'Interest paid', 'loan-disbursement': 'Loan paid out', 'loan-repayment': 'Loan repayment' }
+const titles: Record<Entry['type'], string> = { deposit: 'Deposit received', withdrawal: 'Withdrawal paid', 'transfer-in': 'Money received', 'transfer-out': 'Money sent', 'own-transfer-in': 'Transfer between your accounts', 'own-transfer-out': 'Transfer between your accounts', payment: 'Payment made', fee: 'Bank charge', refund: 'Refund received', reversal: 'Reversal', adjustment: 'Account adjustment', interest: 'Interest paid', 'loan-disbursement': 'Loan paid out', 'loan-repayment': 'Loan repayment' , 'card-purchase': 'Card payment', 'card-refund': 'Card refund' }
 
 /**
  * Run `fn` under the ledger lock inside one database transaction (or the caller's, when given). A posting writes the
@@ -283,6 +298,10 @@ export async function postAdjustment(payload: Payload, req: Partial<PayloadReque
         return earlier
       }
     }
+    // Card postings (purchases and refunds against 2400) are corrected through the card network, which keeps the card
+    // record and its refund cap in step, or with an adjustment against suspense. A mirrored reversal would bypass both.
+    const touchesCard = contra === '2400' || extraLines.some(l => l.code === '2400') || (input.kind === 'reversal' && input.relatedReference ? await postingTouches(payload, request, input.relatedReference, '2400') : false)
+    if (touchesCard) throw new APIError('Card payments and card refunds are not reversed by adjustment. Use a card refund from the card network, or correct the customer with an adjustment (it goes to suspense).', 409)
     if (touchesAtm && !cassette) throw new APIError('ATM cash postings are not reversed by adjustment. Correct the customer with an adjustment (it goes to suspense), and settle the machine cash with an ATM cash count.', 409)
     const entry = await post(payload, request, {
       accountId: input.accountId, direction: input.direction, amount: input.amount, type: input.kind, relatedReference: input.relatedReference, contra, extraLines, cassette,
@@ -293,13 +312,15 @@ export async function postAdjustment(payload: Payload, req: Partial<PayloadReque
   })
 }
 
-/** Whether a posting's journal touched cash in ATMs (1020): a payout (credit) or a deposit (debit). */
-async function postingMovedAtmCash(payload: Payload, req: Partial<PayloadRequest>, reference: string) {
+/** Whether a posting's journal has a line on the given general ledger account. */
+async function postingTouches(payload: Payload, req: Partial<PayloadRequest>, reference: string, code: GlCode) {
   const tx = (await payload.find({ collection: 'transactions', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: reference } } })).docs[0]
   if (!tx) return false
   const journal = (await payload.find({ collection: 'journal-entries', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { transaction: { equals: tx.id } } })).docs[0]
-  return (journal?.lines ?? []).some(l => l.code === '1020')
+  return (journal?.lines ?? []).some(l => l.code === code)
 }
+/** Whether a posting's journal touched cash in ATMs (1020): a payout (credit) or a deposit (debit). */
+const postingMovedAtmCash = (payload: Payload, req: Partial<PayloadRequest>, reference: string) => postingTouches(payload, req, reference, '1020')
 
 /**
  * The journal that undoes a posting: same accounts, sides swapped. Only for a full reversal of a posting on the same
@@ -652,4 +673,75 @@ export async function recordHeartbeat(payload: Payload, atmId: number | string, 
     await payload.update({ collection: 'atms', id: atmId, req: req as PayloadRequest, depth: 0, overrideAccess: true, data: { lastHeartbeatAt: new Date().toISOString(), ...(online ? { status: 'online' as const } : {}), ...(version ? { applicationVersion: version } : {}) } })
   }
   return ledgerTransactionsReady(payload) ? inLedgerTransaction(payload, undefined, req => write(req, true)) : write({}, false)
+}
+
+
+// ---- Holds: funds reserved until a card payment is captured, released or expires ----
+
+/** Funds reserved on an account by active, unexpired holds, in ngwee. */
+export async function heldAmount(payload: Payload, req: Partial<PayloadRequest> | undefined, accountId: number | string) {
+  return sumHolds(payload, accountId, { req: req as PayloadRequest, overrideAccess: true })
+}
+
+/** Funds held on an account, read on behalf of a signed-in customer (collection access applies: own holds only). */
+export async function heldAmountFor(payload: Payload, user: unknown, accountId: number | string) {
+  return sumHolds(payload, accountId, { user: user as never, overrideAccess: false })
+}
+
+async function sumHolds(payload: Payload, accountId: number | string, access: { req?: PayloadRequest; user?: never; overrideAccess: boolean }) {
+  // One cut-off for the whole scan: a hold expiring mid-scan must not shift the pages and hide a live hold. A hold that
+  // expires during the scan is still counted, which errs on the side of keeping funds reserved.
+  const cutoff = new Date().toISOString()
+  let total = 0
+  for (let page = 1; ; page++) {
+    const res = await payload.find({ collection: 'holds', ...access, depth: 0, limit: 200, page, sort: 'id', select: { amount: true }, where: { and: [{ account: { equals: accountId } }, { status: { equals: 'active' } }, { expiresAt: { greater_than: cutoff } }] } })
+    for (const h of res.docs) total += h.amount ?? 0
+    if (!res.hasNextPage) break
+  }
+  return total
+}
+
+/** Balance minus funds held: what the customer can spend now. */
+export async function availableBalance(payload: Payload, req: Partial<PayloadRequest> | undefined, accountId: number | string) {
+  const account = await payload.findByID({ collection: 'accounts', id: accountId, req: req as PayloadRequest, depth: 0, overrideAccess: true })
+  return (account.balance ?? 0) - await heldAmount(payload, req, accountId)
+}
+
+/**
+ * Reserve funds. Call only inside a ledger transaction (inLedgerTransaction), so the availability check and the hold
+ * are atomic with every posting. Refuses when the account is not active or the funds are not available.
+ */
+export async function placeHold(payload: Payload, req: Partial<PayloadRequest>, input: { accountId: number | string; amount: number; sourceReference: string; expiresAt: Date }) {
+  if (!Number.isSafeInteger(input.amount) || input.amount <= 0) throw new APIError('Enter a valid amount.', 400)
+  const account = await payload.findByID({ collection: 'accounts', id: input.accountId, req: req as PayloadRequest, depth: 0, overrideAccess: true })
+  if (account.status !== 'active') throw new APIError('This account is not active.', 409)
+  if (account.lockedUntil && new Date(account.lockedUntil) > new Date()) throw new APIError('This account is locked.', 409)
+  const available = (account.balance ?? 0) - await heldAmount(payload, req, account.id)
+  if (input.amount > available) throw new APIError('Insufficient funds.', 409)
+  const owner = typeof account.owner === 'object' ? account.owner.id : account.owner
+  return payload.create({ collection: 'holds', req: req as PayloadRequest, depth: 0, overrideAccess: true, data: {
+    reference: `HLD-${randomUUID()}`, account: account.id, owner, amount: input.amount, source: 'card', sourceReference: input.sourceReference, status: 'active', expiresAt: input.expiresAt.toISOString(),
+  } })
+}
+
+/** Release an active hold without spending it. Call only inside a ledger transaction. Releasing a closed hold is a no-op. */
+export async function releaseHold(payload: Payload, req: Partial<PayloadRequest>, holdId: number | string) {
+  const hold = await payload.findByID({ collection: 'holds', id: holdId, req: req as PayloadRequest, depth: 0, overrideAccess: true })
+  if (hold.status !== 'active') return hold
+  const expired = new Date(hold.expiresAt) <= new Date()
+  return payload.update({ collection: 'holds', id: hold.id, req: req as PayloadRequest, depth: 0, overrideAccess: true, data: { status: expired ? 'expired' : 'released', closedAt: new Date().toISOString() } })
+}
+
+/**
+ * Post a card purchase capture (debit, spending its hold) or a card refund (credit), against card scheme settlement
+ * payable (2400). Call only inside a ledger transaction: the card processing code (src/lib/card-auth.ts) owns that.
+ */
+export async function postCardEntry(payload: Payload, req: Partial<PayloadRequest>, input: { kind: 'card-purchase' | 'card-refund'; accountId: number | string; amount: number; holdId?: number | string; networkReference: string; merchantName: string }) {
+  const purchase = input.kind === 'card-purchase'
+  if (purchase && input.holdId === undefined) throw new APIError('A card purchase must capture its authorisation hold.', 500)
+  return post(payload, req, {
+    accountId: input.accountId, direction: purchase ? 'debit' : 'credit', amount: input.amount, type: input.kind, contra: '2400',
+    captureHold: purchase ? input.holdId : undefined, allowApproved: false,
+    narrative: `${purchase ? 'Card payment' : 'Card refund'}: ${input.merchantName}`.slice(0, 200), groupId: randomUUID(), reference: `CRD-${input.networkReference}`,
+  })
 }

@@ -21,6 +21,9 @@ import * as migration_20261210_212012_atm_network from './20261210_212012_atm_ne
 import * as migration_20261211_062719_atm_resolution from './20261211_062719_atm_resolution';
 import * as migration_20261211_203250_general_ledger from './20261211_203250_general_ledger';
 import * as migration_20261212_092135_atm_cash_management from './20261212_092135_atm_cash_management';
+import * as migration_20261212_095016_card_holds from './20261212_095016_card_holds';
+import * as migration_20261212_111013_card_token_unique from './20261212_111013_card_token_unique';
+import * as migration_20261212_121402_card_token_fingerprint from './20261212_121402_card_token_fingerprint';
 
 export const migrations = [
   {
@@ -136,6 +139,21 @@ export const migrations = [
   {
     up: migration_20261212_092135_atm_cash_management.up,
     down: migration_20261212_092135_atm_cash_management.down,
-    name: '20261212_092135_atm_cash_management'
+    name: '20261212_092135_atm_cash_management',
+  },
+  {
+    up: migration_20261212_095016_card_holds.up,
+    down: migration_20261212_095016_card_holds.down,
+    name: '20261212_095016_card_holds',
+  },
+  {
+    up: migration_20261212_111013_card_token_unique.up,
+    down: migration_20261212_111013_card_token_unique.down,
+    name: '20261212_111013_card_token_unique',
+  },
+  {
+    up: migration_20261212_121402_card_token_fingerprint.up,
+    down: migration_20261212_121402_card_token_fingerprint.down,
+    name: '20261212_121402_card_token_fingerprint'
   },
 ];

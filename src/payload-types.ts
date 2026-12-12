@@ -180,6 +180,8 @@ export interface Config {
     'atm-transactions': AtmTransaction;
     'atm-sessions': AtmSession;
     'atm-cash-events': AtmCashEvent;
+    holds: Hold;
+    'card-transactions': CardTransaction;
     leaders: Leader;
     'whatsapp-sessions': WhatsappSession;
     'push-subscriptions': PushSubscription;
@@ -224,6 +226,8 @@ export interface Config {
     'atm-transactions': AtmTransactionsSelect<false> | AtmTransactionsSelect<true>;
     'atm-sessions': AtmSessionsSelect<false> | AtmSessionsSelect<true>;
     'atm-cash-events': AtmCashEventsSelect<false> | AtmCashEventsSelect<true>;
+    holds: HoldsSelect<false> | HoldsSelect<true>;
+    'card-transactions': CardTransactionsSelect<false> | CardTransactionsSelect<true>;
     leaders: LeadersSelect<false> | LeadersSelect<true>;
     'whatsapp-sessions': WhatsappSessionsSelect<false> | WhatsappSessionsSelect<true>;
     'push-subscriptions': PushSubscriptionsSelect<false> | PushSubscriptionsSelect<true>;
@@ -839,7 +843,9 @@ export interface Transaction {
     | 'adjustment'
     | 'interest'
     | 'loan-disbursement'
-    | 'loan-repayment';
+    | 'loan-repayment'
+    | 'card-purchase'
+    | 'card-refund';
   direction: 'credit' | 'debit';
   /**
    * Ngwee (100 ngwee = K1).
@@ -1438,6 +1444,123 @@ export interface AtmCashEvent {
   differenceNgwee?: number | null;
   differenceKwacha?: string | null;
   journalReference?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * Funds reserved by card authorisations. Managed by the ledger only.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "holds".
+ */
+export interface Hold {
+  id: number;
+  reference: string;
+  account: number | Account;
+  owner: number | User;
+  /**
+   * In ngwee.
+   */
+  amount: number;
+  source: 'card';
+  /**
+   * The card transaction that placed this hold.
+   */
+  sourceReference?: string | null;
+  status: 'active' | 'captured' | 'released' | 'expired';
+  /**
+   * After this the funds are no longer reserved and the hold cannot be captured.
+   */
+  expiresAt: string;
+  closedAt?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * Card authorisations, captures, reversals and refunds from the card network. Read only.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "card-transactions".
+ */
+export interface CardTransaction {
+  id: number;
+  /**
+   * The network's reference for this message; the same reference is never processed twice.
+   */
+  networkReference: string;
+  kind: 'purchase' | 'refund';
+  card?: (number | null) | Card;
+  account?: (number | null) | Account;
+  owner?: (number | null) | User;
+  /**
+   * Requested amount, in ngwee.
+   */
+  amount: number;
+  capturedAmount?: number | null;
+  /**
+   * Purchases only: total refunded against this purchase.
+   */
+  refundedAmount?: number | null;
+  currency?: string | null;
+  merchantName?: string | null;
+  /**
+   * Merchant category code (MCC).
+   */
+  merchantCategory?: string | null;
+  merchantCountry?: string | null;
+  channel?: ('pos' | 'contactless' | 'online' | 'atm') | null;
+  status: 'authorized' | 'declined' | 'captured' | 'reversed' | 'refunded';
+  declineReason?: string | null;
+  /**
+   * SHA-256 fingerprint of the processor token the message named (the token itself is not stored here). Lets a retry be matched to its original message even when the token named no card.
+   */
+  cardTokenHash?: string | null;
+  hold?: (number | null) | Hold;
+  /**
+   * Refunds only: the purchase being refunded.
+   */
+  originalReference?: string | null;
+  ledgerReference?: string | null;
+  /**
+   * Which card network adapter delivered this message. "mock" is the sandbox simulator.
+   */
+  adapter?: string | null;
   createdBy?:
     | ({
         relationTo: 'admins';
@@ -2394,6 +2517,14 @@ export interface PayloadLockedDocument {
         value: number | AtmCashEvent;
       } | null)
     | ({
+        relationTo: 'holds';
+        value: number | Hold;
+      } | null)
+    | ({
+        relationTo: 'card-transactions';
+        value: number | CardTransaction;
+      } | null)
+    | ({
         relationTo: 'leaders';
         value: number | Leader;
       } | null)
@@ -3107,6 +3238,55 @@ export interface AtmCashEventsSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "holds_select".
+ */
+export interface HoldsSelect<T extends boolean = true> {
+  reference?: T;
+  account?: T;
+  owner?: T;
+  amount?: T;
+  source?: T;
+  sourceReference?: T;
+  status?: T;
+  expiresAt?: T;
+  closedAt?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "card-transactions_select".
+ */
+export interface CardTransactionsSelect<T extends boolean = true> {
+  networkReference?: T;
+  kind?: T;
+  card?: T;
+  account?: T;
+  owner?: T;
+  amount?: T;
+  capturedAmount?: T;
+  refundedAmount?: T;
+  currency?: T;
+  merchantName?: T;
+  merchantCategory?: T;
+  merchantCountry?: T;
+  channel?: T;
+  status?: T;
+  declineReason?: T;
+  cardTokenHash?: T;
+  hold?: T;
+  originalReference?: T;
+  ledgerReference?: T;
+  adapter?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "leaders_select".
  */
 export interface LeadersSelect<T extends boolean = true> {
@@ -3597,6 +3777,8 @@ export interface CollectionQueryWidget {
       | 'atm-transactions'
       | 'atm-sessions'
       | 'atm-cash-events'
+      | 'holds'
+      | 'card-transactions'
       | 'leaders'
       | 'vacancies'
       | 'job-applications'
@@ -3653,6 +3835,8 @@ export interface ActivityWidget {
           | 'atm-transactions'
           | 'atm-sessions'
           | 'atm-cash-events'
+          | 'holds'
+          | 'card-transactions'
           | 'leaders'
           | 'vacancies'
           | 'job-applications'
