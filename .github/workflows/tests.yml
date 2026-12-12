@@ -48,9 +48,12 @@ jobs:
           node --test --test-reporter=spec --test-reporter-destination=stdout \
             --test-reporter=tap --test-reporter-destination=unit.tap tests/*.test.mjs
           skipped=$(sed -n 's/^# skipped //p' unit.tap | tail -1); todo=$(sed -n 's/^# todo //p' unit.tap | tail -1)
-          echo "Skipped: ${skipped:-?}, todo: ${todo:-?}"
-          if [ "${skipped:-x}" != 0 ] || [ "${todo:-x}" != 0 ]; then
-            echo "::error::Unit tests must not be skipped or marked todo (skipped ${skipped:-unknown}, todo ${todo:-unknown})."
+          # Any result line with a SKIP or TODO directive, at any depth: also catches a skipped describe() suite, which
+          # the summary does not count. TAP escapes # inside titles, so a title cannot fake a directive.
+          directives=$(grep -ciE '^[[:space:]]*(not )?ok [0-9]+.* # (skip|todo)([[:space:]]|$)' unit.tap || true)
+          echo "Skipped: ${skipped:-?}, todo: ${todo:-?}, skip/todo directives: $directives"
+          if [ "${skipped:-x}" != 0 ] || [ "${todo:-x}" != 0 ] || [ "$directives" != 0 ]; then
+            echo "::error::Unit tests and suites must not be skipped or marked todo (skipped ${skipped:-unknown}, todo ${todo:-unknown}, directives $directives)."
             exit 1
           fi
 

@@ -153,7 +153,7 @@ jobs:
             const unitTests = async ref => total(await unitFiles(ref), ref, /^[ \t]*(?:test|it)\(/gm)
             // Ways to switch a registered test off without removing it: { skip: … } / { todo: … } / { only: … } options,
             // and .skip( / .todo( / .only( calls (test.skip, describe.skip, t.skip, …). Their number may not grow.
-            const SKIP = /\b(?:skip|todo|only)[ \t]*:(?![ \t]*false\b)|\.(?:skip|todo|only)[ \t]*\(/g
+            const SKIP = /\b(?:skip|todo|only)['"]?\s*:(?!\s*false\b)|\.(?:skip|todo|only)\s*\(/g
             const skips = async ref => {
               const files = await unitFiles(ref)
               return files === null ? null : total([...files, ...COUNTED.map(([p]) => p)], ref, SKIP)
