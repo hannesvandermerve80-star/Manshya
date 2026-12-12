@@ -16,12 +16,13 @@ export default async function ComplianceReport() {
   if (role !== 'super-admin' && role !== 'compliance') {
     return <main className="mx-auto max-w-3xl px-5 py-20"><h1 className="text-3xl font-semibold">Compliance</h1><p className="mt-4 text-[var(--muted)]">Sign in to the <a className="underline" href="/admin">admin panel</a> with a compliance or super-admin account, then open this page again.</p></main>
   }
-  const count = (collection: 'screening-hits' | 'risk-flags' | 'users', where: object) => payload.count({ collection, overrideAccess: true, where: where as never }).then(r => r.totalDocs)
+  // On behalf of the signed-in officer: collection access applies as well as the role check above.
+  const count = (collection: 'screening-hits' | 'risk-flags' | 'users', where: object) => payload.count({ collection, user, overrideAccess: false, where: where as never }).then(r => r.totalDocs)
   const [openHits, openFlags, structuring, ...levels] = await Promise.all([
     count('screening-hits', { status: { equals: 'open' } }), count('risk-flags', { status: { equals: 'open' } }), count('risk-flags', { and: [{ status: { equals: 'open' } }, { rule: { equals: 'structuring' } }] }),
     ...kycLevels.map(l => count('users', { kycLevel: { equals: l } })),
   ])
-  const log = await payload.find({ collection: 'compliance-log', overrideAccess: true, depth: 0, limit: 20, sort: '-createdAt' })
+  const log = await payload.find({ collection: 'compliance-log', user, overrideAccess: false, depth: 0, limit: 20, sort: '-createdAt' })
   return <main className="mx-auto max-w-5xl px-5 py-14">
     <p className="eyebrow">STAFF · {role.toUpperCase()}</p>
     <h1 className="mt-2 text-4xl font-semibold">Compliance</h1>

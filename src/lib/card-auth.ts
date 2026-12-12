@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { APIError, type Payload, type PayloadRequest } from 'payload'
 import { startOfLusakaDay } from './atm'
-import { inLedgerTransaction, limits, payoutsPaused, placeHold, postCardEntry, releaseHold, requireBankingLive } from './ledger'
-import { outflowRefusal } from './compliance'
+import { inLedgerTransaction, limits, payoutsPaused, placeHold, postCardEntry, raiseFlag, releaseHold, requireBankingLive, riskLimits } from './ledger'
+import { looksLikeStructuring, outflowRefusal } from './compliance'
 
 /**
  * Card payment processing, independent of any card network. A network adapter (src/lib/card-network.ts) turns the
@@ -112,6 +112,7 @@ export async function authorizeCardPayment(payload: Payload, input: AuthorizeInp
     // The customer's KYC level limits and any open compliance check, across all their accounts and channels.
     const refusal = await outflowRefusal(payload, req, idOf(card.owner), input.amount)
     if (refusal) return decline(refusal.code === 'compliance_review' ? 'compliance_review' : 'kyc_limit')
+    const structuring = await looksLikeStructuring(payload, req, idOf(card.owner), input.amount, riskLimits().largeAmount)
     let hold
     try {
       hold = await placeHold(payload, req, { accountId: idOf(card.account), amount: input.amount, sourceReference: input.networkReference, expiresAt: new Date(Date.now() + holdDays() * 86_400_000) })
@@ -119,6 +120,8 @@ export async function authorizeCardPayment(payload: Payload, input: AuthorizeInp
       if (error instanceof APIError && error.status === 409) return decline(error.message === 'Insufficient funds.' ? 'insufficient_funds' : 'account_not_active')
       throw error
     }
+    // Monitoring sees card payments too: approved authorisations only (a declined or repeated message raises nothing).
+    if (structuring) await raiseFlag(payload, req, idOf(card.account), 'structuring', `Several payments out today just under the large-amount threshold; latest a card payment of ${input.amount} ngwee at ${input.merchant.name} (${input.networkReference})`, input.networkReference)
     return outcome(await payload.create({ collection: 'card-transactions', req: r, depth: 0, overrideAccess: true, data: { ...base, status: 'authorized', hold: hold.id } as never }))
   })
 }

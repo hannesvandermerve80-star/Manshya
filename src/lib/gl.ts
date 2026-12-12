@@ -127,6 +127,38 @@ export async function writeJournal(payload: Payload, req: Partial<PayloadRequest
  * Two processes reading the same balance can therefore never both spend it, even without the in-memory lock
  * and even with several server instances. Returns false when another write got there first.
  */
+/**
+ * Database-level guard for a status change: set `status` (and the given columns) only if the row still has the status
+ * that was read. Two staff decisions made from the same stale read can therefore never both win. Returns false when
+ * another change got there first. `table` and the column names are fixed by the caller, never user input.
+ */
+export async function claimStatus(payload: Payload, req: Partial<PayloadRequest> | undefined, table: 'withdrawal_requests' | 'bill_payments' | 'screening_hits', id: number | string, from: string, to: string, extra: Record<string, string | number | null> = {}) {
+  return conditionalUpdate(payload, req, table, id, ['status', from], { status: to, ...extra })
+}
+
+/**
+ * Set columns on one row only if `guard` (column, value) still holds: the database-level compare-and-set behind
+ * claimStatus, also used for KYC level changes. Table and column names are fixed by callers, never user input.
+ */
+export async function conditionalUpdate(payload: Payload, req: Partial<PayloadRequest> | undefined, table: 'withdrawal_requests' | 'bill_payments' | 'screening_hits' | 'users', id: number | string, guard: [column: string, value: string | number | null], sets: Record<string, string | number | null>) {
+  const db = payload.db as unknown as { name?: string; sessions?: Record<string, { db: unknown }>; drizzle?: unknown }
+  const txId = req?.transactionID ? await req.transactionID : undefined
+  const handle = (txId && db.sessions?.[String(txId)]?.db) || db.drizzle
+  const col = (c: string) => sql.raw(c.replace(/[^a-z_]/g, ''))
+  const assignments = [sql`updated_at = ${new Date().toISOString()}`, ...Object.entries(sets).map(([column, value]) => sql`${col(column)} = ${value}`)]
+  const where = guard[1] === null ? sql`${col(guard[0])} IS NULL` : sql`${col(guard[0])} = ${guard[1]}`
+  const query = sql`UPDATE ${sql.raw(table)} SET ${sql.join(assignments, sql`, `)} WHERE id = ${id} AND ${where}`
+  if (handle && typeof (handle as { run?: unknown }).run === 'function') {
+    const result = await (handle as { run: (q: unknown) => Promise<{ rowsAffected?: number; changes?: number }> }).run(query)
+    return (result.rowsAffected ?? result.changes ?? 0) === 1
+  }
+  if (handle && typeof (handle as { execute?: unknown }).execute === 'function') {
+    const result = await (handle as { execute: (q: unknown) => Promise<{ rowCount?: number }> }).execute(query)
+    return (result.rowCount ?? 0) === 1
+  }
+  throw new APIError('Status changes need a database that supports conditional updates.', 503)
+}
+
 export async function compareAndSetBalance(payload: Payload, req: Partial<PayloadRequest>, accountId: number | string, expected: number, next: number): Promise<boolean> {
   if (next < 0) return false
   const db = payload.db as unknown as { name?: string; sessions?: Record<string, { db: unknown }>; drizzle?: unknown }

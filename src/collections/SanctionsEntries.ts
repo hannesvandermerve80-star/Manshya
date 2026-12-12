@@ -1,6 +1,7 @@
 import type { CollectionConfig } from 'payload'
 import { hasRole } from './banking-access'
 import { logCompliance, screenAllAgainst } from '../lib/compliance'
+import { inLedgerTransaction } from '../lib/ledger'
 
 /**
  * The sanctions and watch list customers are screened against, maintained by compliance (from the published UN,
@@ -13,10 +14,14 @@ export const SanctionsEntries: CollectionConfig = {
   access: { create: hasRole('compliance'), read: hasRole('compliance'), update: hasRole('compliance'), delete: () => false },
   hooks: {
     afterChange: [async ({ doc, previousDoc, operation, req }) => {
-      const changed = operation === 'create' || doc.name !== previousDoc?.name || doc.aliases !== previousDoc?.aliases || doc.active !== previousDoc?.active
-      if (!changed) return
-      await logCompliance(req.payload, req, { kind: 'list-change', staff: req.user?.collection === 'admins' ? req.user.id : null, detail: `${operation === 'create' ? 'Added' : 'Changed'} list entry "${doc.name}" (${doc.listSource}${doc.active ? '' : ', inactive'})` })
-      if (doc.active) await screenAllAgainst(req.payload, req, doc.id)
+      const screeningChanged = operation === 'create' || doc.name !== previousDoc?.name || doc.aliases !== previousDoc?.aliases || doc.active !== previousDoc?.active
+      if (!screeningChanged && doc.listSource === previousDoc?.listSource) return
+      // The audit event and the screening of every customer commit together. If screening fails part-way, nobody
+      // slips through: the outflow check screens each customer live against every active entry.
+      await inLedgerTransaction(req.payload, undefined, async tx => {
+        await logCompliance(req.payload, tx, { kind: 'list-change', staff: req.user?.collection === 'admins' ? req.user.id : null, detail: `${operation === 'create' ? 'Added' : 'Changed'} list entry "${doc.name}" (${doc.listSource}${doc.active ? '' : ', inactive'})${!screeningChanged ? ': source reference only' : ''}` })
+        if (screeningChanged && doc.active) await screenAllAgainst(req.payload, tx, doc.id)
+      })
     }],
   },
   fields: [
