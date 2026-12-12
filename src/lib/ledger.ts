@@ -256,7 +256,10 @@ export async function postPayment(payload: Payload, req: Partial<PayloadRequest>
 async function capturableHold(payload: Payload, req: Partial<PayloadRequest>, holdId: number | string | null | undefined, accountId: number | string, amount: number) {
   if (holdId === undefined || holdId === null) return undefined
   const hold = await payload.findByID({ collection: 'holds', id: holdId, req: req as PayloadRequest, depth: 0, overrideAccess: true, disableErrors: true })
-  if (!hold || hold.status !== 'active' || new Date(hold.expiresAt) <= new Date() || hold.amount < amount) return undefined
+  if (!hold || hold.status !== 'active') return undefined
+  // An expired hold reserves nothing: close it now so it is not left "active" after the payout.
+  if (new Date(hold.expiresAt) <= new Date()) { await releaseHold(payload, req, hold.id); return undefined }
+  if (hold.amount < amount) return undefined
   const holdAccount = typeof hold.account === 'object' ? hold.account.id : hold.account
   return String(holdAccount) === String(accountId) ? hold.id : undefined
 }
