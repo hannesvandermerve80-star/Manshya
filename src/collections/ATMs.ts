@@ -11,7 +11,17 @@ export const ATMs: CollectionConfig = {
   admin: { group: 'ATM network', useAsTitle: 'terminalId', defaultColumns: ['terminalId', 'displayName', 'status', 'connection', 'cashLevel', 'cashTotal'] },
   access: { create: hasRole('operations'), read: hasRole('operations', 'teller', 'compliance', 'support'), update: hasRole('operations', 'teller'), delete: () => false },
   hooks: {
-    beforeChange: [({ data, operation, req }) => {
+    beforeChange: [({ data, operation, originalDoc, req }) => {
+      // Cassette notes are money on the general ledger (1020). They change only through a ledger posting
+      // (a withdrawal, deposit or reversal at the machine) or an approved ATM cash event, never by editing here.
+      if (data.cash !== undefined && req.context?.cassette !== true) {
+        const was = operation === 'create' ? {} : (originalDoc?.cash ?? {})
+        const same = (['notes20', 'notes50', 'notes100'] as const).every(k => Number(data.cash?.[k] ?? 0) === Number((was as Record<string, number | null>)[k] ?? 0))
+        if (!same) throw new APIError('Cash in an ATM changes only through an approved ATM cash event (load, unload or count). Record one under ATM cash events.', 400)
+      }
+      // Only ledger writes may store cash. Drop it (and its revision) from every other save, so an unchanged admin form
+      // submitted after a ledger movement cannot write the old notes back.
+      if (req.context?.cassette !== true) { delete data.cash; delete data.cashRevision }
       const key = typeof data.newTerminalKey === 'string' ? data.newTerminalKey.trim() : ''
       delete data.newTerminalKey
       if (key) {
@@ -31,7 +41,8 @@ export const ATMs: CollectionConfig = {
       { name: 'siteType', type: 'select', options: ['branch', 'mall', 'retail', 'airport', 'standalone'] },
     ] },
     { name: 'acceptsDeposits', type: 'checkbox', defaultValue: false, admin: { description: 'Tick only if the machine has a certified note acceptor.' } },
-    { name: 'cash', type: 'group', admin: { description: 'Notes loaded in the cassettes. Update this whenever cash is loaded or removed. The machine counts down as it pays out.' }, fields: [
+    { name: 'cashRevision', type: 'number', defaultValue: 0, access: { create: noField, update: noField }, admin: { readOnly: true, position: 'sidebar', description: 'Goes up by one with every change to the cassettes. A count is only approved if nothing has moved since it was recorded.' } },
+    { name: 'cash', type: 'group', access: { create: noField, update: noField }, admin: { readOnly: true, description: 'Notes in the cassettes. Changed only by ATM cash events (load, unload, count, each approved by a second person) and by the machine as it pays out or takes deposits.' }, fields: [
       { name: 'notes20', type: 'number', defaultValue: 0, min: 0, label: 'K20 notes' },
       { name: 'notes50', type: 'number', defaultValue: 0, min: 0, label: 'K50 notes' },
       { name: 'notes100', type: 'number', defaultValue: 0, min: 0, label: 'K100 notes' },

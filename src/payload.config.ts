@@ -41,7 +41,8 @@ import { Adjustments } from './collections/Adjustments'
 import { RiskFlags } from './collections/RiskFlags'
 import { GlAccounts } from './collections/GlAccounts'
 import { JournalEntries } from './collections/JournalEntries'
-import { ensureGeneralLedger } from './lib/ledger'
+import { ensureAtmCashOpening, ensureGeneralLedger } from './lib/ledger'
+import { ATMCashEvents } from './collections/ATMCashEvents'
 import { prepareSqlite } from './lib/db-transactions'
 
 const filename = fileURLToPath(import.meta.url)
@@ -91,13 +92,15 @@ const baseConfig: Omit<Config, 'db' | 'editor' | 'secret'> = {
     fallbackLanguage: 'en',
     supportedLanguages: { 'en': adminLanguage },
   },
-  collections: [Admins, Media, Folders, Tags, Users, Applications, ApplicationDocuments, SupportRequests, OtpChallenges, Accounts, Transactions, Deposits, CommitmentFees, WithdrawalRequests, Notifications, Beneficiaries, BillPayments, Cards, CashOutCodes, ATMs, ATMTransactions, ATMSessions, Leaders, WhatsappSessions, PushSubscriptions, ...careersCollections, Adjustments, RiskFlags, ScheduledTransfers, LoanApplications, GlAccounts, JournalEntries],
+  collections: [Admins, Media, Folders, Tags, Users, Applications, ApplicationDocuments, SupportRequests, OtpChallenges, Accounts, Transactions, Deposits, CommitmentFees, WithdrawalRequests, Notifications, Beneficiaries, BillPayments, Cards, CashOutCodes, ATMs, ATMTransactions, ATMSessions, ATMCashEvents, Leaders, WhatsappSessions, PushSubscriptions, ...careersCollections, Adjustments, RiskFlags, ScheduledTransfers, LoanApplications, GlAccounts, JournalEntries],
   onInit: async payload => {
     // First: SQLite in WAL mode with a busy timeout, before anything writes.
     await prepareSqlite(payload, databaseUrl)
     // Chart of accounts, then the one-time cut-over of existing balances onto the general ledger. It needs a database
     // with transactions; without one it refuses and logs, and money services stay unavailable (see inLedgerTransaction).
     try { await ensureGeneralLedger(payload) } catch (error) { payload.logger.error(`[gl] general ledger not ready: ${error instanceof Error ? error.message : 'unknown error'}`) }
+    // After the general ledger: bring the notes already in ATM cassettes onto cash in ATMs (1020), once.
+    try { await ensureAtmCashOpening(payload) } catch (error) { payload.logger.error(`[gl] ATM cash not on the ledger: ${error instanceof Error ? error.message : 'unknown error'}`) }
     await seedDraftVacancies(payload)
     await openAllIfRequested(payload)
     // Optional first super-admin from ADMIN_EMAIL / ADMIN_PASSWORD. Created only if no admin with that email exists; never overwritten.

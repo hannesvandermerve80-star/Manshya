@@ -14,7 +14,7 @@ const privateCollections = [
   'scheduled-transfers', 'deposits', 'atm-sessions', 'atm-transactions', 'atms', 'cash-out-codes',
   'commitment-fees', 'otp-challenges', 'risk-flags', 'whatsapp-sessions', 'push-subscriptions',
   'job-applications', 'job-application-documents', 'support-requests', 'careers-audit', 'vacancies',
-  'folders', 'tags', 'gl-accounts', 'journal-entries',
+  'folders', 'tags', 'gl-accounts', 'journal-entries', 'atm-cash-events',
 ]
 // Public by design: site images and published leadership profiles.
 const publicCollections = ['media', 'leaders']

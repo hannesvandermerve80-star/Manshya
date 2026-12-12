@@ -1,7 +1,7 @@
 import { APIError, type CollectionConfig } from 'payload'
 import { hasRole, noField, ownerOrStaff, staffField } from './banking-access'
 import { cashCodeMatches } from '../lib/cash-code'
-import { postWithdrawal } from '../lib/ledger'
+import { postWithdrawal, type CassetteChange } from '../lib/ledger'
 
 /**
  * Cash-out code. The customer asks for cash and gets a one-time 8-digit code (shown once).
@@ -27,7 +27,13 @@ export const CashOutCodes: CollectionConfig = {
         const accountId = typeof originalDoc.account === 'object' ? originalDoc.account.id : originalDoc.account
         // Paid at an ATM when the terminal redeems it (the ATM route passes its location); otherwise over the counter from the vault.
         const payoutLocation = typeof req.context?.payoutLocation === 'string' && req.context.payoutLocation.startsWith('ATM ') ? req.context.payoutLocation : 'cash code'
-        const entry = await postWithdrawal(req.payload, req, { accountId, amount: originalDoc.amount, reference: originalDoc.reference, payout: payoutLocation })
+        // At an ATM the notes leave the cassette in the same transaction as the money leaves the account.
+        const cassette = payoutLocation.startsWith('ATM ') ? (req.context?.cassette as CassetteChange | undefined) : undefined
+        if (payoutLocation.startsWith('ATM ') && (!cassette || cassette.direction !== 'remove')) throw new APIError('The ATM did not say which notes it is paying out.', 500)
+        // At an ATM, the machine's authorised record is written inside the same transaction as the debit.
+        const atmRecord = cassette ? (req.context?.atmRecord as ((posted: { reference: string }, r: unknown) => Promise<unknown>) | undefined) : undefined
+        if (cassette && !atmRecord) throw new APIError('The ATM did not provide its payout record.', 500)
+        const entry = await postWithdrawal(req.payload, req, { accountId, amount: originalDoc.amount, reference: originalDoc.reference, payout: payoutLocation, cassette, then: atmRecord })
         data.transaction = entry.id
         data.collectedAt = new Date().toISOString()
       } else if (data.status !== 'cancelled') throw new APIError('Staff can mark a code collected or cancelled.', 400)
