@@ -24,18 +24,22 @@ const app = async (op, body) => {
   const set = res.headers.get('set-cookie'); if (set) cookie = set.split(/,(?=\s*[a-zA-Z0-9_-]+=)/).map(c => c.split(';')[0]).join('; ')
   return { status: res.status, body: await res.json().catch(() => null) }
 }
-await check('cash codes and bill payments are refused against funds held for card payments, and allowed within available balance', async () => {
+await check('cash codes and bill payments are refused against held funds, and a bill payment reserves its own amount', async () => {
   const login = await app('login', { email: 'card-sim@test.local', password: 'Test-pass-123456!' })
   expect(login.status === 200, `login: ${JSON.stringify(login)}`)
   const hold = purchase(30_000)
   expect((await send('authorize', hold)).body.approved === true, 'hold not placed')
   const base_ = { password: 'Test-pass-123456!', accountNumber: '10990000019' }
-  for (const [op, extra] of [['bill-pay', { category: 'electricity', biller: 'ZESCO', customerReference: 'METER-001' }], ['cashout-request', {}]]) {
-    const refused = await app(op, { ...base_, ...extra, amount: '800' })
-    expect(refused.status === 409, `${op} K800 with K700 available: ${JSON.stringify(refused)}`)
-    const ok = await app(op, { ...base_, ...extra, amount: '700' })
-    expect(ok.status === 200, `${op} K700: ${JSON.stringify(ok)}`)
-  }
+  const bill = { category: 'electricity', biller: 'ZESCO', customerReference: 'METER-001' }
+  // K1,000 balance, K300 held for the card: K700 available.
+  expect((await app('bill-pay', { ...base_, ...bill, amount: '800' })).status === 409, 'bill payment K800 with K700 available was accepted')
+  const paid = await app('bill-pay', { ...base_, ...bill, amount: '100' })
+  expect(paid.status === 200, `bill payment K100: ${JSON.stringify(paid)}`)
+  // The bill payment reserved its K100 (Phase 8a): K600 is left for a cash code.
+  const over = await app('cashout-request', { ...base_, amount: '700' })
+  expect(over.status === 409, `cash code K700 with K600 available: ${JSON.stringify(over)}`)
+  const ok = await app('cashout-request', { ...base_, amount: '600' })
+  expect(ok.status === 200, `cash code K600: ${JSON.stringify(ok)}`)
   expect((await send('reverse', { networkReference: hold.networkReference })).body.reversed === true, 'hold not released')
 })
 await check('a message signed with the wrong key, tampered with, or too old is refused', async () => {
