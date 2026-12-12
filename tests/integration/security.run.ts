@@ -2316,6 +2316,8 @@ await check('the general ledger cut-over runs once only', async () => {
     assert.equal(await balance(smdAcc.id as number), before + 100)
     await denied(money.createAdjustment(payload, ops1S, { accountId: smdAcc.id, kind: 'reversal', direction: 'debit', amountKwacha: 1, reason: 'No reference' }))
     await denied(money.createAdjustment(payload, ops1S, { accountId: smdAcc.id, kind: 'adjustment', amountKwacha: 1, reason: 'No direction' }))
+    // A long reference is refused whole, never shortened onto a different posting.
+    await denied(money.createAdjustment(payload, ops1S, { accountId: smdAcc.id, kind: 'reversal', direction: 'credit', amountKwacha: 1, reason: 'Long ref', relatedReference: `DEP-${'x'.repeat(130)}` }))
   })
   await check('loan payout and its loan record commit together; a failed payout leaves the loan approved and the balance alone', async () => {
     const l = await payload.create({ collection: 'loan-applications', overrideAccess: true, data: { reference: `SMDP-${run}`, owner: smd.id, account: smdAcc.id, amount: 5_000, termMonths: 6, purpose: 'business', employment: 'Shop', monthlyIncome: 500_000 } as never })
