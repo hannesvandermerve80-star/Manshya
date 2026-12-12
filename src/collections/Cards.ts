@@ -1,4 +1,5 @@
 import { APIError, type CollectionConfig } from 'payload'
+import { sql } from '@payloadcms/db-sqlite'
 import { getCardProcessor } from '../lib/card-processor'
 import { hasRole, noField, ownerOrStaff } from './banking-access'
 
@@ -15,14 +16,26 @@ export const Cards: CollectionConfig = {
       // The processor token is what card payments are authorised against: once set it can never move to another card
       // (or be changed), and no two cards may share it. Applies to every writer, staff or code.
       if (data.processorRef !== undefined) {
-        const next = typeof data.processorRef === 'string' ? data.processorRef.trim() : data.processorRef
+        const next = typeof data.processorRef === 'string' && data.processorRef.trim() ? data.processorRef.trim() : null
+        data.processorRef = next
         const updating = operation === 'update' && originalDoc?.id !== undefined
         const was = updating ? (originalDoc?.processorRef ?? null) : null
         if (was && next !== was) throw new APIError('The card processor reference cannot be changed once set. Cancel this card and issue a new one.', 400)
         if (!was && next) {
           const taken = await req.payload.count({ collection: 'cards', req, overrideAccess: true, where: { and: [{ processorRef: { equals: next } }, ...(updating ? [{ id: { not_equals: originalDoc!.id } }] : [])] } })
           if (taken.totalDocs) throw new APIError('Another card already has this processor reference.', 409)
-          data.processorRef = next
+          // First assignment on an existing card: claim it atomically, so a concurrent save based on the same stale
+          // read cannot replace it (the unique index stops two cards sharing one token).
+          if (updating) {
+            const db = req.payload.db as unknown as { drizzle: { run: (q: unknown) => Promise<{ rowsAffected?: number }> } }
+            try {
+              const res = await db.drizzle.run(sql`UPDATE cards SET processor_ref = ${next} WHERE id = ${originalDoc!.id} AND (processor_ref IS NULL OR processor_ref = '')`)
+              if (!res.rowsAffected) throw new APIError('This card was given a processor reference meanwhile. Reload it.', 409)
+            } catch (error) {
+              if (error instanceof APIError) throw error
+              throw new APIError('Another card already has this processor reference.', 409)
+            }
+          }
         }
       }
       if (operation !== 'update' || !originalDoc || req.user?.collection !== 'admins') return data
@@ -38,7 +51,7 @@ export const Cards: CollectionConfig = {
     { name: 'account', type: 'relationship', relationTo: 'accounts', required: true, access: { create: noField, update: noField } },
     { name: 'status', type: 'select', defaultValue: 'requested', options: ['requested', 'issued', 'active', 'blocked', 'lost', 'cancelled'], admin: { position: 'sidebar' } },
     { name: 'network', type: 'select', defaultValue: 'visa', options: [{ label: 'Visa', value: 'visa' }, { label: 'Mastercard', value: 'mastercard' }], access: { create: noField, update: noField }, admin: { position: 'sidebar', description: 'Chosen by the customer when they requested the card.' } },
-    { name: 'processorRef', type: 'text', maxLength: 80, admin: { description: 'The card processor\'s reference for this card. Never enter a full card number, CVV or PIN.' } },
+    { name: 'processorRef', type: 'text', maxLength: 80, unique: true, index: true, admin: { description: 'The card processor\'s reference for this card. Never enter a full card number, CVV or PIN.' } },
     { name: 'last4', type: 'text', minLength: 4, maxLength: 4, admin: { description: 'Last 4 digits of the issued card.' } },
     { name: 'expiry', type: 'text', maxLength: 5, admin: { description: 'MM/YY' } },
     { name: 'onlineEnabled', type: 'checkbox', defaultValue: true, access: { create: noField, update: noField } },

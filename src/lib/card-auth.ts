@@ -70,7 +70,11 @@ export async function authorizeCardPayment(payload: Payload, input: AuthorizeInp
     // reusing the reference is refused: it must not borrow another message's approval.
     const existing = await findTx(payload, req, input.networkReference)
     if (existing) {
-      const same = existing.kind === 'purchase' && existing.amount === input.amount && String(idOf(existing.card) ?? '') === String(card?.id ?? '')
+      // Same card (an unknown-card decline has none, and replays even if the token was bound since), amount, currency,
+      // channel and merchant. Anything else reusing the reference is a different message.
+      const sameCard = existing.card ? String(idOf(existing.card)) === String(card?.id ?? '') : existing.declineReason === 'unknown_card'
+      const same = existing.kind === 'purchase' && sameCard && existing.amount === input.amount && existing.currency === input.currency
+        && existing.channel === input.channel && existing.merchantCountry === input.merchant.country && existing.merchantName === input.merchant.name.trim().slice(0, 120)
       if (!same) throw new APIError('This network reference was already used for a different message.', 409)
       return outcome(existing)
     }

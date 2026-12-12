@@ -1110,6 +1110,38 @@ await check('the general ledger cut-over runs once only', async () => {
     assert.equal(await heldAmount(payload, undefined, da.id), 0)
     await reverseCardAuthorization(payload, { networkReference })
   })
+  await check('token assignment is trimmed, atomic and unique even when two saves race; reused references must match every detail', async () => {
+    const blankA = await payload.create({ collection: 'cards', overrideAccess: true, data: { reference: `CRDA${run}`, owner: dave.id, account: da.id, status: 'requested' } as never })
+    const blankB = await payload.create({ collection: 'cards', overrideAccess: true, data: { reference: `CRDB${run}`, owner: dave.id, account: da.id, status: 'requested' } as never })
+    // Padded: stored trimmed, and saving the same padded value again is accepted (it is the same token).
+    await payload.update({ collection: 'cards', id: blankA.id, overrideAccess: true, data: { processorRef: `  tok_pad_${run}  ` } as never })
+    assert.equal((await payload.findByID({ collection: 'cards', id: blankA.id, overrideAccess: true })).processorRef, `tok_pad_${run}`)
+    await payload.update({ collection: 'cards', id: blankA.id, overrideAccess: true, data: { processorRef: ` tok_pad_${run} ` } as never })
+    // Two saves give one card different tokens at once: exactly one wins, and it is the one stored.
+    const two = await Promise.allSettled([`tok_r1_${run}`, `tok_r2_${run}`].map(t => payload.update({ collection: 'cards', id: blankB.id, overrideAccess: true, data: { processorRef: t } as never })))
+    assert.equal(two.filter(r => r.status === 'fulfilled').length, 1)
+    const winner = (two.find(r => r.status === 'fulfilled') as PromiseFulfilledResult<{ processorRef?: string | null }>).value.processorRef
+    assert.equal((await payload.findByID({ collection: 'cards', id: blankB.id, overrideAccess: true })).processorRef, winner)
+    // Two cards given the same token at once: at most one keeps it.
+    const c1 = await payload.create({ collection: 'cards', overrideAccess: true, data: { reference: `CRDC${run}`, owner: dave.id, account: da.id, status: 'requested' } as never })
+    const c2 = await payload.create({ collection: 'cards', overrideAccess: true, data: { reference: `CRDD${run}`, owner: dave.id, account: da.id, status: 'requested' } as never })
+    await Promise.allSettled([c1, c2].map(c => payload.update({ collection: 'cards', id: c.id, overrideAccess: true, data: { processorRef: `tok_same_${run}` } as never })))
+    assert.equal((await payload.count({ collection: 'cards', overrideAccess: true, where: { processorRef: { equals: `tok_same_${run}` } } })).totalDocs, 1)
+    // A reused reference that differs in currency, channel or merchant is a different message.
+    const msg = { networkReference: ref(), cardToken: card.processorRef!, amount: 1_200, currency: 'ZMW', merchant: { name: 'Exact', country: 'ZM' }, channel: 'pos' as const, adapter: 'test' }
+    assert.equal((await authorizeCardPayment(payload, msg)).approved, true)
+    assert.deepEqual(await authorizeCardPayment(payload, msg), await authorizeCardPayment(payload, msg))
+    for (const change of [{ currency: 'USD' }, { channel: 'online' as const }, { merchant: { name: 'Exact', country: 'GB' } }, { merchant: { name: 'Other', country: 'ZM' } }]) {
+      await assert.rejects(authorizeCardPayment(payload, { ...msg, ...change }), /already used for a different message/)
+    }
+    await reverseCardAuthorization(payload, { networkReference: msg.networkReference })
+    // An unknown-card decline replays as the same decline even after the token is bound to a card.
+    const unknown = { ...msg, networkReference: ref(), cardToken: `tok_later_${run}` }
+    assert.equal((await authorizeCardPayment(payload, unknown)).code, 'unknown_card')
+    const late = await payload.create({ collection: 'cards', overrideAccess: true, data: { reference: `CRDL${run}`, owner: dave.id, account: da.id, status: 'active', processorRef: `tok_later_${run}` } as never })
+    assert.equal((await authorizeCardPayment(payload, unknown)).code, 'unknown_card')
+    assert.ok(late.id)
+  })
   await check('card purchases and refunds cannot be reversed by staff adjustment (no double credit around the refund cap)', async () => {
     const r = await auth(3_000)
     const c = await captureCardPayment(payload, { networkReference: r.networkReference, amount: 3_000 })
