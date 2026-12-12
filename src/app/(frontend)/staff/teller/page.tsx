@@ -20,12 +20,12 @@ export default async function TellerPage() {
     return <main className="mx-auto max-w-3xl px-5 py-20"><h1 className="text-3xl font-semibold">Teller</h1><p className="mt-4 text-[var(--muted)]">Sign in to the <a className="underline" href="/admin">admin panel</a> with a teller, operations or super-admin account, then open this page again.</p></main>
   }
   const mine = role === 'teller' || role === 'super-admin'
-    ? (await payload.find({ collection: 'teller-drawers', overrideAccess: true, depth: 0, limit: 1, where: { and: [{ teller: { equals: user!.id } }, { status: { in: ['open', 'closing'] } }] } })).docs[0]
+    ? (await payload.find({ collection: 'teller-drawers', user, overrideAccess: false, depth: 0, limit: 1, where: { and: [{ teller: { equals: user!.id } }, { status: { in: ['open', 'closing'] } }] } })).docs[0]
     : undefined
-  const recent = mine ? (await payload.find({ collection: 'teller-transactions', overrideAccess: true, depth: 0, limit: 20, sort: '-createdAt', where: { drawer: { equals: mine.id } } })).docs : []
+  const recent = mine ? (await payload.find({ collection: 'teller-transactions', user, overrideAccess: false, depth: 0, limit: 20, sort: '-createdAt', where: { drawer: { equals: mine.id } } })).docs : []
   const supervisor = role === 'operations' || role === 'super-admin'
-  const waiting = supervisor ? (await payload.find({ collection: 'teller-transactions', overrideAccess: true, depth: 1, limit: 50, sort: 'createdAt', where: { status: { equals: 'pending-approval' } } })).docs : []
-  const closing = supervisor ? (await payload.find({ collection: 'teller-drawers', overrideAccess: true, depth: 1, limit: 50, where: { status: { equals: 'closing' } } })).docs : []
+  const waiting = supervisor ? (await payload.find({ collection: 'teller-transactions', user, overrideAccess: false, depth: 1, limit: 50, sort: 'createdAt', where: { status: { equals: 'pending-approval' } } })).docs : []
+  const closing = supervisor ? (await payload.find({ collection: 'teller-drawers', user, overrideAccess: false, depth: 1, limit: 50, where: { status: { equals: 'closing' } } })).docs : []
   const label = (k: string) => kinds.find(([v]) => v === k)?.[1] ?? k
   const name = (a: unknown) => (a && typeof a === 'object' ? (a as { email?: string }).email : String(a))
   return <main className="mx-auto max-w-5xl px-5 py-14">

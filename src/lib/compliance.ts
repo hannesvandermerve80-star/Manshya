@@ -65,6 +65,9 @@ export async function outflowRefusal(payload: Payload, req: Partial<PayloadReque
     setImmediate(() => { void import('./ledger').then(({ inLedgerTransaction }) => inLedgerTransaction(payload, undefined, tx => screenCustomer(payload, tx, ownerId))).catch(error => console.error('[screening] recording a live match failed:', error instanceof Error ? error.message : error)) })
     return { code: 'compliance_review', message: 'Payments out of your account are on hold while we complete a routine compliance check. Please contact us.' }
   }
+  // A match may have been opened by another screening since the first look: check again before allowing.
+  const again = await payload.count({ collection: 'screening-hits', req: req as PayloadRequest, overrideAccess: true, where: { and: [{ user: { equals: ownerId } }, { status: { in: ['open', 'confirmed'] } }] } })
+  if (again.totalDocs > 0) return { code: 'compliance_review', message: 'Payments out of your account are on hold while we complete a routine compliance check. Please contact us.' }
   const level = (kycLevels as readonly string[]).includes(String(user.kycLevel)) ? user.kycLevel as KycLevel : 'basic'
   const limit = kycLimits(level)
   if (amount > limit.perTransaction) return { code: 'kyc_per_transaction', message: `This is more than your verification level allows in one payment (K${(limit.perTransaction / 100).toLocaleString('en-ZM')}). Contact us to upgrade your verification.` }
@@ -84,13 +87,13 @@ export async function requireOutflowAllowed(payload: Payload, req: Partial<Paylo
  * Several outflows today, each at least 80% of the large-amount threshold but below it, look like splitting a large
  * payment to stay under monitoring. Returns true when this outflow makes the third such one today.
  */
-export async function looksLikeStructuring(payload: Payload, req: Partial<PayloadRequest> | undefined, ownerId: number | string, amount: number, largeAmount: number) {
+export async function looksLikeStructuring(payload: Payload, req: Partial<PayloadRequest> | undefined, ownerId: number | string, amount: number, largeAmount: number, excludeHoldId?: number | string) {
   const low = Math.ceil(largeAmount * 0.8)
   if (amount < low || amount >= largeAmount) return false
   const res = await payload.count({ collection: 'transactions', req: req as PayloadRequest, overrideAccess: true,
     where: { and: [{ owner: { equals: ownerId } }, { direction: { equals: 'debit' } }, { type: { in: [...outflowTypes] } }, { amount: { greater_than_equal: low } }, { amount: { less_than: largeAmount } }, { createdAt: { greater_than_equal: startOfLusakaDay() } }] } })
   const held = await payload.count({ collection: 'holds', req: req as PayloadRequest, overrideAccess: true,
-    where: { and: [{ owner: { equals: ownerId } }, { status: { equals: 'active' } }, { amount: { greater_than_equal: low } }, { amount: { less_than: largeAmount } }, { createdAt: { greater_than_equal: startOfLusakaDay() } }] } })
+    where: { and: [{ owner: { equals: ownerId } }, { status: { equals: 'active' } }, { amount: { greater_than_equal: low } }, { amount: { less_than: largeAmount } }, { createdAt: { greater_than_equal: startOfLusakaDay() } }, ...(excludeHoldId !== undefined ? [{ id: { not_equals: excludeHoldId } }] : [])] } })
   return res.totalDocs + held.totalDocs + 1 >= 3
 }
 

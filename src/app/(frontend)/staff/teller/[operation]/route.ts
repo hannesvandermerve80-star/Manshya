@@ -28,9 +28,11 @@ export async function POST(request: Request, context: { params: Promise<{ operat
       return json({ ok: true, reference: tx.reference, status: tx.status })
     }
     if (operation === 'close') {
-      const counted = parseKwacha(body.countedCash)
-      if (counted === null && String(body.countedCash).trim() !== '0') return json({ error: 'Enter the cash you counted.' }, 400)
-      return json({ ok: true, drawer: await requestDrawerClose(payload, staff, { countedCash: counted ?? 0 }) })
+      // A count may be zero (an empty drawer), written as 0, 0.0 or 0.00; anything else must be a valid amount.
+      const raw = typeof body.countedCash === 'number' ? String(body.countedCash) : String(body.countedCash ?? '').trim()
+      const counted = /^0+(\.0{1,2})?$/.test(raw) ? 0 : parseKwacha(raw)
+      if (counted === null) return json({ error: 'Enter the cash you counted.' }, 400)
+      return json({ ok: true, drawer: await requestDrawerClose(payload, staff, { countedCash: counted }) })
     }
     const decision = body.decision === 'approve' ? 'approve' : body.decision === 'reject' ? 'reject' : null
     if (!decision) return json({ error: 'Approve or reject.' }, 400)

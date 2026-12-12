@@ -1,9 +1,7 @@
 import type { CollectionConfig } from 'payload'
-import { hasRoleField, noField } from './banking-access'
+import { noField } from './banking-access'
 import { APIError } from 'payload'
-import { kycLevels, logCompliance, screenCustomer } from '../lib/compliance'
-import { conditionalUpdate } from '../lib/gl'
-import { inLedgerTransaction } from '../lib/ledger'
+import { kycLevels, screenCustomer } from '../lib/compliance'
 
 export const Users: CollectionConfig = {
   slug: 'users',
@@ -20,17 +18,13 @@ export const Users: CollectionConfig = {
   },
   hooks: {
     beforeChange: [async ({ data, originalDoc, operation, req }) => {
-      if (operation === 'update' && originalDoc && data.kycLevel !== undefined && data.kycLevel !== originalDoc.kycLevel) {
-        if (!(kycLevels as readonly string[]).includes(String(data.kycLevel))) throw new APIError('Choose a KYC level.', 400)
-        data.kycReviewedBy = req.user?.collection === 'admins' ? req.user.id : null
-        data.kycReviewedAt = new Date().toISOString()
-        // The new level and its audit event commit together, claimed against the level that was read: a change is
-        // never in force without its log entry, and two changes from the same stale read cannot both apply.
-        await inLedgerTransaction(req.payload, undefined, async tx => {
-          if (!(await conditionalUpdate(req.payload, tx, 'users', originalDoc.id, ['kyc_level', originalDoc.kycLevel ?? null], { kyc_level: data.kycLevel, kyc_reviewed_by_id: data.kycReviewedBy ?? null, kyc_reviewed_at: data.kycReviewedAt }))) throw new APIError('This customer\'s KYC level was changed meanwhile. Reload it.', 409)
-          await logCompliance(req.payload, tx, { kind: 'kyc-level', user: originalDoc.id, staff: data.kycReviewedBy, detail: `KYC level ${originalDoc.kycLevel ?? 'unset'} -> ${data.kycLevel}` })
-        })
-      }
+      // KYC levels change only through setKycLevel (src/lib/staff-decisions.ts), which commits the level with its
+      // audit event. Any other save keeps the level currently stored, read fresh, so an edit made from a stale screen
+      // cannot restore an old level.
+      if (operation !== 'update' || !originalDoc || req.context?.staffDecision === true) return data
+      if (data.kycLevel !== undefined && data.kycLevel !== originalDoc.kycLevel) throw new APIError('Change the KYC level on the staff queue (/staff/queue).', 403)
+      const fresh = await req.payload.findByID({ collection: 'users', id: originalDoc.id, req, depth: 0, overrideAccess: true, select: { kycLevel: true, kycReviewedBy: true, kycReviewedAt: true } })
+      data.kycLevel = fresh.kycLevel; data.kycReviewedBy = fresh.kycReviewedBy; data.kycReviewedAt = fresh.kycReviewedAt
       return data
     }],
     afterChange: [async ({ doc, previousDoc, operation, req }) => {
@@ -42,7 +36,7 @@ export const Users: CollectionConfig = {
     }],
   },
   fields: [
-    { name: 'kycLevel', type: 'select', defaultValue: 'standard', options: kycLevels.map(v => ({ label: v[0].toUpperCase() + v.slice(1), value: v })), access: { create: noField, update: hasRoleField('compliance') }, admin: { position: 'sidebar', description: 'Verification level: sets the customer\'s per-payment and daily outflow limits. Compliance only.' } },
+    { name: 'kycLevel', type: 'select', defaultValue: 'standard', options: kycLevels.map(v => ({ label: v[0].toUpperCase() + v.slice(1), value: v })), access: { create: noField, update: noField }, admin: { position: 'sidebar', description: 'Verification level: sets the customer\'s per-payment and daily outflow limits. Changed by compliance on the staff queue.' } },
     { name: 'kycReviewedBy', type: 'relationship', relationTo: 'admins', access: { create: noField, update: noField }, admin: { readOnly: true, position: 'sidebar' } },
     { name: 'kycReviewedAt', type: 'date', access: { create: noField, update: noField }, admin: { readOnly: true, position: 'sidebar' } },
     { name: 'name', type: 'text', required: true, maxLength: 100 },

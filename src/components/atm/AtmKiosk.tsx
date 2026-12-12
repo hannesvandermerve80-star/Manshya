@@ -135,8 +135,9 @@ export default function AtmKiosk() {
     return () => { stop = true; clearInterval(poll) }
   }, [screen, key, touch])
 
-  // Fresh balance when the customer reaches the menu.
-  useEffect(() => { if (screen === 'menu' && session) void run<{ balance: number }>('balance').then(r => setBal(r.balance)).catch(() => undefined) }, [screen, session, run])
+  // Fresh available balance (funds reserved for card payments, withdrawal requests and bill payments excluded) when the
+  // customer reaches the menu, which is where it is shown; the server refuses to pay out reserved funds.
+  useEffect(() => { if (screen === 'menu' && session) void run<{ balance: number; available?: number }>('balance').then(r => setBal(r.available ?? r.balance)).catch(() => undefined) }, [screen, session, run])
 
   // Inactivity: warn after 45 seconds, end the session at 60.
   const inSession = !!session && !['welcome', 'pair', 'booting', 'down', 'bye', 'working', 'take'].includes(screen)

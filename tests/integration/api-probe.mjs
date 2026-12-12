@@ -173,6 +173,17 @@ await check('the teller page shows nothing to an anonymous visitor, and teller a
   }
 })
 
+await check('the staff queue shows nothing to an anonymous visitor, and staff decisions are refused', async () => {
+  const page = await call('/staff/queue')
+  expect(page.status === 200 && /Sign in to the/.test(page.text), `expected the sign-in message, got ${page.status}`)
+  expect(!/Withdrawal requests|Possible sanctions matches|Change a KYC level/.test(page.text), 'queue content shown to an anonymous visitor')
+  for (const op of ['request', 'match', 'kyc']) {
+    const r = await call(`/staff/queue/${op}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ collection: 'withdrawal-requests', id: '1', decision: 'approve', email: 'x@test.local', level: 'enhanced', note: 'probe probe probe' }) })
+    expect(r.status === 401 || r.status === 403, `POST /staff/queue/${op}: expected 401 or 403, got ${r.status}`)
+    expect(!r.body || r.body.ok !== true, `POST /staff/queue/${op} succeeded anonymously`)
+  }
+})
+
 // Without an origin the cross-site request check must refuse it first.
 await check('POST /banking/transfer without an origin is refused by the origin check', async () => {
   const r = await call('/banking/transfer', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
