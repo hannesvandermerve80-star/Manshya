@@ -117,17 +117,45 @@ import json, os
 cur = json.loads(os.environ["CURRENT"])
 enabled = lambda k: bool((cur.get(k) or {}).get("enabled", False))
 reviews = cur.get("required_pull_request_reviews") or {}
+# Existing required checks keep their provider binding (app_id); the loop's checks are added without one.
+existing = {}
+for c in (cur.get("required_status_checks") or {}).get("checks") or []:
+  existing[c["context"]] = c.get("app_id")
+checks = []
+for ctx in os.environ["CHECKS"].splitlines():
+  if not ctx: continue
+  app = existing.get(ctx)
+  checks.append({"context": ctx, "app_id": app} if app is not None else {"context": ctx})
+# Existing push restrictions (organisation repositories) are kept, not cleared.
+r = cur.get("restrictions")
+restrictions = None if not r else {
+  "users": [u["login"] for u in r.get("users") or []],
+  "teams": [t["slug"] for t in r.get("teams") or []],
+  "apps": [a["slug"] for a in r.get("apps") or []],
+}
+def names(d):
+  return None if not d else {
+    "users": [u["login"] for u in d.get("users") or []],
+    "teams": [t["slug"] for t in d.get("teams") or []],
+    "apps": [a["slug"] for a in d.get("apps") or []],
+  }
+review_rules = {
+  "required_approving_review_count": int(os.environ["REVIEWS"]),
+  "dismiss_stale_reviews": True,
+  "require_code_owner_reviews": bool(reviews.get("require_code_owner_reviews", False)),
+  "require_last_push_approval": bool(reviews.get("require_last_push_approval", False)),
+}
+for key in ("dismissal_restrictions", "bypass_pull_request_allowances"):
+  if names(reviews.get(key)): review_rules[key] = names(reviews.get(key))
 print(json.dumps({
-  "required_status_checks": {"strict": True, "checks": [{"context": c} for c in os.environ["CHECKS"].splitlines() if c]},
+  "required_status_checks": {"strict": True, "checks": checks},
   # Keep anything stricter that is already set.
   "enforce_admins": enabled("enforce_admins"),
-  "required_pull_request_reviews": {
-    "required_approving_review_count": int(os.environ["REVIEWS"]),
-    "dismiss_stale_reviews": True,
-    "require_code_owner_reviews": bool(reviews.get("require_code_owner_reviews", False)),
-    "require_last_push_approval": bool(reviews.get("require_last_push_approval", False)),
-  },
-  "restrictions": None,
+  "required_pull_request_reviews": review_rules,
+  "restrictions": restrictions,
+  "lock_branch": enabled("lock_branch"),
+  "block_creations": enabled("block_creations"),
+  "allow_fork_syncing": enabled("allow_fork_syncing"),
   "required_linear_history": enabled("required_linear_history"),
   "required_conversation_resolution": enabled("required_conversation_resolution"),
   "allow_force_pushes": False,
@@ -152,7 +180,14 @@ if [[ "$protected" == true ]]; then
   gh variable set AUTO_MERGE_ENABLED --repo "$REPO" --body true > /dev/null
   ok "Automatic merging is on (repository variable AUTO_MERGE_ENABLED=true). Set it to false to switch it off at any time."
 else
-  stored=$(gh variable get AUTO_MERGE_ENABLED --repo "$REPO" 2>/dev/null || echo unset)
+  # Only a confirmed missing variable counts as unset; any other failed read stops, so "off" is never reported wrongly.
+  if stored=$(gh variable get AUTO_MERGE_ENABLED --repo "$REPO" 2> "$errfile"); then
+    :
+  elif grep -qiE 'not found|404' "$errfile"; then
+    stored="unset"
+  else
+    fail "Could not read AUTO_MERGE_ENABLED, so its state is unknown. Check it under Settings > Secrets and variables > Actions > Variables."
+  fi
   if [[ "$stored" == true ]]; then
     todo "Automatic merging is still ON from an earlier setup (AUTO_MERGE_ENABLED=true); its other gates still apply."
     if ask "Switch automatic merging off?"; then

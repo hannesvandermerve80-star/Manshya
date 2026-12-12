@@ -67,7 +67,23 @@ jobs:
             // Count only active test code: block comments and whole-line // comments are removed first, so a test that
             // is commented out no longer counts. A file that does not exist counts 0; any other read failure is
             // "unknown" (null) and holds the merge.
-            const active = src => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+            // Blank out comments and string contents with a small scanner, so commented-out tests and text inside test
+            // titles or fixtures (for example 'parses skip: flag') are not counted. A static guard, not a parser.
+            const active = src => {
+              let out = '', i = 0
+              while (i < src.length) {
+                const c = src[i], d = src[i + 1]
+                if (c === '/' && d === '/') { while (i < src.length && src[i] !== '\n') i++; continue }
+                if (c === '/' && d === '*') { const e = src.indexOf('*/', i + 2); i = e < 0 ? src.length : e + 2; out += ' '; continue }
+                if (c === "'" || c === '"' || c === '`') {
+                  i++
+                  while (i < src.length && src[i] !== c) { if (src[i] === '\\') i++; else if (c !== '`' && src[i] === '\n') break; i++ }
+                  i++; out += c + c; continue
+                }
+                out += c; i++
+              }
+              return out
+            }
             const countIn = async (path, ref, re) => {
               try {
                 const f = (await github.rest.repos.getContent({ owner, repo, path, ref })).data
