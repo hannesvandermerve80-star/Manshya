@@ -170,6 +170,11 @@ export async function trialBalance(payload: Payload, req?: Partial<PayloadReques
 export type Reconciliation = { ok: boolean; checks: { name: string; expected: number; actual: number; ok: boolean; unit?: 'count' }[] }
 
 /** Proves the ledgers agree: per product, customer balances equal the deposit liability; clearing nets to zero; the trial balance balances. */
+/**
+ * The reconciliation checks. Each check compares two reads, so for a consistent answer call this inside one snapshot:
+ * `ledgerReport()` in ledger.ts does that under the ledger lock, and the staff ledger page uses it. Called on its own
+ * (tests, start-up), a posting committing between reads can show a momentary difference.
+ */
 export async function reconcile(payload: Payload, req?: Partial<PayloadRequest>): Promise<Reconciliation> {
   const tb = await trialBalance(payload, req)
   const glBal = (code: GlCode) => tb.rows.find(r => r.code === code)?.balance ?? 0

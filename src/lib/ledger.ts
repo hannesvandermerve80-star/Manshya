@@ -99,7 +99,18 @@ export type CassetteChange = {
  * Apply a cassette change. Call only inside a ledger transaction: the notes and the money move together or not at
  * all, so the ATM cash account always equals the notes in the cassettes. Refuses to take notes the machine lacks.
  */
+let atmCashOnLedger = false
+/** Tests only: forget that the ATM cash opening was seen. */
+export const resetAtmCashOnLedgerForTests = () => { atmCashOnLedger = false }
+/** ATM cash must be on the ledger (the one-time opening committed) before any cassette can change. */
+async function requireAtmCashOnLedger(payload: Payload, req: Partial<PayloadRequest>) {
+  if (atmCashOnLedger) return
+  const n = await payload.count({ collection: 'journal-entries', req: req as PayloadRequest, overrideAccess: true, where: { reference: { equals: 'ATM-CASH-CUTOVER' } } })
+  if (!n.totalDocs) throw new APIError('ATM cash is not on the ledger yet (the ATM cash opening has not run). ATM cash services are paused: restart the service and check the ledger page.', 503)
+  atmCashOnLedger = true
+}
 export async function applyCassette(payload: Payload, req: Partial<PayloadRequest>, change: CassetteChange) {
+  await requireAtmCashOnLedger(payload, req)
   const atm = await payload.findByID({ collection: 'atms', id: change.atmId, req, depth: 0, overrideAccess: true })
   // Re-checked inside the posting's transaction: a cash event needs maintenance and runs under the same lock, so a
   // customer operation and a count can never interleave.
@@ -269,6 +280,9 @@ export async function postAdjustment(payload: Payload, req: Partial<PayloadReque
     if (atmTx && atmNet === 0 && input.kind === 'reversal' && await postingMovedAtmCash(payload, request, input.relatedReference!)) {
       throw new APIError(`An ATM transaction can only be reversed in full, in the opposite direction: ${formatMoney(atmTx.amount ?? 0)}.`, 409)
     }
+    // A staff adjustment never puts notes back into an ATM's records: nobody can confirm they are physically there.
+    // Credit the customer against suspense instead, and book any cash found through a count (approved by a second person).
+    if (atmNet > 0 && !cassette) throw new APIError('This would add notes to an ATM. Credit the customer with an adjustment to suspense instead, and record any cash found with an ATM cash count.', 409)
     if (atmNet !== 0 && !cassette) {
       if (!atmTx) throw new APIError('This reverses cash at an ATM. Reverse the full amount of the original ATM transaction, quoting its reference.', 409)
       if (!viaCorrection && (atmTx.status === 'authorized' || atmTx.status === 'unconfirmed')) throw new APIError('This ATM payout is not settled yet. Record whether the cash was paid on the ATM transaction instead.', 409)
@@ -540,6 +554,7 @@ export async function decideAtmCashEvent(payload: Payload, req: Partial<PayloadR
     if (input.decision === 'rejected') return save(decided)
 
     const atmId = typeof event.atm === 'object' && event.atm ? event.atm.id : event.atm
+    await requireAtmCashOnLedger(payload, r)
     const atm = await payload.findByID({ collection: 'atms', id: atmId, req: r, depth: 0, overrideAccess: true })
     if (atm.status !== 'maintenance') throw new APIError('Put the ATM in maintenance before loading, unloading or counting its cash.', 409)
     const kind = event.kind as AtmCashKind

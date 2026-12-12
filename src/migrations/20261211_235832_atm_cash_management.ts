@@ -126,6 +126,10 @@ export async function down({ db, payload, req }: MigrateDownArgs): Promise<void>
   // unless the installation has none.
   const rows = await db.all<{ n: number }>(sql`SELECT COUNT(*) AS n FROM \`atm_cash_events\`;`)
   if (Number(rows[0]?.n ?? 0) > 0) throw new Error(`Refusing to roll back: ${rows[0].n} ATM cash event(s) would be lost. Export and archive them with their journal references first.`)
+  // Once the ATM cash release has started on this database, cassettes and 1020 move together. An earlier release
+  // would move cassettes alone, and the kept opening marker would stop a later upgrade from re-establishing that.
+  const opened = await db.all<{ n: number }>(sql`SELECT COUNT(*) AS n FROM \`journal_entries\` WHERE \`reference\` = 'ATM-CASH-CUTOVER';`)
+  if (Number(opened[0]?.n ?? 0) > 0) throw new Error('Refusing to roll back: ATM cash is already on the general ledger (ATM-CASH-CUTOVER). An earlier release would let cassette notes drift from account 1020. Roll forward with a fix instead.')
   // First remove the locked-documents link to atm_cash_events (rebuild that table without the column), so the drops
   // below cannot hit a foreign key. The pragma is not relied on: SQLite ignores it inside a transaction.
   await db.run(sql`PRAGMA foreign_keys=OFF;`)

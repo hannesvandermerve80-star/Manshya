@@ -776,7 +776,7 @@ await check('the general ledger cut-over runs once only', async () => {
   await check('cash in ATMs never changes without the notes: a posting to 1020 with no cassette change is refused', async () => {
     const before = await balance(a.id as number)
     await assert.rejects(postWithdrawal(payload, undefined, { accountId: a.id, amount: 2_000, reference: `NC1-${run}`, payout: 'ATM T-1' }), /Cash in ATMs can only change together with the notes/)
-    await assert.rejects(postAdjustment(payload, undefined, { accountId: a.id, kind: 'reversal', direction: 'credit', amount: 2_000, reason: 'no notes', contra: '1020' }), /Cash in ATMs can only change together with the notes|This reverses cash at an ATM/)
+    await assert.rejects(postAdjustment(payload, undefined, { accountId: a.id, kind: 'reversal', direction: 'credit', amount: 2_000, reason: 'no notes', contra: '1020' }), /Cash in ATMs can only change together with the notes|This reverses cash at an ATM|This would add notes to an ATM/)
     await denied(postWithdrawal(payload, undefined, { accountId: a.id, amount: 2_000, reference: `NC2-${run}`, payout: 'ATM T-1', cassette: { atmId: atm.id, notes: { 50: 1 }, direction: 'remove' } }))
     await denied(postWithdrawal(payload, undefined, { accountId: a.id, amount: 2_000, reference: `NC3-${run}`, payout: 'cash', cassette: { atmId: atm.id, notes: { 20: 1 }, direction: 'remove' } }))
     assert.equal(await balance(a.id as number), before)
@@ -845,24 +845,61 @@ await check('the general ledger cut-over runs once only', async () => {
     await postAdjustment(payload, undefined, { accountId: a.id, kind: 'reversal', direction: 'debit', amount: 10_000, reason: 'deposit reversed', relatedReference: d.reference })
     assert.deepEqual(await cassetteOf(atm.id), c0); assert.equal(await balance(a.id as number), before)
     await denied(postAdjustment(payload, undefined, { accountId: a.id, kind: 'reversal', direction: 'debit', amount: 10_000, reason: 'again', relatedReference: d.reference }))
-    // Correcting that correction: reversing the reversal (quoting its reference) puts the deposit and its notes back, once.
+    // Correcting that correction would put the notes back into the ATM's records on one person's say: refused. The
+    // customer is credited against suspense instead, and any cash physically found is booked by an approved count.
     const undo = (await payload.find({ collection: 'transactions', overrideAccess: true, limit: 1, sort: '-createdAt', where: { and: [{ type: { equals: 'reversal' } }, { relatedReference: { equals: d.reference } }] } })).docs[0]
-    await postAdjustment(payload, undefined, { accountId: a.id, kind: 'reversal', direction: 'credit', amount: 10_000, reason: 'deposit reversed in error', relatedReference: undo.reference })
-    assert.deepEqual(await cassetteOf(atm.id), { ...c0, 50: c0[50] + 2 }); assert.equal(await balance(a.id as number), before + 10_000)
-    await denied(postAdjustment(payload, undefined, { accountId: a.id, kind: 'reversal', direction: 'credit', amount: 10_000, reason: 'twice', relatedReference: undo.reference }))
-    await denied(postAdjustment(payload, undefined, { accountId: a.id, kind: 'reversal', direction: 'credit', amount: 4_000, reason: 'partial', relatedReference: undo.reference }))
-    // Take the deposit back out with an ordinary withdrawal at the machine so the rest of this check starts from c0.
-    await postWithdrawal(payload, undefined, { accountId: a.id, amount: 10_000, reference: `ADW-${run}`, payout: 'ATM T-1', cassette: { atmId: atm.id, notes: { 50: 2 }, direction: 'remove' } })
+    await assert.rejects(postAdjustment(payload, undefined, { accountId: a.id, kind: 'reversal', direction: 'credit', amount: 10_000, reason: 'deposit reversed in error', relatedReference: undo.reference }), /This would add notes to an ATM/)
     assert.deepEqual(await cassetteOf(atm.id), c0); assert.equal(await balance(a.id as number), before)
+    await postAdjustment(payload, undefined, { accountId: a.id, kind: 'adjustment', direction: 'credit', amount: 10_000, reason: 'deposit reversed in error, credited to suspense', relatedReference: undo.reference })
+    assert.deepEqual(await cassetteOf(atm.id), c0); assert.equal(await balance(a.id as number), before + 10_000)
+    await postWithdrawal(payload, undefined, { accountId: a.id, amount: 10_000, reference: `ADW-${run}`, payout: 'cash' })
+    assert.equal(await balance(a.id as number), before)
     // An ATM payout still waiting to be settled cannot be reversed by adjustment: it is settled on the ATM transaction.
     const w = await postWithdrawal(payload, undefined, { accountId: a.id, amount: 2_000, reference: `AWU-${run}`, payout: 'ATM T-1', cassette: { atmId: atm.id, notes: { 20: 1 }, direction: 'remove' } })
     const wt = await payload.create({ collection: 'atm-transactions', overrideAccess: true, depth: 0, data: { reference: `AWT-${run}`, terminal: atm.id, type: 'withdrawal', status: 'unconfirmed', account: a.id, owner: alice.id, amount: 2_000, notes: { 20: 1 }, ledgerReference: w.reference } as never })
     await denied(postAdjustment(payload, undefined, { accountId: a.id, kind: 'reversal', direction: 'credit', amount: 2_000, reason: 'not paid', relatedReference: w.reference }))
     await payload.update({ collection: 'atm-transactions', id: wt.id, overrideAccess: true, data: { status: 'completed' } as never })
-    // Once settled as paid, a staff reversal (cash found not paid after all) puts the note back.
-    await postAdjustment(payload, undefined, { accountId: a.id, kind: 'reversal', direction: 'credit', amount: 2_000, reason: 'cash found in reject bin', relatedReference: w.reference })
-    assert.deepEqual(await cassetteOf(atm.id), c0); assert.equal(await balance(a.id as number), before)
+    // Once settled as paid, a staff reversal would add the note back on one person's say: refused (use a count).
+    await assert.rejects(postAdjustment(payload, undefined, { accountId: a.id, kind: 'reversal', direction: 'credit', amount: 2_000, reason: 'cash found in reject bin', relatedReference: w.reference }), /This would add notes to an ATM/)
+    assert.deepEqual(await cassetteOf(atm.id), { ...c0, 20: c0[20] - 1 }); assert.equal(await balance(a.id as number), before - 2_000)
     await payload.update({ collection: 'atms', id: atm.id, overrideAccess: true, data: { status: 'maintenance' } as never })
+    await cashEvent(atm.id, 'load', { notes20: 1 })
+    assert.deepEqual(await cassetteOf(atm.id), c0)
+    await recOk()
+  })
+  await check('an ATM deposit re-checks the machine is in service and writes its record in the same transaction', async () => {
+    const { postDeposit: dep } = await import('../../src/lib/ledger')
+    const before = await balance(a.id as number), c0 = await cassetteOf(atm.id), journals = (await allJournals()).length
+    const atMachine = (ref: string, then?: Parameters<typeof dep>[2]['then']) => dep(payload, undefined, { accountId: a.id, amount: 5_000, method: 'atm', externalReference: `${ref}-${run}`, cassette: { atmId: atm.id, notes: { 50: 1 }, direction: 'add', atMachine: true }, then })
+    await assert.rejects(atMachine('MD'), /This machine is out of service/)
+    await payload.update({ collection: 'atms', id: atm.id, overrideAccess: true, data: { status: 'online' } as never })
+    await assert.rejects(atMachine('MD2', async () => { throw new Error('record failed') }), /record failed/)
+    assert.equal(await balance(a.id as number), before); assert.deepEqual(await cassetteOf(atm.id), c0); assert.equal((await allJournals()).length, journals)
+    const ok = await atMachine('MD3', (posted, req) => payload.create({ collection: 'atm-transactions', req: req as never, overrideAccess: true, depth: 0, data: { reference: `MD3T-${run}`, terminal: atm.id, type: 'deposit', status: 'completed', account: a.id, owner: alice.id, amount: 5_000, notes: { 50: 1 }, ledgerReference: posted.reference } as never }))
+    const row = (await payload.find({ collection: 'atm-transactions', overrideAccess: true, where: { ledgerReference: { equals: ok.reference } } })).docs[0]
+    assert.equal(row?.status, 'completed'); assert.equal(await balance(a.id as number), before + 5_000); assert.deepEqual(await cassetteOf(atm.id), { ...c0, 50: c0[50] + 1 })
+    assert.equal((await allJournals()).length, journals + 1)
+    await payload.update({ collection: 'atms', id: atm.id, overrideAccess: true, data: { status: 'maintenance' } as never })
+    await recOk()
+  })
+  await check('without the ATM cash opening on the ledger, no cassette can change (ATM cash services pause)', async () => {
+    const { resetAtmCashOnLedgerForTests } = await import('../../src/lib/ledger')
+    const { sql } = await import('@payloadcms/db-sqlite')
+    const db = (payload.db as unknown as { drizzle: { run: (q: unknown) => Promise<unknown> } }).drizzle
+    const before = await balance(a.id as number), c0 = await cassetteOf(atm.id)
+    // Throwaway database only: hide the opening marker as if the opening had failed at start-up.
+    await db.run(sql`UPDATE journal_entries SET reference = 'HIDDEN-ATM-CASH-CUTOVER' WHERE reference = 'ATM-CASH-CUTOVER'`)
+    resetAtmCashOnLedgerForTests()
+    try {
+      const ev = await record(O1, 'load', { notes20: 1 })
+      await assert.rejects(decide(O2, ev.id, { status: 'approved' }), /ATM cash is not on the ledger yet/)
+      assert.equal((await payload.findByID({ collection: 'atm-cash-events', id: ev.id, overrideAccess: true })).status, 'pending')
+      await assert.rejects(postWithdrawal(payload, undefined, { accountId: a.id, amount: 2_000, reference: `NO-OPEN-${run}`, payout: 'ATM T-1', cassette: { atmId: atm.id, notes: { 20: 1 }, direction: 'remove' } }), /ATM cash is not on the ledger yet/)
+      assert.equal(await balance(a.id as number), before); assert.deepEqual(await cassetteOf(atm.id), c0)
+      await decide(O2, ev.id, { status: 'rejected', decisionNote: 'Opening missing' })
+    } finally {
+      await db.run(sql`UPDATE journal_entries SET reference = 'ATM-CASH-CUTOVER' WHERE reference = 'HIDDEN-ATM-CASH-CUTOVER'`)
+    }
     await recOk()
   })
   await check('the ATM cash cut-over runs once only', async () => {
