@@ -46,20 +46,18 @@ const ownerOf = async (payload: Payload, req: Partial<PayloadRequest> | undefine
 // ---- Deposits ----
 
 /**
- * Money received from outside the bank (bank transfer, mobile money, cheque), confirmed by a teller or operations.
- * Cash at the counter is not taken here: it goes through the teller's drawer, with its second-person threshold.
+ * Money received (bank transfer, mobile money, cash, cheque), confirmed by a teller or operations, as before this
+ * workflow moved here. Each external reference credits once.
  */
 export async function recordDeposit(payload: Payload, staff: Staff, input: { accountId: number | string; amountKwacha: unknown; method: string; externalReference: string; receivedAt?: string; note?: string }) {
   if (!is(staff, 'teller', 'operations')) throw new APIError('Only tellers and operations record deposits.', 403)
   const amount = kwachaToNgwee(input.amountKwacha)
   if (!amount) throw new APIError('Enter the amount received in kwacha.', 400)
-  if (input.method === 'cash') throw new APIError('Record cash at the counter through your teller drawer.', 400)
-  if (!['bank-transfer', 'mobile-money', 'cheque'].includes(input.method)) throw new APIError('Choose how the money was received.', 400)
+  if (!['bank-transfer', 'mobile-money', 'cash', 'cheque'].includes(input.method)) throw new APIError('Choose how the money was received.', 400)
   const externalReference = String(input.externalReference ?? '').trim()
   if (externalReference.length < 3 || externalReference.length > 80) throw new APIError('Enter the bank, mobile money or receipt reference.', 400)
-  // When the money arrived, as evidence on the record: a real date, not in the future.
-  const receivedAt = input.receivedAt ? new Date(input.receivedAt) : null
-  if (receivedAt && (Number.isNaN(receivedAt.getTime()) || receivedAt.getTime() > Date.now() + 5 * 60_000)) throw new APIError('Enter the date the money was received (not in the future).', 400)
+  // When the money arrived, as evidence on the record: a real calendar date (YYYY-MM-DD), not after today in Lusaka.
+  const receivedAt = input.receivedAt ? receiptDate(input.receivedAt) : null
   const queue = after()
   const result = await inLedgerTransaction(payload, undefined, async req => {
     const duplicate = await payload.count({ collection: 'transactions', req: req as PayloadRequest, overrideAccess: true, where: { reference: { equals: `DEP-${externalReference}` } } })
@@ -69,11 +67,21 @@ export async function recordDeposit(payload: Payload, staff: Staff, input: { acc
     const email = typeof account.owner === 'object' && account.owner ? account.owner.email : null
     if (email) queue.email.push(() => notifyEmail(email, 'Manshya: deposit received', `We received ${formatMoney(amount)} into account ${account.accountNumber}. Sign in to see your balance.`))
     return payload.create({ collection: 'deposits', req: req as PayloadRequest, depth: 0, overrideAccess: true, context: decided, data: {
-      account: input.accountId as number, amountKwacha: amount / 100, method: input.method as 'cheque', externalReference, receivedAt: receivedAt?.toISOString(), note: input.note?.slice(0, 500), transaction: entry.id, createdBy: staff.id as number,
+      account: input.accountId as number, amountKwacha: amount / 100, method: input.method as 'cheque', externalReference, receivedAt: receivedAt ?? undefined, note: input.note?.slice(0, 500), transaction: entry.id, createdBy: staff.id as number,
     } })
   })
   sendAfterCommit(payload, queue)
   return result
+}
+
+const lusakaToday = (now = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lusaka', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now)
+/** A receipt date: exactly YYYY-MM-DD, a date that exists (no 30 February), and not after today's date in Lusaka. */
+export function receiptDate(value: string, now = new Date()) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value).trim())
+  const day = m ? new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))) : null
+  if (!m || !day || day.getUTCFullYear() !== Number(m[1]) || day.getUTCMonth() !== Number(m[2]) - 1 || day.getUTCDate() !== Number(m[3])) throw new APIError('Enter the date the money was received as YYYY-MM-DD.', 400)
+  if (m[0] > lusakaToday(now)) throw new APIError('The date received cannot be after today.', 400)
+  return day.toISOString()
 }
 
 // ---- Adjustments ----

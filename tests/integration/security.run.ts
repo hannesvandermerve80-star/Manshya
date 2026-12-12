@@ -2266,8 +2266,18 @@ await check('the general ledger cut-over runs once only', async () => {
     assert.equal(await balance(smdAcc.id as number), before + 4_000)
     assert.equal((await payload.count({ collection: 'transactions', overrideAccess: true, where: { reference: { equals: `DEP-${ref}` } } })).totalDocs, 1)
   })
-  await check('cash at the counter, an overlong reference or a tiny rate cannot slip past the staff workflows', async () => {
-    await denied(money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 5, method: 'cash', externalReference: `SMD-CASH-${run}` }))
+  await check('an overlong reference or an impossible receipt date is refused; a cash receipt credits once', async () => {
+    const cashRef = `SMD-CASH-${run}`
+    const beforeCash = await balance(smdAcc.id as number)
+    await money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 5, method: 'cash', externalReference: cashRef })
+    await denied(money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 5, method: 'cash', externalReference: cashRef }))
+    assert.equal(await balance(smdAcc.id as number), beforeCash + 500)
+    await denied(money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 5, method: 'cheque', externalReference: `SMD-FEB-${run}`, receivedAt: '2026-02-30' }))
+    await denied(money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 5, method: 'cheque', externalReference: `SMD-ISO-${run}`, receivedAt: '2026-12-01T10:00:00Z' }))
+    // Just after midnight in Lusaka (22:30 UTC the day before), today's Lusaka date is accepted and tomorrow's is not.
+    assert.equal(money.receiptDate('2026-12-12', new Date('2026-12-11T22:30:00Z')).slice(0, 10), '2026-12-12')
+    assert.throws(() => money.receiptDate('2026-12-13', new Date('2026-12-11T22:30:00Z')))
+    assert.equal(money.receiptDate('2026-02-28').slice(0, 10), '2026-02-28')
     await denied(money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 5, method: 'cheque', externalReference: `SMD-${'x'.repeat(90)}` }))
     await denied(money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 5, method: 'cheque', externalReference: `SMD-FUT-${run}`, receivedAt: new Date(Date.now() + 86_400_000).toISOString() }))
     await denied(money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 5, method: 'cheque', externalReference: `SMD-BAD-${run}`, receivedAt: 'not a date' }))
