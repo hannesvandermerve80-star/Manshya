@@ -2269,6 +2269,10 @@ await check('the general ledger cut-over runs once only', async () => {
   await check('cash at the counter, an overlong reference or a tiny rate cannot slip past the staff workflows', async () => {
     await denied(money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 5, method: 'cash', externalReference: `SMD-CASH-${run}` }))
     await denied(money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 5, method: 'cheque', externalReference: `SMD-${'x'.repeat(90)}` }))
+    await denied(money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 5, method: 'cheque', externalReference: `SMD-FUT-${run}`, receivedAt: new Date(Date.now() + 86_400_000).toISOString() }))
+    await denied(money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 5, method: 'cheque', externalReference: `SMD-BAD-${run}`, receivedAt: 'not a date' }))
+    const dated = await money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 5, method: 'cheque', externalReference: `SMD-DATE-${run}`, receivedAt: '2026-12-01' })
+    assert.equal(String(dated.receivedAt).slice(0, 10), '2026-12-01', 'the receipt date is kept on the record')
   })
   await check('a cash code is cancelled only by its owner or operations, and a cancelled code never pays', async () => {
     const mk = (r: string) => payload.create({ collection: 'cash-out-codes', overrideAccess: true, depth: 0, data: { reference: r, account: smdAcc.id, owner: smd.id, amount: 500, codeHash: hashCashCode(payload, r, '87654321'), expiresAt: new Date(Date.now() + 3_600_000).toISOString(), status: 'ready' } as never })

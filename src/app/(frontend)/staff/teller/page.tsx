@@ -62,7 +62,7 @@ export default async function TellerPage() {
       <TellerAction base="/staff/queue" operation="deposit" label="Credit" fields={[
         { name: 'accountNumber', label: 'Account number' }, { name: 'amountKwacha', label: 'Amount (K)', placeholder: '1250.50' },
         { name: 'method', label: 'Received by', type: 'select', options: [['bank-transfer', 'Bank transfer'], ['mobile-money', 'Mobile money'], ['cheque', 'Cheque']] },
-        { name: 'externalReference', label: 'Bank, mobile money or receipt reference' }, { name: 'note', label: 'Note', placeholder: 'Optional' },
+        { name: 'externalReference', label: 'Bank, mobile money or receipt reference' }, { name: 'receivedAt', label: 'Date received', placeholder: 'YYYY-MM-DD' }, { name: 'note', label: 'Note', placeholder: 'Optional' },
       ]} />
     </section>
 

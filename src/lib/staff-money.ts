@@ -57,6 +57,9 @@ export async function recordDeposit(payload: Payload, staff: Staff, input: { acc
   if (!['bank-transfer', 'mobile-money', 'cheque'].includes(input.method)) throw new APIError('Choose how the money was received.', 400)
   const externalReference = String(input.externalReference ?? '').trim()
   if (externalReference.length < 3 || externalReference.length > 80) throw new APIError('Enter the bank, mobile money or receipt reference.', 400)
+  // When the money arrived, as evidence on the record: a real date, not in the future.
+  const receivedAt = input.receivedAt ? new Date(input.receivedAt) : null
+  if (receivedAt && (Number.isNaN(receivedAt.getTime()) || receivedAt.getTime() > Date.now() + 5 * 60_000)) throw new APIError('Enter the date the money was received (not in the future).', 400)
   const queue = after()
   const result = await inLedgerTransaction(payload, undefined, async req => {
     const duplicate = await payload.count({ collection: 'transactions', req: req as PayloadRequest, overrideAccess: true, where: { reference: { equals: `DEP-${externalReference}` } } })
@@ -66,7 +69,7 @@ export async function recordDeposit(payload: Payload, staff: Staff, input: { acc
     const email = typeof account.owner === 'object' && account.owner ? account.owner.email : null
     if (email) queue.email.push(() => notifyEmail(email, 'Manshya: deposit received', `We received ${formatMoney(amount)} into account ${account.accountNumber}. Sign in to see your balance.`))
     return payload.create({ collection: 'deposits', req: req as PayloadRequest, depth: 0, overrideAccess: true, context: decided, data: {
-      account: input.accountId as number, amountKwacha: amount / 100, method: input.method as 'cheque', externalReference, receivedAt: input.receivedAt, note: input.note?.slice(0, 500), transaction: entry.id, createdBy: staff.id as number,
+      account: input.accountId as number, amountKwacha: amount / 100, method: input.method as 'cheque', externalReference, receivedAt: receivedAt?.toISOString(), note: input.note?.slice(0, 500), transaction: entry.id, createdBy: staff.id as number,
     } })
   })
   sendAfterCommit(payload, queue)
