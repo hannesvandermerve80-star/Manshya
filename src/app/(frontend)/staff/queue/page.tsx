@@ -35,7 +35,7 @@ export default async function StaffQueue() {
   ])
   const who = (a: unknown) => (a && typeof a === 'object' ? (a as { email?: string }).email ?? '' : '')
   const loanDecisions = (status: string | null | undefined): [string, string][] => status === 'approved'
-    ? (isOps ? [['disburse', 'Pay out (second person)'], ['decline', 'Decline (payout fully reversed)']] : [])
+    ? [...(isOps ? [['disburse', 'Pay out (second person)']] as [string, string][] : []), ['decline', 'Decline (payout fully reversed)']]
     : [...(status === 'submitted' ? [['review', 'Put in review']] as [string, string][] : []), ['approve', 'Approve'], ['decline', 'Decline']]
   const decisionFor = (status: string | null | undefined): [string, string][] => status === 'approved' ? [['pay', 'Pay (second person)'], ['reject', 'Reject']] : [['approve', 'Approve'], ['reject', 'Reject']]
   const card = 'mt-4 rounded-2xl border border-[var(--line)] p-5'
@@ -70,7 +70,7 @@ export default async function StaffQueue() {
       <h3 className="mt-6 font-semibold">Debits waiting for a second person</h3>
       {adjustments.length === 0 && <p className="mt-2 text-sm text-[var(--muted)]">Nothing waiting.</p>}
       {adjustments.map(a => <div key={a.id} className={card}>
-        <p className="text-sm"><b>{a.kind}</b> · K{Number(a.amountKwacha).toFixed(2)} · {a.reason}{a.relatedReference ? ` · ${a.relatedReference}` : ''} · recorded by {who(a.createdBy)}</p>
+        <p className="text-sm">Account <b>{a.account && typeof a.account === 'object' ? a.account.accountNumber : String(a.account)}</b> · <b>{a.kind}</b> · K{Number(a.amountKwacha).toFixed(2)} · {a.reason}{a.relatedReference ? ` · ${a.relatedReference}` : ''} · recorded by {who(a.createdBy)}</p>
         <TellerAction base="/staff/queue" operation="adjustment-decision" label="Decide" extra={{ id: String(a.id) }} fields={[{ name: 'decision', label: 'Decision', type: 'select', options: [['approve', 'Approve and post'], ['reject', 'Reject']] }, { name: 'note', label: 'Note', placeholder: 'Required to reject' }]} />
       </div>)}
       <h2 className="mt-10 text-xl font-semibold">Pay out a cash code at the counter</h2>
@@ -82,10 +82,10 @@ export default async function StaffQueue() {
       {loans.length === 0 && <p className="mt-2 text-sm text-[var(--muted)]">Nothing waiting.</p>}
       {loans.map(l => <div key={l.id} className={card}>
         <p className="text-sm"><b>{l.reference}</b> · {formatMoney(l.amount)} over {l.termMonths} months · {l.purpose} · <b>{l.status}</b>{l.staffNote ? ` · ${l.staffNote}` : ''}</p>
-        {loanDecisions(l.status).length > 0 && <TellerAction base="/staff/queue" operation="loan" label="Decide" extra={{ id: String(l.id) }} fields={[
+        <TellerAction base="/staff/queue" operation="loan" label="Decide" extra={{ id: String(l.id) }} fields={[
           { name: 'decision', label: 'Decision', type: 'select', options: loanDecisions(l.status) }, { name: 'note', label: 'Note to the customer', placeholder: 'Required to approve or decline' },
           ...(l.status === 'approved' && isOps ? [{ name: 'interestRatePct', label: 'Yearly rate (%)', placeholder: '24' }, { name: 'agreementSigned', label: 'Signed agreement on file', type: 'select' as const, options: [['', 'Not yet'], ['yes', 'Yes']] as [string, string][] }] : []),
-        ]} />}
+        ]} />
       </div>)}
     </section>
 

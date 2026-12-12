@@ -1,6 +1,7 @@
 import { APIError, type Payload, type PayloadRequest } from 'payload'
 import { inLedgerTransaction, payoutRecovery, postAdjustment, postDeposit, postLoanDisbursement, postWithdrawal, type CassetteChange } from './ledger'
-import { addNotification, emailAlert } from './alerts'
+import { emailAlert } from './alerts'
+import { sendPush } from './push'
 import { cashCodeMatches } from './cash-code'
 import { formatMoney } from './money'
 import { notifyEmail } from './notify'
@@ -19,6 +20,24 @@ const is = (s: Staff, ...roles: string[]) => role(s) === 'super-admin' || roles.
 const idOf = (v: unknown) => (v && typeof v === 'object' ? (v as { id: number | string }).id : (v as number | string | null | undefined)) ?? null
 const decided = { staffDecision: true }
 const kwachaToNgwee = (v: unknown) => { const n = Math.round(Number(v) * 100); return Number.isSafeInteger(n) && n > 0 ? n : null }
+type NoticeKind = 'money' | 'account'
+/** Alerts that may only go out once the decision has committed: push and email, from data captured inside it. */
+type After = { push: [number, NoticeKind][]; email: (() => Promise<unknown>)[] }
+const after = (): After => ({ push: [], email: [] })
+/**
+ * The in-app notice is written in the decision's own transaction and is not caught: if it cannot be saved, the
+ * decision rolls back with it. Push and email are queued for after the commit.
+ */
+async function noticeInTransaction(payload: Payload, req: Partial<PayloadRequest>, queue: After, owner: number, title: string, body: string, kind: NoticeKind) {
+  await payload.create({ collection: 'notifications', req: req as PayloadRequest, depth: 0, overrideAccess: true, data: { owner, title, body, kind } })
+  queue.push.push([owner, kind])
+  queue.email.push(() => emailAlert(payload, owner, title, body))
+}
+/** Best effort, after commit: nothing here can make a committed decision look failed. */
+function sendAfterCommit(payload: Payload, queue: After) {
+  for (const [owner, kind] of queue.push) void Promise.resolve().then(() => sendPush(payload, owner, kind)).catch(() => {})
+  for (const send of queue.email) void Promise.resolve().then(send).catch(() => {})
+}
 const ownerOf = async (payload: Payload, req: Partial<PayloadRequest> | undefined, accountId: number | string) => {
   const account = await payload.findByID({ collection: 'accounts', id: accountId, req: req as PayloadRequest, depth: 0, overrideAccess: true })
   return { account, owner: idOf(account.owner) as number }
@@ -26,25 +45,31 @@ const ownerOf = async (payload: Payload, req: Partial<PayloadRequest> | undefine
 
 // ---- Deposits ----
 
-/** Money received from outside (bank transfer, mobile money, cash, cheque), confirmed by a teller or operations. */
+/**
+ * Money received from outside the bank (bank transfer, mobile money, cheque), confirmed by a teller or operations.
+ * Cash at the counter is not taken here: it goes through the teller's drawer, with its second-person threshold.
+ */
 export async function recordDeposit(payload: Payload, staff: Staff, input: { accountId: number | string; amountKwacha: unknown; method: string; externalReference: string; receivedAt?: string; note?: string }) {
   if (!is(staff, 'teller', 'operations')) throw new APIError('Only tellers and operations record deposits.', 403)
   const amount = kwachaToNgwee(input.amountKwacha)
   if (!amount) throw new APIError('Enter the amount received in kwacha.', 400)
-  if (!['bank-transfer', 'mobile-money', 'cash', 'cheque'].includes(input.method)) throw new APIError('Choose how the money was received.', 400)
+  if (input.method === 'cash') throw new APIError('Record cash at the counter through your teller drawer.', 400)
+  if (!['bank-transfer', 'mobile-money', 'cheque'].includes(input.method)) throw new APIError('Choose how the money was received.', 400)
   const externalReference = String(input.externalReference ?? '').trim()
   if (externalReference.length < 3 || externalReference.length > 80) throw new APIError('Enter the bank, mobile money or receipt reference.', 400)
+  const queue = after()
   const result = await inLedgerTransaction(payload, undefined, async req => {
     const duplicate = await payload.count({ collection: 'transactions', req: req as PayloadRequest, overrideAccess: true, where: { reference: { equals: `DEP-${externalReference}` } } })
     if (duplicate.totalDocs) throw new APIError('A deposit with this reference has already been credited.', 409)
     const entry = await postDeposit(payload, req, { accountId: input.accountId, amount, method: input.method, externalReference })
+    const account = await payload.findByID({ collection: 'accounts', id: input.accountId, req: req as PayloadRequest, depth: 1, overrideAccess: true })
+    const email = typeof account.owner === 'object' && account.owner ? account.owner.email : null
+    if (email) queue.email.push(() => notifyEmail(email, 'Manshya: deposit received', `We received ${formatMoney(amount)} into account ${account.accountNumber}. Sign in to see your balance.`))
     return payload.create({ collection: 'deposits', req: req as PayloadRequest, depth: 0, overrideAccess: true, context: decided, data: {
-      account: input.accountId as number, amountKwacha: amount / 100, method: input.method as 'cash', externalReference, receivedAt: input.receivedAt, note: input.note?.slice(0, 500), transaction: entry.id, createdBy: staff.id as number,
+      account: input.accountId as number, amountKwacha: amount / 100, method: input.method as 'cheque', externalReference, receivedAt: input.receivedAt, note: input.note?.slice(0, 500), transaction: entry.id, createdBy: staff.id as number,
     } })
   })
-  const account = await payload.findByID({ collection: 'accounts', id: input.accountId, depth: 1, overrideAccess: true })
-  const owner = typeof account.owner === 'object' ? account.owner : null
-  if (owner?.email) void notifyEmail(owner.email, 'Manshya: deposit received', `We received ${formatMoney(amount)} into account ${account.accountNumber}. Sign in to see your balance.`)
+  sendAfterCommit(payload, queue)
   return result
 }
 
@@ -66,20 +91,22 @@ export async function createAdjustment(payload: Payload, staff: Staff, input: { 
   const relatedReference = input.relatedReference ? String(input.relatedReference).trim().slice(0, 80) : undefined
   if (input.kind === 'reversal' && !relatedReference) throw new APIError('Enter the reference of the transaction you are reversing.', 400)
   const base = { account: input.accountId as number, kind: input.kind as 'fee', direction: direction as 'credit', amountKwacha: amount / 100, reason, relatedReference, createdBy: staff.id as number }
+  const queue = after()
   const result = await inLedgerTransaction(payload, undefined, async req => {
     if (direction === 'debit') return payload.create({ collection: 'adjustments', req: req as PayloadRequest, depth: 0, overrideAccess: true, context: decided, data: { ...base, status: 'pending-approval' } })
     const entry = await postAdjustment(payload, req, { accountId: input.accountId, kind: input.kind as 'fee', direction, amount, reason, relatedReference })
     const doc = await payload.create({ collection: 'adjustments', req: req as PayloadRequest, depth: 0, overrideAccess: true, context: decided, data: { ...base, status: 'posted', transaction: entry.id as number } })
-    await adjustmentNotice(payload, req, doc)
+    await adjustmentNotice(payload, req, queue, doc)
     return doc
   })
-  if (result.status === 'posted') await adjustmentNotice(payload, undefined, result, true)
+  sendAfterCommit(payload, queue)
   return result
 }
 
 /** A different operations user approves (posts) or rejects a pending debit, once. */
 export async function decideAdjustment(payload: Payload, staff: Staff, input: { id: number | string; decision: 'approve' | 'reject'; note?: string }) {
   if (!is(staff, 'operations')) throw new APIError('Only operations staff approve debits.', 403)
+  const queue = after()
   const result = await inLedgerTransaction(payload, undefined, async req => {
     const doc = await payload.findByID({ collection: 'adjustments', id: input.id, req: req as PayloadRequest, depth: 0, overrideAccess: true })
     if (doc.status !== 'pending-approval') throw new APIError('This adjustment has already been decided and cannot be changed.', 409)
@@ -94,20 +121,18 @@ export async function decideAdjustment(payload: Payload, staff: Staff, input: { 
     // The amount, account and kind are the ones recorded: an approver can never change them.
     const entry = await postAdjustment(payload, req, { accountId: idOf(doc.account)!, kind: doc.kind as 'fee', direction: 'debit', amount: Math.round(Number(doc.amountKwacha) * 100), reason: String(doc.reason).trim(), relatedReference: doc.relatedReference ? String(doc.relatedReference).trim() : undefined })
     const posted = await payload.update({ collection: 'adjustments', id: doc.id, req: req as PayloadRequest, depth: 0, overrideAccess: true, context: decided, data: { ...decidedFields, status: 'posted', transaction: entry.id as number } })
-    await adjustmentNotice(payload, req, posted)
+    await adjustmentNotice(payload, req, queue, posted)
     return posted
   })
-  if (result.status === 'posted') await adjustmentNotice(payload, undefined, result, true)
+  sendAfterCommit(payload, queue)
   return result
 }
 
-/** The in-app notice commits with the posting; the email (`email: true`) goes out only after the commit. */
-async function adjustmentNotice(payload: Payload, req: Partial<PayloadRequest> | undefined, doc: { account: unknown; kind: string; direction?: string | null; amountKwacha: number; reason: string }, email = false) {
+async function adjustmentNotice(payload: Payload, req: Partial<PayloadRequest>, queue: After, doc: { account: unknown; kind: string; direction?: string | null; amountKwacha: number; reason: string }) {
   const { account, owner } = await ownerOf(payload, req, idOf(doc.account)!)
   const title = doc.kind === 'fee' ? 'Bank charge' : doc.kind === 'refund' ? 'Refund received' : 'Account adjustment'
   const body = `${formatMoney(Math.round(doc.amountKwacha * 100))} ${doc.direction === 'credit' ? 'credited to' : 'debited from'} account ${account.accountNumber}. ${doc.reason}`
-  if (email) void emailAlert(payload, owner, title, body)
-  else await addNotification(payload, req as PayloadRequest, owner, title, body, 'money')
+  await noticeInTransaction(payload, req, queue, owner, title, body, 'money')
 }
 
 // ---- Loans ----
@@ -121,11 +146,12 @@ export type LoanDecision = 'review' | 'approve' | 'decline' | 'disburse'
  */
 export async function decideLoan(payload: Payload, staff: Staff, input: { id: number | string; decision: LoanDecision; note?: string; interestRatePct?: unknown; agreementSigned?: boolean }) {
   if (input.decision === 'disburse' ? !is(staff, 'operations') : !is(staff, 'operations', 'compliance')) throw new APIError(input.decision === 'disburse' ? 'Only operations staff can pay out a loan.' : 'Only operations or compliance staff decide loans.', 403)
+  const queue = after()
   const result = await inLedgerTransaction(payload, undefined, async req => {
     const loan = await payload.findByID({ collection: 'loan-applications', id: input.id, req: req as PayloadRequest, depth: 0, overrideAccess: true })
     if (['declined', 'disbursed', 'repaid'].includes(String(loan.status))) throw new APIError('This application is closed.', 409)
     const save = (data: Record<string, unknown>) => payload.update({ collection: 'loan-applications', id: loan.id, req: req as PayloadRequest, depth: 0, overrideAccess: true, context: decided, data: data as never })
-    const update = async (data: Record<string, unknown>) => { const doc = await save(data); await loanNotice(payload, req, doc); return doc }
+    const update = async (data: Record<string, unknown>) => { const doc = await save(data); await loanNotice(payload, req, queue, doc); return doc }
     const note = String(input.note ?? '').trim()
     if (note.length > 500) throw new APIError('Keep the note to 500 characters.', 400)
     if (input.decision === 'review') {
@@ -154,27 +180,28 @@ export async function decideLoan(payload: Payload, staff: Staff, input: { id: nu
     const signed = input.agreementSigned ?? loan.agreementSigned
     if (!signed) throw new APIError('Confirm the signed loan agreement is on file before paying out.', 400)
     const principal = Number(loan.amount), n = Number(loan.termMonths), r = rate / 100 / 12
-    const instalment = Math.ceil(r === 0 ? principal / n : (principal * r) / (1 - (1 + r) ** -n))
+    // Annuity instalment. expm1/log1p keep precision for very small rates, where 1 - (1 + r)^-n loses it.
+    const instalment = Math.ceil(r === 0 ? principal / n : (principal * r) / -Math.expm1(-n * Math.log1p(r)))
+    if (!Number.isFinite(instalment) || instalment * n < principal) throw new APIError('These terms do not repay the amount lent. Check the rate and the term.', 400)
     await save({ agreementSigned: true, interestRatePct: rate })
     await postLoanDisbursement(payload, req, { accountId: idOf(loan.account)!, amount: principal, loanReference: loan.reference!, totalRepayable: instalment * n, loan: { id: loan.id, interestRatePct: rate, monthlyInstalment: instalment, disbursedBy: staff.id } })
     const done = await payload.findByID({ collection: 'loan-applications', id: loan.id, req: req as PayloadRequest, depth: 0, overrideAccess: true })
-    await loanNotice(payload, req, done)
+    await loanNotice(payload, req, queue, done)
     return done
   })
-  await loanNotice(payload, undefined, result, true)
+  sendAfterCommit(payload, queue)
   return result
 }
 
 type LoanDoc = { owner: unknown; status?: string | null; reference?: string | null; staffNote?: string | null; interestRatePct?: number | null; monthlyInstalment?: number | null; termMonths: number; totalRepayable?: number | null }
-/** The customer hears about an approval, a decline or a payout: in the app with the decision, by email after it commits. */
-async function loanNotice(payload: Payload, req: Partial<PayloadRequest> | undefined, doc: LoanDoc, email = false) {
+/** The customer hears about an approval, a decline or a payout: in the app with the decision, by push and email after it commits. */
+async function loanNotice(payload: Payload, req: Partial<PayloadRequest>, queue: After, doc: LoanDoc) {
   if (!['approved', 'declined', 'disbursed'].includes(String(doc.status))) return
   const title = doc.status === 'approved' ? 'Your loan application was approved' : doc.status === 'declined' ? 'Your loan application was not approved' : 'Your loan has been paid into your account'
   const body = doc.status === 'disbursed'
     ? `Loan ${doc.reference}: ${doc.interestRatePct}% a year, K${((doc.monthlyInstalment ?? 0) / 100).toFixed(2)} a month over ${doc.termMonths} months, K${((doc.totalRepayable ?? 0) / 100).toFixed(2)} in total. Repay from the Loans page.`
     : `Application ${doc.reference}. ${doc.staffNote ?? ''}`.trim()
-  if (email) void emailAlert(payload, idOf(doc.owner) as number, title, body)
-  else await addNotification(payload, req as PayloadRequest, idOf(doc.owner) as number, title, body, 'account')
+  await noticeInTransaction(payload, req, queue, idOf(doc.owner) as number, title, body, 'account')
 }
 
 // ---- Cash codes ----

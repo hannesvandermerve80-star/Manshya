@@ -62,7 +62,8 @@ const k20 = (n: number) => ({ atmId: cashAtm.id, notes: { 20: n }, direction: 'r
 const money = await import('../../src/lib/staff-money')
 // Adjustments, loans and cash codes are created and decided only through src/lib/staff-money.ts (one ledger transaction each).
 const adj = (user: unknown, data: Record<string, unknown>) => money.createAdjustment(payload, staffOf(user), { accountId: (data.account ?? a.id) as number, kind: (data.kind ?? 'fee') as string, direction: data.direction as string | undefined, amountKwacha: data.amountKwacha ?? 10, reason: (data.reason ?? 'Test fee') as string, relatedReference: data.relatedReference as string | undefined })
-const decideAdj = (id: unknown, user: unknown, data: Record<string, unknown>) => money.decideAdjustment(payload, staffOf(user), { id: id as number, decision: data.status === 'posted' ? 'approve' : 'reject', note: data.decisionNote as string | undefined })
+// Every other field the caller sends (such as an approver's amount) is passed on too, so a test can show it is ignored.
+const decideAdj = (id: unknown, user: unknown, data: Record<string, unknown>) => money.decideAdjustment(payload, staffOf(user), { ...data, id: id as number, decision: data.status === 'posted' ? 'approve' : 'reject', note: data.decisionNote as string | undefined } as never)
 const loanDecision: Record<string, 'approve' | 'decline' | 'disburse' | 'review'> = { approved: 'approve', declined: 'decline', disbursed: 'disburse', 'in-review': 'review' }
 const decideLoanAs = (id: unknown, user: unknown, data: Record<string, unknown>) => money.decideLoan(payload, staffOf(user), { id: id as number, decision: loanDecision[String(data.status)] ?? ('none' as never), note: data.staffNote as string | undefined, interestRatePct: data.interestRatePct, agreementSigned: data.agreementSigned as boolean | undefined })
 let pending: { id: number | string } | undefined
@@ -2246,12 +2247,28 @@ await check('the general ledger cut-over runs once only', async () => {
     assert.equal(await balance(smdAcc.id as number), 2_500)
     assert.equal((await payload.count({ collection: 'deposits', overrideAccess: true, where: { externalReference: { equals: ref } } })).totalDocs, 1)
   })
-  await check('a deposit that fails leaves neither money nor a record behind', async () => {
-    const ref = `SMD-FAIL-${run}`
-    const closed = await payload.create({ collection: 'accounts', overrideAccess: true, data: { accountNumber: mkAccountNumber(952), owner: other.id, status: 'closed', type: 'Everyday' } as never })
-    await assert.rejects(money.recordDeposit(payload, tellerS, { accountId: closed.id, amountKwacha: 25, method: 'cash', externalReference: ref }))
-    assert.equal((await payload.count({ collection: 'deposits', overrideAccess: true, where: { externalReference: { equals: ref } } })).totalDocs, 0)
+  await check('a deposit whose record fails after its credit posted rolls the credit back; the retry credits once', async () => {
+    const ref = `SMD-ROLL-${run}`
+    const { sql } = await import('@payloadcms/db-sqlite')
+    const db = (payload.db as unknown as { drizzle: { run: (q: unknown) => Promise<unknown> } }).drizzle
+    // A deposit row with this reference but no posting: the duplicate check (on postings) passes and the credit posts,
+    // then the deposit record cannot be saved (the reference is unique), after the posting.
+    await db.run(sql`INSERT INTO deposits (account_id, amount_kwacha, method, external_reference) VALUES (${smdAcc.id}, 1, 'cheque', ${ref})`)
+    const before = await balance(smdAcc.id as number)
+    const journals = (await payload.count({ collection: 'journal-entries', overrideAccess: true })).totalDocs
+    await assert.rejects(money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 40, method: 'cheque', externalReference: ref }))
+    assert.equal(await balance(smdAcc.id as number), before, 'the credit must roll back with the record')
     assert.equal((await payload.count({ collection: 'transactions', overrideAccess: true, where: { reference: { equals: `DEP-${ref}` } } })).totalDocs, 0)
+    assert.equal((await payload.count({ collection: 'journal-entries', overrideAccess: true })).totalDocs, journals)
+    await db.run(sql`DELETE FROM deposits WHERE external_reference = ${ref} AND transaction_id IS NULL`)
+    await money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 40, method: 'cheque', externalReference: ref })
+    await denied(money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 40, method: 'cheque', externalReference: ref }))
+    assert.equal(await balance(smdAcc.id as number), before + 4_000)
+    assert.equal((await payload.count({ collection: 'transactions', overrideAccess: true, where: { reference: { equals: `DEP-${ref}` } } })).totalDocs, 1)
+  })
+  await check('cash at the counter, an overlong reference or a tiny rate cannot slip past the staff workflows', async () => {
+    await denied(money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 5, method: 'cash', externalReference: `SMD-CASH-${run}` }))
+    await denied(money.recordDeposit(payload, tellerS, { accountId: smdAcc.id, amountKwacha: 5, method: 'cheque', externalReference: `SMD-${'x'.repeat(90)}` }))
   })
   await check('a cash code is cancelled only by its owner or operations, and a cancelled code never pays', async () => {
     const mk = (r: string) => payload.create({ collection: 'cash-out-codes', overrideAccess: true, depth: 0, data: { reference: r, account: smdAcc.id, owner: smd.id, amount: 500, codeHash: hashCashCode(payload, r, '87654321'), expiresAt: new Date(Date.now() + 3_600_000).toISOString(), status: 'ready' } as never })
@@ -2306,6 +2323,13 @@ await check('the general ledger cut-over runs once only', async () => {
     assert.equal(await balance(smdAcc.id as number), before + 5_000)
     const rec = await reconcile(payload)
     assert.ok(rec.ok, rec.checks.filter(c => !c.ok).map(c => `${c.name}: expected ${c.expected}, got ${c.actual}`).join('; '))
+  })
+  await check('a tiny interest rate never books less than the amount lent; a "not yet" agreement blocks the payout', async () => {
+    const l = await payload.create({ collection: 'loan-applications', overrideAccess: true, data: { reference: `SMDT-${run}`, owner: smd.id, account: smdAcc.id, amount: 60_000, termMonths: 6, purpose: 'business', employment: 'Shop', monthlyIncome: 500_000, agreementSigned: true } as never })
+    await money.decideLoan(payload, ops1S, { id: l.id, decision: 'approve', note: 'Approved' })
+    await denied(money.decideLoan(payload, ops2S, { id: l.id, decision: 'disburse', interestRatePct: 12, agreementSigned: false }))
+    const done = await money.decideLoan(payload, ops2S, { id: l.id, decision: 'disburse', interestRatePct: 1.6e-13, agreementSigned: true })
+    assert.ok((done.totalRepayable ?? 0) >= 60_000, `booked ${done.totalRepayable} for 60,000 lent`)
   })
 }
 

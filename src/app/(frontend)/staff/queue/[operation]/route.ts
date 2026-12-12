@@ -75,14 +75,20 @@ export async function POST(request: Request, context: { params: Promise<{ operat
     if (operation === 'loan') {
       const decision = pick(body.decision, ['review', 'approve', 'decline', 'disburse'] as const) as LoanDecision | null
       if (!decision || !idOf(body.id)) return json({ error: 'Choose what to decide.' }, 400)
-      const rate = body.interestRatePct === undefined || body.interestRatePct === '' ? undefined : amount(body.interestRatePct)
-      const doc = await decideLoan(payload, staff, { id: idOf(body.id), decision, note: text(body.note, 600) || undefined, interestRatePct: rate, agreementSigned: body.agreementSigned === true || body.agreementSigned === 'yes' ? true : undefined })
+      // A yearly rate with up to 4 decimal places (the workflow checks 0 to 60).
+      const rate = body.interestRatePct === undefined || body.interestRatePct === '' ? undefined
+        : typeof body.interestRatePct === 'number' || (typeof body.interestRatePct === 'string' && /^\d{1,2}(\.\d{1,4})?$/.test(body.interestRatePct.trim())) ? Number(body.interestRatePct) : NaN
+      // The agreement is confirmed only by an explicit yes. Any other value sent (such as "Not yet") is a no; an
+      // omitted field leaves the loan's own record to decide.
+      const agreementSigned = body.agreementSigned === undefined ? undefined : body.agreementSigned === true || body.agreementSigned === 'yes'
+      const doc = await decideLoan(payload, staff, { id: idOf(body.id), decision, note: text(body.note, 600) || undefined, interestRatePct: rate, agreementSigned })
       return json({ ok: true, status: doc.status })
     }
     if (operation === 'deposit') {
-      const method = pick(body.method, ['bank-transfer', 'mobile-money', 'cash', 'cheque'] as const)
+      if (body.method === 'cash') return json({ error: 'Record cash at the counter through your teller drawer.' }, 400)
+      const method = pick(body.method, ['bank-transfer', 'mobile-money', 'cheque'] as const)
       if (!method) return json({ error: 'Choose how the money was received.' }, 400)
-      await recordDeposit(payload, staff, { accountId: await accountByNumber(body.accountNumber), amountKwacha: amount(body.amountKwacha), method, externalReference: text(body.externalReference, 80), note: text(body.note, 500) || undefined })
+      await recordDeposit(payload, staff, { accountId: await accountByNumber(body.accountNumber), amountKwacha: amount(body.amountKwacha), method, externalReference: text(body.externalReference, 200), note: text(body.note, 500) || undefined })
       return json({ ok: true, status: 'credited' })
     }
     if (operation === 'cash-code') {
