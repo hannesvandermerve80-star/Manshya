@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import type { Atm, Account } from '@/payload-types'
 import { atmHash, atmLimits, newSecret, notesValue, planNotes, safeEqual, startOfLusakaDay } from '@/lib/atm'
 import { cashCodeMatches } from '@/lib/cash-code'
-import { isBankingLive, maskName, postAdjustment, postDeposit, postTransfer, postWithdrawal, recordHeartbeat, requireBankingLive, cashAccountOfPosting } from '@/lib/ledger'
+import { heldAmount, isBankingLive, maskName, postAdjustment, postDeposit, postTransfer, postWithdrawal, recordHeartbeat, requireBankingLive, cashAccountOfPosting } from '@/lib/ledger'
 import { formatMoney, isValidAccountNumber, parseKwacha } from '@/lib/money'
 import { rateLimit, readJsonObject } from '@/lib/request-security'
 
@@ -163,7 +163,8 @@ export async function POST(request: Request, context: { params: Promise<{ operat
     if (operation === 'end-session') { await payload.update({ collection: 'atm-sessions', id: sessionRow.id, overrideAccess: true, depth: 0, data: { status: 'ended' } }); return json({ ok: true }) }
     if (own.status !== 'active') return bad('This account is not active.', 409)
 
-    if (operation === 'balance') return json({ balance: own.balance ?? 0, available: own.balance ?? 0 })
+    // Available excludes funds reserved for card payments, withdrawal requests and bill payments: the ledger refuses to spend them.
+    if (operation === 'balance') return json({ balance: own.balance ?? 0, available: (own.balance ?? 0) - await heldAmount(payload, undefined, own.id) })
 
     if (operation === 'mini-statement') {
       const rows = (await payload.find({ collection: 'transactions', overrideAccess: true, depth: 0, limit: 5, sort: '-createdAt', where: { account: { equals: own.id } } })).docs

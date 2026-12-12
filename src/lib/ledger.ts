@@ -61,23 +61,24 @@ export async function reversedSoFar(payload: Payload, req: Partial<PayloadReques
   const tx = (await find({ reference: { equals: reference } })).docs[0]
   if (!tx) return null
   const account = typeof tx.account === 'object' && tx.account ? tx.account.id : tx.account
-  const opposite = tx.direction === 'debit' ? 'credit' : 'debit'
+  const restoring = tx.direction === 'debit' ? 'credit' : 'debit'
   let reversed = 0
-  // Net bank-side effect of the corrections, per general ledger account (debit minus credit): which account each
-  // correction drew on (the rail, when it mirrored the posting; suspense otherwise), net of any cancellations.
+  // Net bank-side effect of the whole correction chain, per general ledger account (debit minus credit): which account
+  // each correction drew on (the rail, when it mirrored the posting; suspense otherwise), net of cancellations.
   const byCode: Partial<Record<GlCode, number>> = {}
-  const addJournal = async (row: { id: number | string }) => {
-    const journal = (await payload.find({ collection: 'journal-entries', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { transaction: { equals: row.id } } })).docs[0]
-    for (const l of journal?.lines ?? []) if (!l.customerAccount) byCode[l.code as GlCode] = (byCode[l.code as GlCode] ?? 0) + (l.debit ?? 0) - (l.credit ?? 0)
+  // The chain: corrections quoting the posting (reversals or adjustments in the restoring direction), corrections of
+  // those corrections (cancellations), and so on, each step in the opposite direction to the one before.
+  const walk = async (parentRef: string, direction: 'credit' | 'debit', depth: number) => {
+    if (depth > 10) throw new APIError('This posting has too many layers of corrections to work out what was restored. Ask operations to review it.', 409)
+    const rows = await find({ and: [{ relatedReference: { equals: parentRef } }, { type: { in: ['reversal', 'adjustment'] } }, { direction: { equals: direction } }, { account: { equals: account } }] })
+    for (const row of rows.docs) {
+      reversed += direction === restoring ? row.amount ?? 0 : -(row.amount ?? 0)
+      const journal = (await payload.find({ collection: 'journal-entries', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { transaction: { equals: row.id } } })).docs[0]
+      for (const l of journal?.lines ?? []) if (!l.customerAccount) byCode[l.code as GlCode] = (byCode[l.code as GlCode] ?? 0) + (l.debit ?? 0) - (l.credit ?? 0)
+      await walk(row.reference, direction === 'credit' ? 'debit' : 'credit', depth + 1)
+    }
   }
-  const corrections = await find({ and: [{ relatedReference: { equals: reference } }, { type: { equals: 'reversal' } }, { direction: { equals: opposite } }, { account: { equals: account } }] })
-  for (const c of corrections.docs) {
-    reversed += c.amount ?? 0
-    await addJournal(c)
-    // A correction can itself be cancelled (a staff debit, approved by a second person, quoting the correction).
-    const cancels = await find({ and: [{ relatedReference: { equals: c.reference } }, { type: { in: ['reversal', 'adjustment'] } }, { direction: { equals: tx.direction } }, { account: { equals: account } }] })
-    for (const k of cancels.docs) { reversed -= k.amount ?? 0; await addJournal(k) }
-  }
+  await walk(reference, restoring, 1)
   reversed = Math.max(0, reversed)
   return { posting: tx, reversed, remaining: Math.max(0, tx.amount - reversed), byCode }
 }
@@ -87,10 +88,11 @@ export async function reversedSoFar(payload: Payload, req: Partial<PayloadReques
  * held in suspense (1900) and the customer not credited. A later staff correction of that payout must draw on
  * suspense, not mirror the payout again (which would count the rail receipt twice).
  */
-export async function returnHeldInSuspense(payload: Payload, req: Partial<PayloadRequest> | undefined, payoutReference: string) {
+export async function returnHeldInSuspense(payload: Payload, req: Partial<PayloadRequest> | undefined, payoutReference: string, accountId: number | string) {
   if (!payoutReference.startsWith('WDR-')) return false
   const w = (await payload.find({ collection: 'withdrawal-requests', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: payoutReference.slice(4) } } })).docs[0]
-  if (!w) return false
+  // Only a correction to the payout's own account allocates the returned money.
+  if (!w || String(typeof w.account === 'object' ? w.account.id : w.account) !== String(accountId)) return false
   const n = await payload.count({ collection: 'gateway-messages', req: req as PayloadRequest, overrideAccess: true, where: { and: [{ withdrawal: { equals: w.id } }, { status: { equals: 'returned' } }, { journalReference: { exists: true } }, { transaction: { exists: false } }] } })
   return n.totalDocs > 0
 }
@@ -284,13 +286,17 @@ export async function postWithdrawal(payload: Payload, req: Partial<PayloadReque
 }
 
 /** Staff-paid bill. The debit is only posted when staff mark the payment as paid. */
-export async function postPayment(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; reference: string; narrative: string; holdId?: number | string | null }) {
+export async function postPayment(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; reference: string; narrative: string; holdId?: number | string | null; then?: (entry: Awaited<ReturnType<typeof post>>, req: Partial<PayloadRequest>) => Promise<unknown> }) {
   requireBankingLive()
   requirePayoutsOpen()
-  return inLedgerTransaction(payload, req, async request => post(payload, request, {
-    accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'payment', contra: '1030', narrative: input.narrative, groupId: randomUUID(), reference: `PAY-${input.reference}`,
-    captureHold: await capturableHold(payload, request, input.holdId, input.accountId, input.amount),
-  }))
+  return inLedgerTransaction(payload, req, async request => {
+    const entry = await post(payload, request, {
+      accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'payment', contra: '1030', narrative: input.narrative, groupId: randomUUID(), reference: `PAY-${input.reference}`,
+      captureHold: await capturableHold(payload, request, input.holdId, input.accountId, input.amount),
+    })
+    if (input.then) await input.then(entry, request)
+    return entry
+  })
 }
 
 /**
@@ -369,13 +375,13 @@ export async function postAdjustment(payload: Payload, req: Partial<PayloadReque
     }
     // A posting is never reversed for more than its amount, across staff corrections (full or partial) and provider
     // returns. The machine's own "cash not paid" settlement (cassette or settlement step) has its once-per-payout check below.
-    if (input.kind === 'reversal' && input.relatedReference && !input.then && !input.cassette) {
+    if ((input.kind === 'reversal' || input.kind === 'adjustment') && input.relatedReference && !input.then && !input.cassette) {
       const so = await reversedSoFar(payload, request, input.relatedReference)
       if (so && so.posting.direction !== input.direction && input.amount > so.remaining) throw new APIError(so.remaining === 0 ? 'This posting has already been reversed in full.' : `Only ${formatMoney(so.remaining)} of this posting is left to reverse.`, 409)
     }
     // A payout returned while the account was restricted is already on the rail account and held in suspense: the
     // correction allocates it from suspense instead of mirroring the payout.
-    const fromSuspense = input.kind === 'reversal' && !input.contra && input.relatedReference ? await returnHeldInSuspense(payload, request, input.relatedReference) : false
+    const fromSuspense = input.kind === 'reversal' && !input.contra && input.relatedReference ? await returnHeldInSuspense(payload, request, input.relatedReference, input.accountId) : false
     if (input.kind === 'reversal' && !input.contra && input.relatedReference && !fromSuspense) {
       const mirror = await mirrorOfPosting(payload, request, input.relatedReference, input.accountId, input.direction, input.amount)
       if (mirror) { contra = mirror.contra; extraLines = mirror.extraLines }
