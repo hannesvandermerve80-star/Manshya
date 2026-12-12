@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import type { Atm, Account } from '@/payload-types'
 import { atmHash, atmLimits, newSecret, notesValue, planNotes, safeEqual, startOfLusakaDay } from '@/lib/atm'
 import { cashCodeMatches } from '@/lib/cash-code'
-import { isBankingLive, maskName, postAdjustment, postDeposit, postTransfer, postWithdrawal, requireBankingLive, cashAccountOfPosting } from '@/lib/ledger'
+import { isBankingLive, maskName, postAdjustment, postDeposit, postTransfer, postWithdrawal, recordHeartbeat, requireBankingLive, cashAccountOfPosting } from '@/lib/ledger'
 import { formatMoney, isValidAccountNumber, parseKwacha } from '@/lib/money'
 import { rateLimit, readJsonObject } from '@/lib/request-security'
 
@@ -80,7 +80,7 @@ export async function POST(request: Request, context: { params: Promise<{ operat
     const bad = (error: string, status = 400) => json({ error }, status)
 
     if (operation === 'heartbeat' || operation === 'config') {
-      await payload.update({ collection: 'atms', id: atm.id, overrideAccess: true, depth: 0, data: { lastHeartbeatAt: new Date().toISOString(), ...(['commissioning', 'offline', 'degraded'].includes(atm.status) ? { status: 'online' } : {}), ...(typeof body.version === 'string' ? { applicationVersion: body.version.slice(0, 40) } : {}) } })
+      await recordHeartbeat(payload, atm.id, typeof body.version === 'string' ? body.version.slice(0, 40) : undefined)
       await flagUnconfirmed(payload, atm.id)
       return json(config_(await payload.findByID({ collection: 'atms', id: atm.id, overrideAccess: true, depth: 0 })))
     }
@@ -145,8 +145,10 @@ export async function POST(request: Request, context: { params: Promise<{ operat
         // An older posting has no ATM cash line to unwind, so its notes stay as recorded and the next count corrects them.
         const contra = await cashAccountOfPosting(payload, undefined, tx.ledgerReference)
         const cassette = contra === '1020' ? { atmId: atm.id, notes: asNotes(plan), direction: 'add' as const } : undefined
-        await postAdjustment(payload, undefined, { accountId, kind: 'reversal', direction: 'credit', contra, cassette, amount: tx.amount!, reason: `ATM ${atm.terminalId} did not pay out cash (${tx.reference})`, relatedReference: tx.ledgerReference ?? undefined })
-        await payload.update({ collection: 'atm-transactions', id: tx.id, overrideAccess: true, depth: 0, data: { status: 'reversed', note: cassette ? 'Machine reported that no cash was paid out. Money returned.' : 'Machine reported that no cash was paid out. Money returned. This payout predates ATM cash on the ledger: count the cassettes to correct the notes.' } })
+        // The settlement record ("reversed") commits with the refund. If the refund already committed on an earlier
+        // attempt, this only completes the settlement: no second credit, no second note return.
+        await postAdjustment(payload, undefined, { accountId, kind: 'reversal', direction: 'credit', contra, cassette, amount: tx.amount!, reason: `ATM ${atm.terminalId} did not pay out cash (${tx.reference})`, relatedReference: tx.ledgerReference ?? undefined,
+          then: (_refund, req) => payload.update({ collection: 'atm-transactions', id: tx.id, req: req as PayloadRequest, overrideAccess: true, depth: 0, data: { status: 'reversed', note: cassette ? 'Machine reported that no cash was paid out. Money returned.' : 'Machine reported that no cash was paid out. Money returned. This payout predates ATM cash on the ledger: count the cassettes to correct the notes.' } }) })
         return json({ ok: true, reversed: true })
       } catch {
         await payload.update({ collection: 'atm-transactions', id: tx.id, overrideAccess: true, depth: 0, data: { status: 'unconfirmed', note: 'Machine reported a failed payout and the automatic reversal did not post. Staff must reverse it.' } })
@@ -198,8 +200,11 @@ export async function POST(request: Request, context: { params: Promise<{ operat
       if (amount <= 0) return bad('No notes were counted.')
       if (amount > atmLimits().perDeposit) return bad(`The most you can deposit in one go is ${formatMoney(atmLimits().perDeposit)}.`, 409)
       const reference = ref()
-      const entry = await postDeposit(payload, undefined, { accountId: own.id, amount, method: 'atm', externalReference: reference, cassette: { atmId: atm.id, notes: asNotes(plan), direction: 'add' },
-        then: (posted, req) => payload.create({ collection: 'atm-transactions', req: req as PayloadRequest, overrideAccess: true, depth: 0, data: { reference, terminal: atm.id, type: 'deposit', status: 'completed', account: own.id, owner: ownerId, amount, notes: toNotes(plan), ledgerReference: posted.reference } }) })
+      // The machine has already taken the notes: credit them first. The deposit record follows; if it cannot be written
+      // the credit stands (the customer keeps their money) and the failure is logged for operations to add the record.
+      const entry = await postDeposit(payload, undefined, { accountId: own.id, amount, method: 'atm', externalReference: reference, cassette: { atmId: atm.id, notes: asNotes(plan), direction: 'add' } })
+      try { await payload.create({ collection: 'atm-transactions', overrideAccess: true, depth: 0, data: { reference, terminal: atm.id, type: 'deposit', status: 'completed', account: own.id, owner: ownerId, amount, notes: toNotes(plan), ledgerReference: entry.reference } }) }
+      catch (error) { payload.logger.error(`[atm] deposit ${entry.reference} credited, but its ATM record was not saved: ${error instanceof Error ? error.message : 'unknown error'}`) }
       return json({ reference, amount, balanceAfter: entry.balanceAfter })
     }
 

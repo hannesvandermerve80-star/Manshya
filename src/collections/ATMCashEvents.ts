@@ -34,8 +34,9 @@ export const ATMCashEvents: CollectionConfig = {
         const atm = await req.payload.findByID({ collection: 'atms', id: idOf(data.atm), req, depth: 0, overrideAccess: true }).catch(() => { throw new APIError('Choose the ATM.', 400) })
         // A count is bound to the cassettes as they stood when it was recorded: if any cash moves before approval, the
         // count is stale and must be redone, so a later load is never mistaken for a shortage.
-        const before = data.kind === 'count' ? { notes20: atm.cash?.notes20 ?? 0, notes50: atm.cash?.notes50 ?? 0, notes100: atm.cash?.notes100 ?? 0 } : undefined
-        return { atm: idOf(data.atm), kind: data.kind, notes, reason: String(data.reason).trim(), reference: `ACE-${randomBytes(6).toString('hex').toUpperCase()}`, status: 'pending', requestedBy: req.user.id, before }
+        const counting = data.kind === 'count'
+        const before = counting ? { notes20: atm.cash?.notes20 ?? 0, notes50: atm.cash?.notes50 ?? 0, notes100: atm.cash?.notes100 ?? 0 } : undefined
+        return { atm: idOf(data.atm), kind: data.kind, notes, reason: String(data.reason).trim(), reference: `ACE-${randomBytes(6).toString('hex').toUpperCase()}`, status: 'pending', requestedBy: req.user.id, before, cashRevision: counting ? (atm.cashRevision ?? 0) : null }
       }
       // The decision itself is saved by decideAtmCashEvent inside the ledger transaction; let that save through.
       if (context?.atmCashDecision === true) return data
@@ -80,6 +81,7 @@ export const ATMCashEvents: CollectionConfig = {
     { name: 'after', type: 'group', access: { create: noField, update: noField }, admin: { readOnly: true, description: 'Cassettes after the event.' }, fields: [
       { name: 'notes20', type: 'number' }, { name: 'notes50', type: 'number' }, { name: 'notes100', type: 'number' },
     ] },
+    { name: 'cashRevision', type: 'number', access: { create: noField, update: noField }, admin: { readOnly: true, description: 'Counts only: the ATM cash revision when the count was recorded. Approval requires it to be unchanged.' } },
     { name: 'differenceNgwee', type: 'number', access: { create: noField, update: noField }, admin: { readOnly: true, description: 'Counts only: counted minus recorded, in ngwee. Negative is a shortage.' } },
     { name: 'differenceKwacha', type: 'text', virtual: true, access: { create: noField, update: noField }, admin: { readOnly: true }, hooks: { afterRead: [({ siblingData }) => (Number(siblingData?.differenceNgwee ?? 0) / 100).toFixed(2)] } },
     { name: 'journalReference', type: 'text', index: true, access: { create: noField, update: noField }, admin: { readOnly: true } },

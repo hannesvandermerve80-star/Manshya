@@ -1243,6 +1243,10 @@ export interface Atm {
    */
   acceptsDeposits?: boolean | null;
   /**
+   * Goes up by one with every change to the cassettes. A count is only approved if nothing has moved since it was recorded.
+   */
+  cashRevision?: number | null;
+  /**
    * Notes in the cassettes. Changed only by ATM cash events (load, unload, count, each approved by a second person) and by the machine as it pays out or takes deposits.
    */
   cash?: {
@@ -1424,6 +1428,10 @@ export interface AtmCashEvent {
     notes50?: number | null;
     notes100?: number | null;
   };
+  /**
+   * Counts only: the ATM cash revision when the count was recorded. Approval requires it to be unchanged.
+   */
+  cashRevision?: number | null;
   /**
    * Counts only: counted minus recorded, in ngwee. Negative is a shortage.
    */
@@ -2991,6 +2999,7 @@ export interface AtmsSelect<T extends boolean = true> {
         siteType?: T;
       };
   acceptsDeposits?: T;
+  cashRevision?: T;
   cash?:
     | T
     | {
@@ -3087,6 +3096,7 @@ export interface AtmCashEventsSelect<T extends boolean = true> {
         notes50?: T;
         notes100?: T;
       };
+  cashRevision?: T;
   differenceNgwee?: T;
   differenceKwacha?: T;
   journalReference?: T;

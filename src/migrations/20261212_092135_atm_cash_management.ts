@@ -1,6 +1,26 @@
 import { MigrateUpArgs, MigrateDownArgs, sql } from '@payloadcms/db-sqlite'
 
-export async function up({ db, payload, req }: MigrateUpArgs): Promise<void> {
+type Db = MigrateUpArgs['db']
+
+/**
+ * Run every statement of this migration as one unit. Payload transactions are off for SQLite in this project, so the
+ * runner gives no transaction: without this, a failure part-way would leave tables behind and block a retry. A
+ * savepoint opens a transaction when none is open, and nests inside one when it is.
+ */
+async function atomically(db: Db, statements: () => Promise<void>) {
+  await db.run(sql`SAVEPOINT atm_cash_management;`)
+  try {
+    await statements()
+    await db.run(sql`RELEASE SAVEPOINT atm_cash_management;`)
+  } catch (error) {
+    await db.run(sql`ROLLBACK TO SAVEPOINT atm_cash_management;`)
+    await db.run(sql`RELEASE SAVEPOINT atm_cash_management;`)
+    throw error
+  }
+}
+
+export async function up({ db }: MigrateUpArgs): Promise<void> {
+  await atomically(db, async () => {
   await db.run(sql`CREATE TABLE \`atm_cash_events\` (
   	\`id\` integer PRIMARY KEY NOT NULL,
   	\`reference\` text,
@@ -21,6 +41,7 @@ export async function up({ db, payload, req }: MigrateUpArgs): Promise<void> {
   	\`after_notes20\` numeric,
   	\`after_notes50\` numeric,
   	\`after_notes100\` numeric,
+  	\`cash_revision\` numeric,
   	\`difference_ngwee\` numeric,
   	\`journal_reference\` text,
   	\`updated_at\` text DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) NOT NULL,
@@ -76,6 +97,7 @@ export async function up({ db, payload, req }: MigrateUpArgs): Promise<void> {
   	\`version_after_notes20\` numeric,
   	\`version_after_notes50\` numeric,
   	\`version_after_notes100\` numeric,
+  	\`version_cash_revision\` numeric,
   	\`version_difference_ngwee\` numeric,
   	\`version_journal_reference\` text,
   	\`version_updated_at\` text,
@@ -116,23 +138,25 @@ export async function up({ db, payload, req }: MigrateUpArgs): Promise<void> {
   await db.run(sql`CREATE INDEX \`_atm_cash_events_v_rels_path_idx\` ON \`_atm_cash_events_v_rels\` (\`path\`);`)
   await db.run(sql`CREATE INDEX \`_atm_cash_events_v_rels_admins_id_idx\` ON \`_atm_cash_events_v_rels\` (\`admins_id\`);`)
   await db.run(sql`CREATE INDEX \`_atm_cash_events_v_rels_users_id_idx\` ON \`_atm_cash_events_v_rels\` (\`users_id\`);`)
+  await db.run(sql`ALTER TABLE \`atms\` ADD \`cash_revision\` numeric DEFAULT 0;`)
+  await db.run(sql`ALTER TABLE \`_atms_v\` ADD \`version_cash_revision\` numeric DEFAULT 0;`)
   await db.run(sql`ALTER TABLE \`payload_locked_documents_rels\` ADD \`atm_cash_events_id\` integer REFERENCES atm_cash_events(id);`)
   await db.run(sql`CREATE INDEX \`payload_locked_documents_rels_atm_cash_events_id_idx\` ON \`payload_locked_documents_rels\` (\`atm_cash_events_id\`);`)
+  })
 }
 
-export async function down({ db, payload, req }: MigrateDownArgs): Promise<void> {
+export async function down({ db }: MigrateDownArgs): Promise<void> {
   // Cash events are audit records (who recorded and approved each cash movement, and the cassettes before and after).
-  // Their journals stay on the ledger, so dropping the events would leave journals without their approvals. Refuse,
-  // unless the installation has none.
+  // Their journals stay on the ledger, so dropping the events would leave journals without their approvals.
   const rows = await db.all<{ n: number }>(sql`SELECT COUNT(*) AS n FROM \`atm_cash_events\`;`)
   if (Number(rows[0]?.n ?? 0) > 0) throw new Error(`Refusing to roll back: ${rows[0].n} ATM cash event(s) would be lost. Export and archive them with their journal references first.`)
   // Once the ATM cash release has started on this database, cassettes and 1020 move together. An earlier release
   // would move cassettes alone, and the kept opening marker would stop a later upgrade from re-establishing that.
   const opened = await db.all<{ n: number }>(sql`SELECT COUNT(*) AS n FROM \`journal_entries\` WHERE \`reference\` = 'ATM-CASH-CUTOVER';`)
   if (Number(opened[0]?.n ?? 0) > 0) throw new Error('Refusing to roll back: ATM cash is already on the general ledger (ATM-CASH-CUTOVER). An earlier release would let cassette notes drift from account 1020. Roll forward with a fix instead.')
+  await atomically(db, async () => {
   // First remove the locked-documents link to atm_cash_events (rebuild that table without the column), so the drops
-  // below cannot hit a foreign key. The pragma is not relied on: SQLite ignores it inside a transaction.
-  await db.run(sql`PRAGMA foreign_keys=OFF;`)
+  // below cannot hit a foreign key. The foreign_keys pragma is not relied on: SQLite ignores it inside a transaction.
   await db.run(sql`CREATE TABLE \`__new_payload_locked_documents_rels\` (
   	\`id\` integer PRIMARY KEY NOT NULL,
   	\`order\` integer,
@@ -214,7 +238,6 @@ export async function down({ db, payload, req }: MigrateDownArgs): Promise<void>
   await db.run(sql`INSERT INTO \`__new_payload_locked_documents_rels\`("id", "order", "parent_id", "path", "admins_id", "media_id", "folders_id", "tags_id", "users_id", "applications_id", "application_documents_id", "support_requests_id", "otp_challenges_id", "accounts_id", "transactions_id", "deposits_id", "commitment_fees_id", "withdrawal_requests_id", "notifications_id", "beneficiaries_id", "bill_payments_id", "cards_id", "cash_out_codes_id", "atms_id", "atm_transactions_id", "atm_sessions_id", "leaders_id", "whatsapp_sessions_id", "push_subscriptions_id", "vacancies_id", "job_applications_id", "job_application_documents_id", "careers_audit_id", "adjustments_id", "risk_flags_id", "scheduled_transfers_id", "loan_applications_id", "gl_accounts_id", "journal_entries_id") SELECT "id", "order", "parent_id", "path", "admins_id", "media_id", "folders_id", "tags_id", "users_id", "applications_id", "application_documents_id", "support_requests_id", "otp_challenges_id", "accounts_id", "transactions_id", "deposits_id", "commitment_fees_id", "withdrawal_requests_id", "notifications_id", "beneficiaries_id", "bill_payments_id", "cards_id", "cash_out_codes_id", "atms_id", "atm_transactions_id", "atm_sessions_id", "leaders_id", "whatsapp_sessions_id", "push_subscriptions_id", "vacancies_id", "job_applications_id", "job_application_documents_id", "careers_audit_id", "adjustments_id", "risk_flags_id", "scheduled_transfers_id", "loan_applications_id", "gl_accounts_id", "journal_entries_id" FROM \`payload_locked_documents_rels\`;`)
   await db.run(sql`DROP TABLE \`payload_locked_documents_rels\`;`)
   await db.run(sql`ALTER TABLE \`__new_payload_locked_documents_rels\` RENAME TO \`payload_locked_documents_rels\`;`)
-  await db.run(sql`PRAGMA foreign_keys=ON;`)
   await db.run(sql`CREATE INDEX \`payload_locked_documents_rels_order_idx\` ON \`payload_locked_documents_rels\` (\`order\`);`)
   await db.run(sql`CREATE INDEX \`payload_locked_documents_rels_parent_idx\` ON \`payload_locked_documents_rels\` (\`parent_id\`);`)
   await db.run(sql`CREATE INDEX \`payload_locked_documents_rels_path_idx\` ON \`payload_locked_documents_rels\` (\`path\`);`)
@@ -253,9 +276,12 @@ export async function down({ db, payload, req }: MigrateDownArgs): Promise<void>
   await db.run(sql`CREATE INDEX \`payload_locked_documents_rels_loan_applications_id_idx\` ON \`payload_locked_documents_rels\` (\`loan_applications_id\`);`)
   await db.run(sql`CREATE INDEX \`payload_locked_documents_rels_gl_accounts_id_idx\` ON \`payload_locked_documents_rels\` (\`gl_accounts_id\`);`)
   await db.run(sql`CREATE INDEX \`payload_locked_documents_rels_journal_entries_id_idx\` ON \`payload_locked_documents_rels\` (\`journal_entries_id\`);`)
+  await db.run(sql`ALTER TABLE \`atms\` DROP COLUMN \`cash_revision\`;`)
+  await db.run(sql`ALTER TABLE \`_atms_v\` DROP COLUMN \`version_cash_revision\`;`)
   // Then the event tables, children first. Journals already booked by ATM cash events stay: the ledger is immutable.
   await db.run(sql`DROP TABLE \`atm_cash_events_rels\`;`)
   await db.run(sql`DROP TABLE \`_atm_cash_events_v_rels\`;`)
   await db.run(sql`DROP TABLE \`_atm_cash_events_v\`;`)
   await db.run(sql`DROP TABLE \`atm_cash_events\`;`)
+  })
 }

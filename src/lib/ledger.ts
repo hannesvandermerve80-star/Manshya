@@ -122,7 +122,7 @@ export async function applyCassette(payload: Payload, req: Partial<PayloadReques
     next[`notes${d}`] += change.direction === 'add' ? n : -n
     if (next[`notes${d}`] < 0) throw new APIError('This machine does not hold those notes right now. Try a different amount.', 409)
   }
-  await payload.update({ collection: 'atms', id: change.atmId, req, depth: 0, overrideAccess: true, context: { cassette: true }, data: { cash: next } })
+  await payload.update({ collection: 'atms', id: change.atmId, req, depth: 0, overrideAccess: true, context: { cassette: true }, data: { cash: next, cashRevision: (atm.cashRevision ?? 0) + 1 } })
   return next
 }
 const notesValueNgwee = (notes: CassetteChange['notes']) => ((notes[20] ?? 0) * 20 + (notes[50] ?? 0) * 50 + (notes[100] ?? 0) * 100) * 100
@@ -198,14 +198,12 @@ export async function inLedgerTransaction<T>(payload: Payload, existing: Partial
 }
 
 /** Staff-confirmed money received from outside (bank transfer, mobile money, cash). */
-export async function postDeposit(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; method: string; externalReference: string; cassette?: CassetteChange; then?: (entry: Awaited<ReturnType<typeof post>>, req: Partial<PayloadRequest>) => Promise<unknown> }) {
+export async function postDeposit(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; method: string; externalReference: string; cassette?: CassetteChange }) {
   requireBankingLive()
   return inLedgerTransaction(payload, req, async request => { const entry = await post(payload, request, {
     accountId: input.accountId, direction: 'credit', amount: input.amount, type: 'deposit', allowApproved: true, contra: settlementAccountFor(input.method), cassette: input.cassette,
     narrative: `Deposit (${input.method.replace('-', ' ')}) ref ${input.externalReference}`, groupId: randomUUID(), reference: `DEP-${input.externalReference}`,
   })
-    // The machine's own record of the operation commits with the money, so a count can always see an open payout.
-    if (input.then) await input.then(entry, request)
     return entry
   })
 }
@@ -232,7 +230,10 @@ export async function postPayment(payload: Payload, req: Partial<PayloadRequest>
 }
 
 /** Bank charges, refunds, reversals and corrections posted by staff. Always a new entry; history is never edited. */
-export async function postAdjustment(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; kind: 'fee' | 'refund' | 'reversal' | 'adjustment'; direction: 'credit' | 'debit'; amount: number; reason: string; relatedReference?: string; contra?: GlCode; cassette?: CassetteChange }) {
+export async function postAdjustment(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; kind: 'fee' | 'refund' | 'reversal' | 'adjustment'; direction: 'credit' | 'debit'; amount: number; reason: string; relatedReference?: string; contra?: GlCode; cassette?: CassetteChange
+  /** Runs inside the same transaction after the posting (or with the existing refund, when settling a refund that already committed). */
+  then?: (entry: { reference: string }, req: Partial<PayloadRequest>) => Promise<unknown>
+}) {
   requireBankingLive()
   return inLedgerTransaction(payload, req, async request => {
     // Fees and fee refunds go to fee income; other reversals and corrections go to suspense unless the caller knows the source.
@@ -272,15 +273,23 @@ export async function postAdjustment(payload: Payload, req: Partial<PayloadReque
     const touchesAtm = atmNet !== 0 || (input.kind === 'reversal' && input.relatedReference ? await postingMovedAtmCash(payload, request, input.relatedReference) : false)
     // The machine's "cash not paid" refund returns notes: once per payout, checked inside this transaction, so a retry
     // or a machine report racing a staff settlement cannot credit the customer and add the notes twice.
-    if (cassette && input.kind === 'reversal' && input.relatedReference) {
-      const earlier = await payload.count({ collection: 'transactions', req: request as PayloadRequest, overrideAccess: true, where: { and: [{ type: { equals: 'reversal' } }, { relatedReference: { equals: input.relatedReference } }] } })
-      if (earlier.totalDocs) throw new APIError('This ATM payout has already been refunded.', 409)
+    if ((cassette || input.then) && input.kind === 'reversal' && input.relatedReference) {
+      const earlier = (await payload.find({ collection: 'transactions', req: request as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { and: [{ type: { equals: 'reversal' } }, { relatedReference: { equals: input.relatedReference } }] } })).docs[0]
+      if (earlier) {
+        // The refund already committed (its settlement record may not have): finish the settlement with that refund,
+        // without a second credit or cassette addition. Without a settlement step there is nothing to finish: refuse.
+        if (!input.then) throw new APIError('This ATM payout has already been refunded.', 409)
+        await input.then(earlier as { reference: string }, request)
+        return earlier
+      }
     }
     if (touchesAtm && !cassette) throw new APIError('ATM cash postings are not reversed by adjustment. Correct the customer with an adjustment (it goes to suspense), and settle the machine cash with an ATM cash count.', 409)
-    return post(payload, request, {
+    const entry = await post(payload, request, {
       accountId: input.accountId, direction: input.direction, amount: input.amount, type: input.kind, relatedReference: input.relatedReference, contra, extraLines, cassette,
       narrative: `${input.kind[0].toUpperCase()}${input.kind.slice(1)}: ${input.reason}`, groupId: randomUUID(), reference: `ADJ-${randomUUID()}`,
     })
+    if (input.then) await input.then(entry, request)
+    return entry
   })
 }
 
@@ -551,10 +560,9 @@ export async function decideAtmCashEvent(payload: Payload, req: Partial<PayloadR
     const notes = { 20: event.notes?.notes20 ?? 0, 50: event.notes?.notes50 ?? 0, 100: event.notes?.notes100 ?? 0 }
     for (const n of Object.values(notes)) if (!Number.isSafeInteger(n) || n < 0 || n > 100_000) throw new APIError('The note count is not valid.', 400)
     const before: Notes3 = { notes20: atm.cash?.notes20 ?? 0, notes50: atm.cash?.notes50 ?? 0, notes100: atm.cash?.notes100 ?? 0 }
-    if (kind === 'count') {
-      const seen = event.before
-      if (!seen || (['notes20', 'notes50', 'notes100'] as const).some(k => (seen[k] ?? 0) !== before[k])) throw new APIError('Cash in this ATM has moved since the count was recorded. Reject this count and record a fresh one.', 409)
-    }
+    // A count is valid only if no cash has moved at all since it was recorded: compared by revision, not by quantity,
+    // because movements can cancel out (a shortage booked, then a load) and the same shortage must not be booked twice.
+    if (kind === 'count' && (event.cashRevision ?? -1) !== (atm.cashRevision ?? 0)) throw new APIError('Cash in this ATM has moved since the count was recorded. Reject this count and record a fresh one.', 409)
     const ref = `JE-${event.reference}`
     const value = notesValueNgwee(notes)
     let after: Notes3, difference = 0, journalReference: string | null = ref
@@ -566,7 +574,7 @@ export async function decideAtmCashEvent(payload: Payload, req: Partial<PayloadR
     } else {
       after = { notes20: notes[20], notes50: notes[50], notes100: notes[100] }
       difference = value - cassetteValueNgwee(before)
-      await payload.update({ collection: 'atms', id: atmId, req: r, depth: 0, overrideAccess: true, context: { cassette: true }, data: { cash: after } })
+      await payload.update({ collection: 'atms', id: atmId, req: r, depth: 0, overrideAccess: true, context: { cassette: true }, data: { cash: after, cashRevision: (atm.cashRevision ?? 0) + 1 } })
       if (difference === 0) journalReference = null
       else {
         const d = Math.abs(difference)
@@ -630,4 +638,18 @@ export async function ledgerReport(payload: Payload) {
     return { tb, rec, atms, pendingCashEvents }
   }
   return ledgerTransactionsReady(payload) ? inLedgerTransaction(payload, undefined, read) : read({})
+}
+
+/**
+ * Record an ATM heartbeat, and bring a commissioning, offline or degraded terminal online. The status is decided from a
+ * fresh read under the ledger lock, so a heartbeat never overrides maintenance that staff set a moment earlier (staff
+ * may be loading or counting cash). Without ledger transactions the heartbeat is recorded without changing status.
+ */
+export async function recordHeartbeat(payload: Payload, atmId: number | string, version?: string) {
+  const write = async (req: Partial<PayloadRequest>, promote: boolean) => {
+    const atm = promote ? await payload.findByID({ collection: 'atms', id: atmId, req: req as PayloadRequest, depth: 0, overrideAccess: true }) : null
+    const online = atm && ['commissioning', 'offline', 'degraded'].includes(atm.status ?? '')
+    await payload.update({ collection: 'atms', id: atmId, req: req as PayloadRequest, depth: 0, overrideAccess: true, data: { lastHeartbeatAt: new Date().toISOString(), ...(online ? { status: 'online' as const } : {}), ...(version ? { applicationVersion: version } : {}) } })
+  }
+  return ledgerTransactionsReady(payload) ? inLedgerTransaction(payload, undefined, req => write(req, true)) : write({}, false)
 }

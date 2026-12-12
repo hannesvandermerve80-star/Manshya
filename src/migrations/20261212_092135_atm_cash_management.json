@@ -12760,6 +12760,14 @@
           "autoincrement": false,
           "default": false
         },
+        "cash_revision": {
+          "name": "cash_revision",
+          "type": "numeric",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false,
+          "default": 0
+        },
         "cash_notes20": {
           "name": "cash_notes20",
           "type": "numeric",
@@ -13074,6 +13082,14 @@
           "notNull": false,
           "autoincrement": false,
           "default": false
+        },
+        "version_cash_revision": {
+          "name": "version_cash_revision",
+          "type": "numeric",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false,
+          "default": 0
         },
         "version_cash_notes20": {
           "name": "version_cash_notes20",
@@ -14935,6 +14951,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "cash_revision": {
+          "name": "cash_revision",
+          "type": "numeric",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "difference_ngwee": {
           "name": "difference_ngwee",
           "type": "numeric",
@@ -15339,6 +15362,13 @@
         },
         "version_after_notes100": {
           "name": "version_after_notes100",
+          "type": "numeric",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "version_cash_revision": {
+          "name": "version_cash_revision",
           "type": "numeric",
           "primaryKey": false,
           "notNull": false,
@@ -27807,6 +27837,6 @@
   "internal": {
     "indexes": {}
   },
-  "id": "3e4d4bb6-2a79-4b03-9d56-6b1fdb4ebdb2",
+  "id": "4063eccb-10a2-4606-ba8a-0ba5d6c91f74",
   "prevId": "00000000-0000-0000-0000-000000000000"
 }
