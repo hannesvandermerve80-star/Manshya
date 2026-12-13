@@ -141,7 +141,7 @@ export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: str
 
   function Switcher() {
     if (!data || data.accounts.length < 2) return null
-    return <div className="one-switch" role="group" aria-label="Choose an account">{data.accounts.map(a => <button key={a.accountNumber} className={a.accountNumber === account?.accountNumber ? 'active' : ''} aria-pressed={a.accountNumber === account?.accountNumber} onClick={() => choose(a.accountNumber)}>{accountTypeName(a)}<small>{a.accountNumber.slice(-4).padStart(8, '•')}</small></button>)}</div>
+    return <div className="one-switch" role="group" aria-label="Choose an account">{data.accounts.map(a => <button key={a.accountNumber} className={a.accountNumber === account?.accountNumber ? 'active' : ''} aria-pressed={a.accountNumber === account?.accountNumber} onClick={() => choose(a.accountNumber)}>{accountTypeName(a)}<small>{a.accountNumber.slice(-4).padStart(8, '•')}{a.status !== 'active' ? ` · ${a.status === 'approved' ? 'Not yet funded' : a.status.charAt(0).toUpperCase() + a.status.slice(1).replace(/-/g, ' ')}` : ''}</small></button>)}</div>
   }
 
   let body: ReactNode
@@ -149,7 +149,7 @@ export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: str
   else if (!data) body = <div className="page"><div role="status" className="content-card">Loading your account…</div></div>
   else if (!account) body = <div className="page"><div className="content-card"><h2>Open your account</h2><a className="app-button primary" href="/apply">Continue your application</a></div></div>
   else if (screen === 'home') body = <HomeScreen name={name} lockable={lockable} data={data} account={account} unread={unread} go={go} refresh={refresh} />
-  else if (!opened) body = <div className="page"><Banner>Available once your account is approved.</Banner></div>
+  else if (!opened) body = <div className="page"><Banner>Available once your account is approved.</Banner><p className="one-muted">We never ask for your PIN, password or codes.</p></div>
   else if (screen === 'transfers') {
     const items: [string, string, IconName][] = [['pay', 'Pay a beneficiary', 'send'], ['own', 'Between your accounts', 'transact'], ['beneficiaries', 'Beneficiaries', 'users'], ['scheduled', 'Scheduled payments', 'calendar']]
     const available = account.balance - (account.held ?? 0)
@@ -326,6 +326,7 @@ function HomeScreen({ name, lockable, data, account, unread, go, refresh }: { na
     { badge: 'SECURITY', title: lockable ? 'Your app locks itself.' : 'Lock your app.', cta: 'Security settings', fn: () => go('profile') },
   ]
   return <div className="page home-page">
+    <h1 className="sr-only">Home</h1>
     <section className="hero-carousel" aria-label="Highlights" onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)} onFocus={() => setPaused(true)} onBlur={() => setPaused(false)}>
       <div className="hero-track" style={{ transform: `translateX(-${slide * 100}%)` }}>
         {slides.map((sl, i) => <article key={sl.badge} className={`hero-slide slide-${i + 1}`} aria-hidden={slide !== i}>
@@ -337,7 +338,7 @@ function HomeScreen({ name, lockable, data, account, unread, go, refresh }: { na
       <div className="carousel-dots">{['Welcome', 'Saving', 'Security'].map((l, i) => <button key={l} className={slide === i ? 'active' : ''} aria-label={`Show ${l}`} aria-current={slide === i} onClick={() => setSlide(i)} />)}</div>
     </section>
     {!data.live && <Banner>Money services are not on yet.</Banner>}
-    {account.status === 'pending-approval' && <Banner>Awaiting approval.</Banner>}
+    {account.status === 'pending-approval' && <Banner>Awaiting approval. We never ask for your PIN, password or codes.</Banner>}
     {['frozen', 'closed', 'declined'].includes(account.status) && <Banner tone="error">This account is {account.status}. Call +260 955 548 500 for help.</Banner>}
     {commitShown && !data.commitment!.paidAt && <button className="one-nudge" onClick={() => go('accounts', 'commitment')}><b>Founding commitment fee:</b> {money(data.commitment!.feeNgwee)} <span>Open</span></button>}
     <section className="content-card feature-panel favourites"><div className="section-head"><div><span>FAVOURITES</span><h2>Your shortcuts</h2></div><button className="app-button secondary small" onClick={() => setEditing(e => !e)}>{editing ? 'Done' : 'Edit'}</button></div>
