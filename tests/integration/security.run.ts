@@ -2468,9 +2468,11 @@ await check('the general ledger cut-over runs once only', async () => {
     await payload.update({ collection: 'users', id: sender.id, overrideAccess: true, depth: 0, data: { appPinHash: hashPin('482913'), appPinFails: 0 } as never })
     assert.equal(await verifyAppPin(payload, sender.id as number, '482913'), 'ok')
     for (let i = 1; i < MAX_APP_PIN_FAILS; i++) await assert.rejects(verifyAppPin(payload, sender.id as number, '000001'), /not correct/)
+    await payload.update({ collection: 'users', id: sender.id, overrideAccess: true, depth: 0, data: { sessions: [{ id: `s-${run}`, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 3_600_000).toISOString() }] } as never })
     assert.equal(await verifyAppPin(payload, sender.id as number, '000001'), 'locked')
-    const u = await payload.findByID({ collection: 'users', id: sender.id, overrideAccess: true, showHiddenFields: true, depth: 0 } as never) as unknown as { appPinHash: string | null }
+    const u = await payload.findByID({ collection: 'users', id: sender.id, overrideAccess: true, showHiddenFields: true, depth: 0 } as never) as unknown as { appPinHash: string | null; sessions?: unknown[] | null }
     assert.equal(u.appPinHash, null, 'the PIN is removed at the limit')
+    assert.equal((u.sessions ?? []).length, 0, 'every signed-in session ends in the same transaction')
     await denied(verifyAppPin(payload, sender.id as number, '482913'))
   })
   await check('banks are offered only in their own country and each bank\'s account-number format is checked', async () => {
@@ -2722,7 +2724,15 @@ await check('the general ledger cut-over runs once only', async () => {
     const s0 = await balance(sAcc.id as number)
     const create = payload.create.bind(payload); let failed = false
     payload.create = (async (args: Parameters<typeof create>[0]) => { if (args.collection === 'notifications' && (args.data as { title?: string }).title === 'Scheduled transfer not sent') { failed = true; throw new Error('simulated notice failure') } return create(args) }) as typeof payload.create
-    try { await runDueSchedules(payload) } finally { payload.create = create }
+    // The runner's due list is ordered so the unfunded schedule comes first: the payable one must run after its failure.
+    const find = payload.find.bind(payload); let ordered = false
+    payload.find = (async (args: Parameters<typeof find>[0]) => {
+      const res = await find(args)
+      if (!ordered && args.collection === 'scheduled-transfers' && !args.req) { ordered = true; const rank = (d: { id: unknown }) => String(d.id) === String(unfunded.id) ? 0 : String(d.id) === String(payable.id) ? 1 : 2; res.docs.sort((x, y) => rank(x) - rank(y)) }
+      return res
+    }) as typeof payload.find
+    try { await runDueSchedules(payload) } finally { payload.create = create; payload.find = find }
+    assert.ok(ordered, 'the due list was ordered')
     assert.ok(failed, 'the failure notice was attempted')
     const u = await payload.findByID({ collection: 'scheduled-transfers', id: unfunded.id, overrideAccess: true, depth: 0 })
     assert.equal(u.failures, 1, 'the failure is recorded although its notice failed'); assert.ok(u.lastResult && u.lastResult !== 'Sent')

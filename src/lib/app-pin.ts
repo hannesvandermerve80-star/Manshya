@@ -23,7 +23,9 @@ export async function verifyAppPin(payload: Payload, userId: number | string, pi
     }
     const fails = (u.appPinFails ?? 0) + 1
     if (fails >= MAX_APP_PIN_FAILS) {
-      await payload.update({ collection: 'users', id: userId, req: r, overrideAccess: true, depth: 0, data: { appPinHash: null, appPinFails: 0 } as never })
+      // The PIN removal and the end of every signed-in session commit together: an interrupted request can never leave
+      // the session that reached the limit signed in.
+      await payload.update({ collection: 'users', id: userId, req: r, overrideAccess: true, depth: 0, data: { appPinHash: null, appPinFails: 0, sessions: [] } as never })
       return { locked: true as const }
     }
     await payload.update({ collection: 'users', id: userId, req: r, overrideAccess: true, depth: 0, data: { appPinFails: fails } as never })
