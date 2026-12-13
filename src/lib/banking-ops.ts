@@ -6,6 +6,7 @@ import { rateLimitSubject } from './rate-limit'
 import { cardNetworks, cardProgramme } from './card-processor'
 import { atmHash } from './atm'
 import { APIError, type Payload } from 'payload'
+import { customerLoans } from './loan-list'
 import type { User } from '@/payload-types'
 import { appAuth } from './app-auth'
 import { readJsonObject } from './request-security'
@@ -58,15 +59,7 @@ export async function handleRead(operation: string, payload: Payload, user: User
     const rows = await payload.find({ collection: 'beneficiaries', overrideAccess: false, user, depth: 0, limit: 100, sort: 'name', where: { and: [own, { removedAt: { exists: false } }] } })
     return json({ beneficiaries: rows.docs.map(b => ({ id: b.id, name: b.name, nickname: b.nickname ?? null, kind: b.kind, accountNumber: b.accountNumber ?? null, holderName: b.holderName ?? null, details: b.details ?? null, country: b.country ?? null, bankCode: b.bankCode ?? null, bankName: b.bankName ?? null, bankAccountNumber: b.bankAccountNumber ?? null, createdAt: b.createdAt })) })
   }
-  if (operation === 'loans') {
-    const rows = await payload.find({ collection: 'loan-applications', overrideAccess: false, user, depth: 1, limit: 20, sort: '-createdAt', where: own })
-    const loans = await Promise.all(rows.docs.map(async l => {
-      const live = l.status === 'disbursed' || l.status === 'repaid'
-      const outstanding = live && l.totalRepayable ? await loanOutstanding(payload, undefined, l.reference ?? '', l.totalRepayable) : null
-      return { id: l.id, reference: l.reference, amount: l.amount, termMonths: l.termMonths, purpose: l.purpose, status: l.status, staffNote: l.staffNote ?? null, createdAt: l.createdAt, interestRatePct: live ? l.interestRatePct ?? null : null, monthlyInstalment: live ? l.monthlyInstalment ?? null : null, totalRepayable: live ? l.totalRepayable ?? null : null, outstanding, disbursedAt: live ? l.disbursedAt ?? null : null, accountNumber: typeof l.account === 'object' && l.account ? l.account.accountNumber : null }
-    }))
-    return json({ loans })
-  }
+  if (operation === 'loans') return json({ loans: await customerLoans(payload, user) })
   if (operation === 'schedules') {
     const rows = await payload.find({ collection: 'scheduled-transfers', overrideAccess: false, user, depth: 1, limit: 50, sort: '-createdAt', where: own })
     return json({ schedules: rows.docs.map(r => ({ id: r.id, toAccountNumber: r.toAccountNumber, amount: r.amount, narrative: r.narrative ?? null, frequency: r.frequency, nextRunAt: r.nextRunAt, endsAt: r.endsAt ?? null, status: r.status, lastRunAt: r.lastRunAt ?? null, lastResult: r.lastResult ?? null, fromAccountNumber: typeof r.account === 'object' ? r.account.accountNumber : null })) })
