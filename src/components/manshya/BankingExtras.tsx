@@ -129,7 +129,9 @@ export function Scheduled({ account, ownAccounts = [] }: { account: AccountLite;
   const [to, setTo] = useState(''), [amount, setAmount] = useState(''), [frequency, setFrequency] = useState('monthly'), [startDate, setStart] = useState(''), [endDate, setEnd] = useState(''), [narrative, setNarr] = useState(''), [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [fe, setFe] = useState<Record<string, string>>({}), [done, setDone] = useState('')
   async function create(e: FormEvent) {
-    e.preventDefault(); setBusy(true); setErr(''); setFe({}); setDone('')
+    e.preventDefault(); setErr(''); setDone('')
+    const ap = amountProblem(amount, 100); if (ap) { setFe({ amount: ap }); return } // never submit an amount the form calls invalid
+    setBusy(true); setFe({})
     try {
       const r = await api<{ message: string }>('schedule-create', { fromAccountNumber: account.accountNumber, ...(to.startsWith('b:') ? { beneficiaryId: Number(to.slice(2)) } : { toAccountNumber: to.slice(2) }), amount, frequency, startDate: new Date(startDate).toISOString(), endDate: endDate ? new Date(endDate).toISOString() : '', narrative, password })
       setDone(r.message); setTo(''); setAmount(''); setNarr(''); setPassword(''); await reload()
@@ -165,7 +167,9 @@ function RepayLoan({ loan, onDone }: { loan: Loan; onDone: () => Promise<void> }
   const [amount, setAmount] = useState(loan.monthlyInstalment ? String(Math.min(loan.monthlyInstalment, loan.outstanding ?? loan.monthlyInstalment) / 100) : ''), [password, setPassword] = useState('')
   const [key, setKey] = useState(() => crypto.randomUUID()), [busy, setBusy] = useState(false), [err, setErr] = useState(''), [fe, setFe] = useState<Record<string, string>>({}), [done, setDone] = useState('')
   async function pay(e: FormEvent) {
-    e.preventDefault(); setBusy(true); setErr(''); setFe({}); setDone('')
+    e.preventDefault(); setErr(''); setDone('')
+    const ap = amountProblem(amount, 100); if (ap) { setFe({ amount: ap }); return } // never submit an amount the form calls invalid
+    setBusy(true); setFe({})
     try { const r = await api<{ message: string }>('loan-repay', { reference: loan.reference, amount, password, idempotencyKey: key }); setDone(r.message); setPassword(''); setKey(crypto.randomUUID()); await onDone() }
     catch (e) { const x = e as Error & { errors?: Record<string, string> }; setErr(x.message); setFe(x.errors ?? {}) } finally { setBusy(false) }
   }
