@@ -132,7 +132,7 @@ export function QuoteForm({ signedIn = false, customerId }: { signedIn?: boolean
     return e
   }, [v, signedIn])
   async function submit(e: FormEvent) {
-    e.preventDefault(); setError(''); setErrors(problems)
+    e.preventDefault(); setError(''); setSessionEnded(false); setWrongCustomer(false); setErrors(problems)
     if (Object.keys(problems).length) { setError('Please check the highlighted fields.'); return }
     setBusy(true)
     const message = `FX quote request\nSell: ${v.from}\nBuy: ${v.to}\nAmount: ${v.amount.replace(/,/g, '')} ${v.from}\nPurpose: ${v.purpose}\n${v.notes.trim() ? `Notes: ${v.notes.trim()}` : ''}`.trim()
@@ -150,7 +150,7 @@ export function QuoteForm({ signedIn = false, customerId }: { signedIn?: boolean
   return <form onSubmit={submit} noValidate className="space-y-5 rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-6 md:p-8">
     <div><h2 className="text-xl font-semibold">Request an FX quote</h2><p className="mt-2 text-sm text-[var(--muted)]">Never include passwords, card numbers or ID document details.</p></div>
     {sessionEnded && <p role="alert" className="rounded-xl border border-[var(--danger)] p-4 text-sm text-[var(--danger)]">Your session ended. <button type="button" className="font-semibold underline" onClick={() => { if (customerId === undefined || !signInAgain('fxquote', customerId, { from: v.from, to: v.to, amount: v.amount, purpose: v.purpose, notes: v.notes }, 'fx')) { setSessionEnded(false); setError('Your request could not be kept. Copy it, then sign in again.') } }}>Sign in again</button> to send this. Your request is kept.</p>}
-    {wrongCustomer && <p role="alert" className="rounded-xl border border-[var(--danger)] p-4 text-sm text-[var(--danger)]">You are signed in as someone else now. <button type="button" className="font-semibold underline" onClick={() => { if (customerId === undefined) return; void signOutAndBack('fxquote', customerId, { from: v.from, to: v.to, amount: v.amount, purpose: v.purpose, notes: v.notes }, 'fx').then(ok => { if (!ok) { setWrongCustomer(false); setError('Your request could not be kept. Copy it, then sign out.') } }) }}>Sign out</button>, then sign in to your account. Your request is kept for you.</p>}
+    {wrongCustomer && <p role="alert" className="rounded-xl border border-[var(--danger)] p-4 text-sm text-[var(--danger)]">You are signed in as someone else now. <button type="button" className="font-semibold underline" onClick={() => { if (customerId === undefined) return; void signOutAndBack('fxquote', customerId, { from: v.from, to: v.to, amount: v.amount, purpose: v.purpose, notes: v.notes }, 'fx').then(ok => { if (!ok) { setWrongCustomer(false); setError('Could not sign out. Copy your request, then sign out from Profile.') } }) }}>Sign out</button>, then sign in to your account. Your request is kept for you.</p>}
     {error && !sessionEnded && !wrongCustomer && <p role="alert" className="rounded-xl border border-[var(--danger)] p-4 text-sm text-[var(--danger)]">{error}</p>}
     <div className="grid gap-5 sm:grid-cols-2">
       {!signedIn && <><Field id="fxq-name" label="Name" value={v.name} onChange={x => patch('name', x)} error={errors.name} autoComplete="name" />

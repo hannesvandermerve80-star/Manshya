@@ -2819,6 +2819,26 @@ await check('the general ledger cut-over runs once only', async () => {
     const seen = await payload.findByID({ collection: 'accounts', id: biz.id, overrideAccess: false, user: asOwner, depth: 0 }) as unknown as { directors: unknown[] }
     assert.equal(seen.directors.length, 1, 'the owner sees what was requested')
   })
+  await check('another account is requested only by the customer who opened the form, with every director saved', async () => {
+    const { openAccount } = await import('../../src/lib/account-open')
+    const me = await mkUser('openbiz'), other = await mkUser('openbiz2')
+    await mkAccount(me.id as number, 88)
+    const meUser = await payload.findByID({ collection: 'users', id: me.id, overrideAccess: true, depth: 0 })
+    const confirmed: string[] = []
+    const okPassword = async () => { confirmed.push('checked') }
+    const base = { type: 'Business', businessName: 'Banda Trading', registrationNumber: 'PACRA-4321', directors: [{ fullName: 'Mary Banda', idNumber: '123456/78/1', phone: '' }, { fullName: 'John Phiri', idNumber: 'ZN7654321' }] }
+    const stale = await openAccount(payload, meUser, { ...base }, okPassword)
+    assert.equal(stale.status, 400, 'a form without the customer id must reload'); assert.equal(stale.body.reload, true)
+    const wrong = await openAccount(payload, meUser, { ...base, customerId: other.id }, okPassword)
+    assert.equal(wrong.status, 409); assert.equal(wrong.body.wrongCustomer, true)
+    assert.equal(confirmed.length, 0, 'refused before the password is even checked')
+    const ok = await openAccount(payload, meUser, { ...base, customerId: me.id }, okPassword)
+    assert.equal(ok.status, 200, String(ok.body.error)); assert.equal(ok.body.directors, 2, 'the app is told how many directors were saved')
+    const saved = await payload.find({ collection: 'accounts', overrideAccess: true, depth: 0, where: { accountNumber: { equals: ok.body.accountNumber as string } } })
+    assert.deepEqual((saved.docs[0] as unknown as { directors: { idNumber: string }[] }).directors.map(d => d.idNumber), ['123456/78/1', 'ZN7654321'])
+    const dupId = await openAccount(payload, meUser, { ...base, type: 'Business', customerId: me.id, directors: [{ fullName: 'A Person', idNumber: '123456781' }, { fullName: 'B Person', idNumber: '123456/78/1' }] }, okPassword)
+    assert.equal(dupId.status, 400, 'the same NRC twice is refused')
+  })
   await check('money goes to someone else only through a saved beneficiary; own accounts need none', async () => {
     const asUser = { ...sender, collection: 'users' } as never
     await assert.rejects(transferTarget(payload, asUser, { toAccountNumber: oAcc.accountNumber }), /beneficiary first/)
