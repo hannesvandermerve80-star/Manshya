@@ -60,11 +60,15 @@ export async function runDueSchedules(payload: Payload, now = new Date()) {
         if (!s) return null
         await payload.update({ collection: 'scheduled-transfers', id: s.id, req: req as PayloadRequest, overrideAccess: true, depth: 0, data: nextState(s, false, result) as never })
         const ownerId = typeof s.owner === 'object' && s.owner ? s.owner.id : null
-        if (ownerId) await payload.create({ collection: 'notifications', req: req as PayloadRequest, depth: 0, overrideAccess: true, data: { owner: ownerId, title: 'Scheduled transfer not sent', body: `${formatMoney(s.amount)} to ${s.toAccountNumber} could not be sent. ${result}`, kind: 'money' } })
         return { ownerId, amount: s.amount, to: s.toAccountNumber, result }
-      })
+      }).catch(err => { payload.logger.error(`[schedules] could not record the failure of schedule ${listed.id}: ${err instanceof Error ? err.message : 'unknown error'}`); return null })
       if (!failure) { skipped++; continue }
       failed++
+      // The failure is recorded. Its notice follows, best effort: a notice error never stops the remaining schedules.
+      if (failure.ownerId) {
+        try { await payload.create({ collection: 'notifications', depth: 0, overrideAccess: true, data: { owner: failure.ownerId as number, title: 'Scheduled transfer not sent', body: `${formatMoney(failure.amount)} to ${failure.to} could not be sent. ${failure.result}`, kind: 'money' } }) }
+        catch (err) { payload.logger.warn(`[schedules] failure notice for schedule ${listed.id} not saved: ${err instanceof Error ? err.message : 'unknown error'}`) }
+      }
     }
     // Push and email go out only after the run committed.
     if (sent) void Promise.resolve().then(() => sendPush(payload, sent!.ownerId as number, 'money')).catch(() => {})

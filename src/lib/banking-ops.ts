@@ -1,5 +1,5 @@
 import 'server-only'
-import { cancelCashCode, createCashSend } from './staff-money'
+import { cancelCashCode, createCashSend, cashSendShown } from './staff-money'
 import { createHmac, randomUUID } from 'node:crypto'
 import { cashOutLimitNgwee, cashSendHours, withdrawalPinProblem } from './cash-code'
 import { rateLimitSubject } from './rate-limit'
@@ -76,7 +76,8 @@ export async function handleRead(operation: string, payload: Payload, user: User
   }
   if (operation === 'cashouts') {
     const rows = await payload.find({ collection: 'cash-out-codes', overrideAccess: false, user, depth: 0, limit: 20, sort: '-createdAt', where: own })
-    return json({ limit: cashOutLimitNgwee(), hours: cashSendHours(), codes: rows.docs.map(r => ({ id: r.id, reference: r.reference, amount: r.amount, status: r.status === 'ready' && new Date(r.expiresAt).getTime() < Date.now() ? 'expired' : r.status, expiresAt: r.expiresAt, createdAt: r.createdAt, collectedAt: r.collectedAt ?? null })) })
+    const shown = await cashSendShown(payload, rows.docs)
+    return json({ limit: cashOutLimitNgwee(), hours: cashSendHours(), codes: rows.docs.map((r, i) => ({ id: r.id, reference: r.reference, amount: r.amount, status: shown[i], expiresAt: r.expiresAt, createdAt: r.createdAt, collectedAt: r.collectedAt ?? null })) })
   }
   if (operation === 'confirmation-letter') {
     const issuedAt = new Date().toISOString()

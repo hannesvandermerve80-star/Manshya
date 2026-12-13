@@ -60,9 +60,7 @@ export async function replaceBeneficiary(payload: Payload, id: number | string, 
     let cancelled = 0
     if (old.kind === 'manshya' && old.accountNumber && old.accountNumber !== data.accountNumber) {
       const owner = typeof old.owner === 'object' && old.owner ? old.owner.id : old.owner
-      const schedules = await payload.find({ collection: 'scheduled-transfers', req: r, depth: 0, limit: 0, pagination: false, overrideAccess: true, where: { and: [{ owner: { equals: owner } }, { status: { equals: 'active' } }, { toAccountNumber: { equals: old.accountNumber } }] } })
-      for (const s of schedules.docs) await payload.update({ collection: 'scheduled-transfers', id: s.id, req: r, overrideAccess: true, depth: 0, data: { status: 'cancelled' } })
-      cancelled = schedules.docs.length
+      cancelled = await cancelSchedulesTo(payload, r, owner, old.accountNumber)
     }
     return { beneficiary: created, cancelledSchedules: cancelled }
   })
@@ -81,10 +79,25 @@ export async function retireBeneficiary(payload: Payload, ownerId: number | stri
     if (!fresh || fresh.removedAt) return null
     await payload.update({ collection: 'beneficiaries', id: row.id, req: r, overrideAccess: true, depth: 0, data: { removedAt: new Date().toISOString() } })
     if (fresh.kind !== 'manshya' || !fresh.accountNumber) return 0
-    const schedules = await payload.find({ collection: 'scheduled-transfers', req: r, depth: 0, limit: 0, pagination: false, overrideAccess: true, where: { and: [{ owner: { equals: ownerId } }, { status: { equals: 'active' } }, { toAccountNumber: { equals: fresh.accountNumber } }] } })
-    for (const s of schedules.docs) await payload.update({ collection: 'scheduled-transfers', id: s.id, req: r, overrideAccess: true, depth: 0, data: { status: 'cancelled' } })
-    return schedules.docs.length
+    return cancelSchedulesTo(payload, r, ownerId, fresh.accountNumber)
   })
+}
+
+/**
+ * Inside a ledger transaction, after a Manshya beneficiary was retired: cancel the owner's active schedules to its
+ * account, unless the destination is still authorised another way: it is one of the owner's own accounts (own-account
+ * schedules need no beneficiary; older releases let customers save their own account), or another active beneficiary
+ * of the owner points to the same account (a duplicate saved earlier). Returns how many were cancelled.
+ */
+async function cancelSchedulesTo(payload: Payload, req: PayloadRequest, ownerId: unknown, accountNumber: string) {
+  const owner = ownerId as number
+  const own = await payload.count({ collection: 'accounts', req, overrideAccess: true, where: { and: [{ owner: { equals: owner } }, { accountNumber: { equals: accountNumber } }] } })
+  if (own.totalDocs) return 0
+  const still = await payload.count({ collection: 'beneficiaries', req, overrideAccess: true, where: { and: [{ owner: { equals: owner } }, { kind: { equals: 'manshya' } }, { accountNumber: { equals: accountNumber } }, { removedAt: { exists: false } }] } })
+  if (still.totalDocs) return 0
+  const schedules = await payload.find({ collection: 'scheduled-transfers', req, depth: 0, limit: 0, pagination: false, overrideAccess: true, where: { and: [{ owner: { equals: owner } }, { status: { equals: 'active' } }, { toAccountNumber: { equals: accountNumber } }] } })
+  for (const s of schedules.docs) await payload.update({ collection: 'scheduled-transfers', id: s.id, req, overrideAccess: true, depth: 0, data: { status: 'cancelled' } })
+  return schedules.docs.length
 }
 
 /**

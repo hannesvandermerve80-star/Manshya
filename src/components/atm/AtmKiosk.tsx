@@ -155,13 +155,13 @@ export default function AtmKiosk() {
     setScreen('working'); const notesOut: Notes = { '20': n['20'] ?? 0, '50': n['50'] ?? 0, '100': n['100'] ?? 0 }; setNotes(notesOut)
     let ok = false; try { ok = await device.current.dispense(notesOut) } catch { ok = false }
     // Report the outcome, retrying a short while. A payout the bank never hears about is flagged for staff to settle.
-    // (A 404 or 409 on a retry means an earlier attempt was recorded.)
-    let reported = false
-    for (let attempt = 0; attempt < 3 && !reported; attempt++) {
-      try { await call(key, 'withdraw-result', { reference, dispensed: ok }); reported = true }
-      catch (e) { if (e instanceof CallError && (e.status === 404 || e.status === 409)) { reported = attempt > 0; break }; await new Promise(r => setTimeout(r, 1500 * (attempt + 1))) }
+    // The customer is told the money is back only when the bank confirms the refund (reversed: true).
+    let refunded = false
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try { const r = await call<{ reversed?: boolean }>(key, 'withdraw-result', { reference, dispensed: ok }); refunded = r.reversed === true; break }
+      catch (e) { if (e instanceof CallError && e.status < 500) break; await new Promise(r => setTimeout(r, 1500 * (attempt + 1))) }
     }
-    if (!ok) { setError(reported ? 'We could not pay out your cash. The money taken from your account has been returned.' : `We could not pay out your cash. Our team will return the money to your account. Keep this reference: ${reference}.`); setScreen(session ? 'menu' : 'welcome'); return }
+    if (!ok) { setError(refunded ? 'We could not pay out your cash. The money taken from your account has been returned.' : `We could not pay out your cash. Our team will check this payout and return any money taken. Keep this reference: ${reference}.`); setScreen(session ? 'menu' : 'welcome'); return }
     setReceipt({ title, rows: [...rows, ['Amount', kw(total)], ['Reference', reference]] }); setScreen('take')
   }
   async function withdraw(kwacha: number) {

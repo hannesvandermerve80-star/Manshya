@@ -376,8 +376,8 @@ export async function cashSendDispensed(payload: Payload, tx: AtmPayout & { term
 /**
  * An ATM did not pay out a Cash Send (machine report or staff settlement) and the refund has committed: record the code
  * as cancelled rather than collected, and tell the sender the money is back. Runs after the refund, best effort: the
- * refund, the settlement and any cassette correction never depend on it. If it cannot be saved it is logged (the code
- * is unusable either way: the money is already back with the sender).
+ * refund, the settlement and any cassette correction never depend on it. If the record cannot be saved it is logged,
+ * and the customer still sees the send as cancelled: the list derives that from the reversed payout (cashSendShown).
  */
 export async function cashSendNotPaid(payload: Payload, tx: AtmPayout) {
   const ref = cashSendOfAtmPayout(tx)
@@ -385,10 +385,23 @@ export async function cashSendNotPaid(payload: Payload, tx: AtmPayout) {
   try {
     const doc = (await payload.find({ collection: 'cash-out-codes', depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: ref } } })).docs[0]
     if (!doc || doc.status !== 'collected') return
-    await inLedgerTransaction(payload, undefined, async req => {
+    const changed = await inLedgerTransaction(payload, undefined, async req => {
       const fresh = await payload.findByID({ collection: 'cash-out-codes', id: doc.id, req: req as PayloadRequest, depth: 0, overrideAccess: true })
-      if (fresh.status === 'collected') await payload.update({ collection: 'cash-out-codes', id: doc.id, req: req as PayloadRequest, depth: 0, overrideAccess: true, context: decided, data: { status: 'cancelled' } })
+      if (fresh.status !== 'collected') return false
+      await payload.update({ collection: 'cash-out-codes', id: doc.id, req: req as PayloadRequest, depth: 0, overrideAccess: true, context: decided, data: { status: 'cancelled' } })
+      return true
     })
-    await payload.create({ collection: 'notifications', depth: 0, overrideAccess: true, data: { owner: idOf(doc.owner) as number, title: 'Cash Send not paid out', body: `The ATM did not pay out Cash Send ${ref}. ${formatMoney(doc.amount)} is back in your account.`, kind: 'money' } })
+    // Told once: only the call that recorded the cancellation sends the notice.
+    if (changed) await payload.create({ collection: 'notifications', depth: 0, overrideAccess: true, data: { owner: idOf(doc.owner) as number, title: 'Cash Send not paid out', body: `The ATM did not pay out Cash Send ${ref}. ${formatMoney(doc.amount)} is back in your account.`, kind: 'money' } })
   } catch (error) { payload.logger.warn(`[cash-send] not-paid record for ${ref} not completed: ${error instanceof Error ? error.message : 'unknown error'}`) }
+}
+
+/**
+ * The status a customer sees for their Cash Send. A code recorded as collected whose ATM payout was reversed (the
+ * machine did not pay out and the money came back) shows as cancelled, even if recording that on the code failed.
+ */
+export async function cashSendShown(payload: Payload, codes: { reference?: string | null; status?: string | null; expiresAt: string }[]) {
+  const collected = codes.filter(c => c.status === 'collected' && c.reference).map(c => `WDR-${c.reference}`)
+  const reversed = collected.length ? new Set((await payload.find({ collection: 'atm-transactions', depth: 0, limit: collected.length, pagination: false, overrideAccess: true, where: { and: [{ ledgerReference: { in: collected } }, { status: { equals: 'reversed' } }] } })).docs.map(t => t.ledgerReference)) : new Set<string | null | undefined>()
+  return codes.map(c => c.status === 'ready' && new Date(c.expiresAt).getTime() < Date.now() ? 'expired' : c.status === 'collected' && reversed.has(`WDR-${c.reference}`) ? 'cancelled' : c.status)
 }

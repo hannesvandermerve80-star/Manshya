@@ -2682,6 +2682,17 @@ await check('the general ledger cut-over runs once only', async () => {
       payload.update = (async (args: Parameters<typeof update>[0]) => { if (args.collection === 'cash-out-codes') throw new Error('simulated code failure'); return update(args) }) as typeof payload.update
       try { await money.cashSendNotPaid(payload, { type: 'cash-code', ledgerReference: qRef, amount: 1_000 }) } finally { payload.update = update }
       assert.equal(await balance(sAcc.id as number), qPaid + 1_000, 'the refund never depends on the code record')
+      // The code still says collected, but the customer sees it as cancelled because its ATM payout was reversed.
+      const term = await mkAtm(`CS${run}`.slice(0, 12))
+      await payload.create({ collection: 'atm-transactions', overrideAccess: true, data: { reference: `ATM-${q.reference}`, terminal: term.id, type: 'cash-code', status: 'reversed', account: sAcc.id, owner: sender.id, amount: 1_000, ledgerReference: qRef } as never })
+      const stuck = await codeDoc(q.reference)
+      assert.equal(stuck.status, 'collected')
+      assert.deepEqual(await money.cashSendShown(payload, [{ status: stuck.status, reference: q.reference, expiresAt: new Date(Date.now() + 3_600_000).toISOString() }]), ['cancelled'])
+      // A second not-paid call never tells the sender twice.
+      const notices = async () => (await payload.count({ collection: 'notifications', overrideAccess: true, where: { and: [{ owner: { equals: sender.id } }, { title: { equals: 'Cash Send not paid out' } }] } })).totalDocs
+      const n0 = await notices()
+      await money.cashSendNotPaid(payload, { type: 'cash-code', ledgerReference, amount: 1_000 })
+      assert.equal(await notices(), n0, 'the notice is sent only by the call that recorded the cancellation')
     } finally { payload.create = create }
   })
   await check('a scheduled payment cannot be created for a beneficiary removed or changed meanwhile', async () => {
@@ -2700,6 +2711,43 @@ await check('the general ledger cut-over runs once only', async () => {
     const own = await createSchedule(payload, { ...data, toAccountNumber: oAcc.accountNumber! }, null)
     assert.equal(own.status, 'active')
     await payload.update({ collection: 'scheduled-transfers', id: own.id, overrideAccess: true, depth: 0, data: { status: 'cancelled' } as never })
+  })
+  await check('a failing failure notice never stops the scheduled run: the failure is recorded and later schedules still pay', async () => {
+    const { runDueSchedules } = await import('../../src/lib/scheduled-transfers')
+    const runAt = new Date(Date.now() - 60_000).toISOString()
+    const poor = await mkUser('schedpoor'), poorAcc = await mkAccount(poor.id as number, 83)
+    await postDeposit(payload, undefined, { accountId: poorAcc.id, amount: 100, method: 'cash', externalReference: `sched-poor-${run}` })
+    const unfunded = await payload.create({ collection: 'scheduled-transfers', overrideAccess: true, depth: 0, data: { owner: poor.id, account: poorAcc.id, toAccountNumber: oAcc.accountNumber, amount: 900_000, frequency: 'monthly', nextRunAt: new Date(Date.now() - 120_000).toISOString(), status: 'active' } as never })
+    const payable = await payload.create({ collection: 'scheduled-transfers', overrideAccess: true, depth: 0, data: { owner: sender.id, account: sAcc.id, toAccountNumber: oAcc.accountNumber, amount: 1_100, frequency: 'once', nextRunAt: runAt, status: 'active' } as never })
+    const s0 = await balance(sAcc.id as number)
+    const create = payload.create.bind(payload); let failed = false
+    payload.create = (async (args: Parameters<typeof create>[0]) => { if (args.collection === 'notifications' && (args.data as { title?: string }).title === 'Scheduled transfer not sent') { failed = true; throw new Error('simulated notice failure') } return create(args) }) as typeof payload.create
+    try { await runDueSchedules(payload) } finally { payload.create = create }
+    assert.ok(failed, 'the failure notice was attempted')
+    const u = await payload.findByID({ collection: 'scheduled-transfers', id: unfunded.id, overrideAccess: true, depth: 0 })
+    assert.equal(u.failures, 1, 'the failure is recorded although its notice failed'); assert.ok(u.lastResult && u.lastResult !== 'Sent')
+    assert.equal(await balance(sAcc.id as number), s0 - 1_100, 'the next schedule still paid')
+    assert.equal((await payload.findByID({ collection: 'scheduled-transfers', id: payable.id, overrideAccess: true, depth: 0 })).status, 'completed')
+    await payload.update({ collection: 'scheduled-transfers', id: unfunded.id, overrideAccess: true, depth: 0, data: { status: 'cancelled' } as never })
+  })
+  await check("removing a beneficiary keeps schedules still authorised another way: the customer's own account, or a duplicate entry", async () => {
+    const { retireBeneficiary } = await import('../../src/lib/beneficiaries')
+    const me = await mkUser('benkeep'), them = await mkUser('benkeep2')
+    const from = await mkAccount(me.id as number, 84), theirs = await mkAccount(them.id as number, 85)
+    const mine = await payload.create({ collection: 'accounts', overrideAccess: true, data: { accountNumber: mkAccountNumber(86), owner: me.id, status: 'approved', type: 'Savings' } as never })
+    const sched = (to: string) => payload.create({ collection: 'scheduled-transfers', overrideAccess: true, depth: 0, data: { owner: me.id, account: from.id, toAccountNumber: to, amount: 1_000, frequency: 'monthly', nextRunAt: new Date(Date.now() + 86_400_000).toISOString(), status: 'active' } as never })
+    const status = async (id: number | string) => (await payload.findByID({ collection: 'scheduled-transfers', id, overrideAccess: true, depth: 0 })).status
+    const legacy = await payload.create({ collection: 'beneficiaries', overrideAccess: true, depth: 0, data: { owner: me.id, name: 'Me (old release)', kind: 'manshya', accountNumber: mine.accountNumber } as never })
+    const ownSched = await sched(mine.accountNumber!)
+    assert.equal(await retireBeneficiary(payload, me.id as number, legacy), 0)
+    assert.equal(await status(ownSched.id), 'active', 'an own-account schedule is kept')
+    const d1 = await payload.create({ collection: 'beneficiaries', overrideAccess: true, depth: 0, data: { owner: me.id, name: 'Dup one', kind: 'manshya', accountNumber: theirs.accountNumber } as never })
+    const d2 = await payload.create({ collection: 'beneficiaries', overrideAccess: true, depth: 0, data: { owner: me.id, name: 'Dup two', kind: 'manshya', accountNumber: theirs.accountNumber } as never })
+    const dupSched = await sched(theirs.accountNumber!)
+    assert.equal(await retireBeneficiary(payload, me.id as number, d1), 0, 'another entry still authorises the account')
+    assert.equal(await status(dupSched.id), 'active')
+    assert.equal(await retireBeneficiary(payload, me.id as number, d2), 1, 'removing the last entry cancels it')
+    assert.equal(await status(dupSched.id), 'cancelled')
   })
   await check('money goes to someone else only through a saved beneficiary; own accounts need none', async () => {
     const asUser = { ...sender, collection: 'users' } as never
