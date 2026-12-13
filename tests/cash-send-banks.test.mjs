@@ -111,5 +111,7 @@ test('signed-in forms are sent only by the customer who opened them', async () =
   assert.equal(signedInFormProblem(null, { name: 'x' }), null, 'website forms are unaffected')
   assert.equal(signedInFormProblem(null, { signedIn: true }).status, 401, 'session ended')
   assert.equal(signedInFormProblem({ id: 8 }, { signedIn: true, customerId: 7 }).status, 409, 'another customer now signed in')
+  assert.equal(signedInFormProblem({ id: 8 }, { signedIn: true, customerId: 7 }).signal, 'wrongCustomer', 'a distinct signal, not session ended')
+  assert.equal(signedInFormProblem(null, { signedIn: true }).signal, 'sessionEnded')
   assert.equal(signedInFormProblem({ id: 7 }, { signedIn: true, customerId: '7' }), null)
 })

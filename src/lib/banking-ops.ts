@@ -358,6 +358,8 @@ export async function handlePost(operation: string, request: Request, payload: P
       Object.assign(errors, checkDirectors(body.directors).errors)
       if (Object.keys(errors).length) return json({ error: 'Check the highlighted fields.', errors }, 400)
     }
+    // A form opened by one customer is never sent under another (another tab may have signed in as someone else).
+    if (body.customerId !== undefined && String(body.customerId) !== String(user.id)) return json({ error: 'You are signed in as someone else now. Sign out, then sign in to the account that opened this form.', wrongCustomer: true }, 409)
     await confirm(user, body)
     const all = await payload.find({ collection: 'accounts', overrideAccess: false, user, depth: 0, limit: 10, sort: 'createdAt', where: { and: [{ owner: { equals: user.id } }, { status: { not_in: ['closed', 'declined'] } }] } })
     const primary = all.docs.find(a => ['approved', 'active'].includes(a.status ?? ''))
@@ -366,7 +368,9 @@ export async function handlePost(operation: string, request: Request, payload: P
     if (all.docs.length >= 3) return json({ error: 'You already have three accounts. That is the most we offer.' }, 409)
     const created = await payload.create({ collection: 'accounts', overrideAccess: true, depth: 0, context: { ledger: true }, data: { accountNumber: await generateAccountNumber(payload), owner: user.id, application: typeof primary.application === 'number' ? primary.application : undefined, type, status: 'pending-approval', openedInApp: true, ...(type === 'Business' ? { businessName, registrationNumber, nickname: businessName.slice(0, 60), directors: checkDirectors(body.directors).directors.map(d => ({ fullName: d.fullName, idNumber: d.idNumber, phone: d.phone || undefined })) } : {}) } })
     await addNotification(payload, undefined, user.id, `${type} account requested`, `Your ${type.toLowerCase()} account ${created.accountNumber} is with our team. We will tell you here and by email when it is approved.`, 'account')
-    return json({ ok: true, accountNumber: created.accountNumber, message: messages.accountRequested(type) })
+    // The number of directors saved, so the app can confirm none were lost.
+    const savedDirectors = Array.isArray((created as { directors?: unknown[] }).directors) ? (created as { directors: unknown[] }).directors.length : 0
+    return json({ ok: true, accountNumber: created.accountNumber, directors: savedDirectors, message: messages.accountRequested(type) })
   }
   if (operation === 'proof-of-payment') {
     const reference = text(body.reference, 80)

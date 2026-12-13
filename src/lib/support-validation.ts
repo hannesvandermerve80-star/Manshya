@@ -16,9 +16,9 @@ export function validateSupport(data: Partial<SupportValues>, opts: { accountNam
  * No session: it ended. A different customer: another tab signed in as someone else, and the form (or a draft restored
  * into it) belongs to the customer who opened it, so it is never sent under another account.
  */
-export function signedInFormProblem(user: { id: number | string } | null | undefined, body: { signedIn?: unknown; customerId?: unknown }): { status: 401 | 409; error: string } | null {
+export function signedInFormProblem(user: { id: number | string } | null | undefined, body: { signedIn?: unknown; customerId?: unknown }): { status: 401 | 409; error: string; signal: 'sessionEnded' | 'wrongCustomer' } | null {
   if (body.signedIn !== true) return null
-  if (!user) return { status: 401, error: 'Your session ended. Sign in again to send this.' }
-  if (body.customerId !== undefined && String(body.customerId) !== String(user.id)) return { status: 409, error: 'You are now signed in as someone else. Reopen this form.' }
+  if (!user) return { status: 401, error: 'Your session ended. Sign in again to send this.', signal: 'sessionEnded' }
+  if (body.customerId !== undefined && String(body.customerId) !== String(user.id)) return { status: 409, error: 'You are signed in as someone else now. Sign out, then sign in to the account that wrote this.', signal: 'wrongCustomer' }
   return null
 }

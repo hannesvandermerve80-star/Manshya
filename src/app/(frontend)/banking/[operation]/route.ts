@@ -154,7 +154,7 @@ export async function POST(request: Request, context: Context) {
       const errors = validateSupport(data as Partial<SupportValues>, { accountName: body.signedIn === true && Boolean(user?.name) })
       // Signed in, the contact details come from the account; if they are missing here, the session has ended.
       const formProblem = signedInFormProblem(user, body)
-      if (formProblem) return json({ error: formProblem.error, sessionEnded: true }, formProblem.status)
+      if (formProblem) return json({ error: formProblem.error, [formProblem.signal]: true }, formProblem.status)
       if (Object.keys(errors).length) return json({ error: 'Check the highlighted fields.', errors }, 400)
       const saved = await payload.create({ collection: 'support-requests', overrideAccess: false, user: user ?? undefined, context: { publicSupportRequest: true }, data: data as RequiredDataFromCollectionSlug<'support-requests'> })
       return json({ ok: true, reference: saved.reference })

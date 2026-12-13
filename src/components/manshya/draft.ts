@@ -27,3 +27,11 @@ export function signInAgain(key: string, customerId: number | string, value: obj
   window.location.assign(`/app?tab=${encodeURIComponent(tab)}`)
   return true
 }
+
+/** Another customer is signed in: keep the draft for the one who wrote it, sign out, and reopen the app to sign in. */
+export async function signOutAndBack(key: string, customerId: number | string, value: object, tab: string): Promise<boolean> {
+  if (!saveDraft(key, customerId, value)) return false
+  try { await fetch('/banking/logout', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' }) } catch { /* the cookie may already be gone */ }
+  window.location.assign(`/app?tab=${encodeURIComponent(tab)}`)
+  return true
+}

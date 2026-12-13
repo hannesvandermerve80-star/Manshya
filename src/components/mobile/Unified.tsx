@@ -181,7 +181,7 @@ export function Signed({ userId, name, lockable, onLockChanged, onSignOut }: { u
     else if (sub === 'commitment' && cm && commitShown) body = <div className="page"><Back label="Accounts" onClick={() => setSub(null)} />
       <div className="content-card one-balance commit-balance"><small>COMMITMENT ACCOUNT · ZMW</small><strong>{cm.paidAt ? money(cm.feeNgwee) : 'Not paid yet'}</strong><span>{cm.paidAt ? 'Received' : `Fee ${money(cm.feeNgwee)}`} · ••••{account.accountNumber.slice(-4)}</span></div>
       <CommitmentPanel c={cm} accountNumber={account.accountNumber} onDone={refresh} /></div>
-    else if (sub?.startsWith('open-')) body = <div className="page"><Back label="Accounts" onClick={() => setSub(null)} /><OpenAccountForm type={sub === 'open-Business' ? 'Business' : 'Everyday'} onDone={refresh} /></div>
+    else if (sub?.startsWith('open-')) body = <div className="page"><Back label="Accounts" onClick={() => setSub(null)} /><OpenAccountForm type={sub === 'open-Business' ? 'Business' : 'Everyday'} customerId={userId} onDone={refresh} /></div>
     else if (!picked) body = <div className="page"><PageHead title="Your accounts" />
       <div className="account-list">{commitShown && cm && <button className="commit-row" onClick={() => { setSub('commitment'); window.scrollTo({ top: 0 }) }}><span className="account-icon"><Icon name="security" /></span><span className="account-meta"><strong>Commitment account</strong><small>{cm.paidAt ? `${money(cm.feeNgwee)} founding fee · non-refundable` : 'Founding fee · non-refundable'}</small></span><em className={`account-status ${cmState}`}>{cmLabel}</em><Icon name="arrow" /></button>}{data.accounts.map(x => <button key={x.accountNumber} onClick={() => { choose(x.accountNumber); setSub(x.accountNumber); window.scrollTo({ top: 0 }) }}>
         <span className="account-icon"><Icon name={x.type === 'Savings' ? 'save' : 'accounts'} /></span>
@@ -266,7 +266,7 @@ function Footer({ installEvent, onSignOut }: { installEvent: { prompt: () => Pro
  * A Business account also needs the business name and registration number, and can list the company's other
  * directors (the customer is the first director).
  */
-function OpenAccountForm({ type, onDone }: { type: 'Everyday' | 'Business'; onDone: () => Promise<void> }) {
+function OpenAccountForm({ type, customerId, onDone }: { type: 'Everyday' | 'Business'; customerId: number | string; onDone: () => Promise<void> }) {
   const [businessName, setBusinessName] = useState(''), [registrationNumber, setRegistrationNumber] = useState(''), [password, setPassword] = useState('')
   const [directors, setDirectors] = useState<Director[]>([])
   const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [fe, setFe] = useState<Record<string, string>>({}), [done, setDone] = useState('')
@@ -276,7 +276,12 @@ function OpenAccountForm({ type, onDone }: { type: 'Everyday' | 'Business'; onDo
     e.preventDefault(); setErr('')
     if (type === 'Business') { const { errors } = checkDirectors(directors); if (Object.keys(errors).length) { setFe(errors); return } }
     setBusy(true); setFe({})
-    try { const r = await api<{ message: string }>('account-open', { type, businessName, registrationNumber, password, ...(type === 'Business' ? { directors } : {}) }); setDone(r.message); setPassword(''); await onDone() }
+    try {
+      const r = await api<{ message: string; directors?: number }>('account-open', { type, businessName, registrationNumber, password, customerId, ...(type === 'Business' ? { directors } : {}) })
+      // Only a server that saved every director may confirm the request; otherwise staff must be told.
+      if (type === 'Business' && directors.length && r.directors !== directors.length) { setPassword(''); await onDone(); setErr('Your account was requested, but the other directors were not saved. Call +260 955 548 500 so we can add them.'); return }
+      setDone(r.message); setPassword(''); await onDone()
+    }
     catch (x) { const y = x as Error & { errors?: Record<string, string> }; setErr(y.message); setFe(y.errors ?? {}) } finally { setBusy(false) }
   }
   if (done) return <Banner tone="ok">{done}</Banner>
