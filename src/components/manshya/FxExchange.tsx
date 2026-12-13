@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { Field } from './banking-ui'
 import { fxCurrencies, crossRate, type FxSnapshot } from '@/lib/fx'
 
 const buttonClass = 'inline-flex min-h-12 items-center justify-center rounded-xl bg-[#14C38E] px-5 py-3 text-sm font-semibold text-[#0B1F3A] transition hover:bg-[#42d3a7] disabled:cursor-wait disabled:opacity-60'
@@ -47,7 +48,7 @@ function useRates() {
 }
 
 function Select({ id, label, value, onChange }: { id: string; label: string; value: string; onChange: (v: string) => void }) {
-  return <div><label htmlFor={id} className="text-sm font-medium">{label}</label><select id={id} className="field mt-2" value={value} onChange={e => onChange(e.target.value)}>{fxCurrencies.map(([c, n]) => <option key={c} value={c}>{c} · {n}</option>)}</select></div>
+  return <div><label htmlFor={id} className="sr-only">{label}</label><select id={id} className="field" value={value} onChange={e => onChange(e.target.value)}>{fxCurrencies.map(([c, n]) => <option key={c} value={c}>{label} {c} · {n}</option>)}</select></div>
 }
 
 const navySelect = 'mt-1.5 min-h-12 w-full rounded-xl border border-white/15 bg-white/[0.06] px-3 text-base font-semibold text-white outline-none transition focus:border-[#14C38E] [&>option]:text-[#0B1F3A]'
@@ -144,14 +145,14 @@ export function QuoteForm() {
     <div><h2 className="text-xl font-semibold">Request an FX quote</h2><p className="mt-2 text-sm text-[var(--muted)]">Never include passwords, card numbers or ID document details.</p></div>
     {error && <p role="alert" className="rounded-xl border border-[var(--danger)] p-4 text-sm text-[var(--danger)]">{error}</p>}
     <div className="grid gap-5 sm:grid-cols-2">
-      <div><label htmlFor="fxq-name" className="text-sm font-medium">Your name *</label><input id="fxq-name" className="field mt-2" autoComplete="name" value={v.name} onChange={e => patch('name', e.target.value)} />{err('name')}</div>
-      <div><label htmlFor="fxq-email" className="text-sm font-medium">Email address *</label><input id="fxq-email" type="email" className="field mt-2" autoComplete="email" value={v.email} onChange={e => patch('email', e.target.value)} />{err('email')}</div>
-      <Select id="fxq-from" label="You sell" value={v.from} onChange={x => patch('from', x)} />
-      <div><Select id="fxq-to" label="You buy" value={v.to} onChange={x => patch('to', x)} />{err('to')}</div>
-      <div><label htmlFor="fxq-amount" className="text-sm font-medium">Amount you sell ({v.from}) *</label><input id="fxq-amount" className="field mt-2" inputMode="decimal" autoComplete="off" value={v.amount} onChange={e => patch('amount', e.target.value)} />{err('amount')}</div>
-      <div><label htmlFor="fxq-purpose" className="text-sm font-medium">Purpose</label><select id="fxq-purpose" className="field mt-2" value={v.purpose} onChange={e => patch('purpose', e.target.value)}>{purposes.map(p => <option key={p}>{p}</option>)}</select></div>
+      <Field id="fxq-name" label="Name" value={v.name} onChange={x => patch('name', x)} error={errors.name} autoComplete="name" />
+      <Field id="fxq-email" type="email" label="Email" value={v.email} onChange={x => patch('email', x)} error={errors.email} autoComplete="email" />
+      <Select id="fxq-from" label="Sell" value={v.from} onChange={x => patch('from', x)} />
+      <div><Select id="fxq-to" label="Buy" value={v.to} onChange={x => patch('to', x)} />{err('to')}</div>
+      <Field id="fxq-amount" label={`Amount in ${v.from}`} value={v.amount} onChange={x => patch('amount', x)} error={errors.amount} inputMode="decimal" autoComplete="off" />
+      <div><label htmlFor="fxq-purpose" className="sr-only">Purpose</label><select id="fxq-purpose" className="field" value={v.purpose} onChange={e => patch('purpose', e.target.value)}>{purposes.map(p => <option key={p} value={p}>Purpose · {p}</option>)}</select></div>
     </div>
-    <div><label htmlFor="fxq-notes" className="text-sm font-medium">Anything else (optional)</label><textarea id="fxq-notes" className="field mt-2 min-h-24 resize-y" value={v.notes} onChange={e => patch('notes', e.target.value)} />{err('notes')}</div>
+    <div><label htmlFor="fxq-notes" className="sr-only">Notes (optional)</label><textarea id="fxq-notes" placeholder="Notes (optional)" className="field min-h-24 resize-y" value={v.notes} onChange={e => patch('notes', e.target.value)} />{err('notes')}</div>
     <div className="hidden" aria-hidden="true"><label htmlFor="fxq-website">Leave this blank</label><input id="fxq-website" tabIndex={-1} autoComplete="off" value={v.website} onChange={e => patch('website', e.target.value)} /></div>
     <label className="flex min-h-12 items-start gap-3 text-sm leading-6"><input type="checkbox" checked={v.consent} onChange={e => patch('consent', e.target.checked)} className="mt-1" />I agree my request and contact details may be stored for review.</label>{err('consent')}
     <button className={buttonClass} type="submit" disabled={busy}>{busy ? 'Sending securely…' : 'Request a quote →'}</button>

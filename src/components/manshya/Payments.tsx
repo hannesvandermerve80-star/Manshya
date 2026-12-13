@@ -1,6 +1,6 @@
 'use client'
 import { useState, type FormEvent } from 'react'
-import { api, ApiError, Banner, card, Field, PasswordField, primary, secondary, when } from './banking-ui'
+import { api, ApiError, Banner, card, Field, PasswordField, primary, secondary, when, AmountField } from './banking-ui'
 import { formatMoney } from '@/lib/money'
 import { categoryLabels, paymentCatalogue, type PaymentCategory } from '@/lib/billers'
 import { useLoad } from './BankingExtras'
@@ -33,16 +33,16 @@ export default function Payments({ accountNumber, available, onDone }: { account
 }
 
 function PayForm({ category, accountNumber, available, onBack, onPaid }: { category: PaymentCategory; accountNumber: string; available: number; onBack: () => void; onPaid: () => Promise<void> }) {
-  const [biller, setBiller] = useState(category.billers[0] ?? ''), [customerReference, setRef] = useState(''), [amount, setAmount] = useState(''), [password, setPassword] = useState('')
+  const [biller, setBiller] = useState(category.billers[0] ?? ''), [other, setOther] = useState(!category.billers.length), [customerReference, setRef] = useState(''), [amount, setAmount] = useState(''), [password, setPassword] = useState('')
   const [step, setStep] = useState<'details' | 'confirm'>('details'), [busy, setBusy] = useState(false), [err, setErr] = useState(''), [fe, setFe] = useState<Record<string, string>>({}), [done, setDone] = useState<{ reference: string; message: string } | null>(null)
   const ngwee = Math.round(Number(amount) * 100)
   function review(e: FormEvent) {
     e.preventDefault(); setErr('')
     const p: Record<string, string> = {}
-    if (biller.trim().length < 2) p.biller = 'Choose or enter the biller.'
-    if (customerReference.trim().length < 2) p.customerReference = `Enter the ${category.referenceLabel.toLowerCase()}.`
-    if (!/^\d+(\.\d{1,2})?$/.test(amount.trim()) || ngwee < 100) p.amount = 'Enter a valid amount.'
-    else if (ngwee > available) p.amount = `More than your available balance (${formatMoney(available)}).`
+    if (biller.trim().length < 2) p.biller = 'Required'
+    if (customerReference.trim().length < 2) p.customerReference = 'Required'
+    if (!/^\d+(\.\d{1,2})?$/.test(amount.trim()) || ngwee < 100) p.amount = 'Minimum K 1.00'
+    else if (ngwee > available) p.amount = `Maximum ${formatMoney(available)}`
     setFe(p); if (!Object.keys(p).length) setStep('confirm')
   }
   async function pay(e: FormEvent) {
@@ -51,21 +51,21 @@ function PayForm({ category, accountNumber, available, onBack, onPaid }: { categ
     catch (er) { setErr(msg(er)); const f = er instanceof ApiError ? er.errors : {}; setFe(f); setPassword(''); if (f.category || f.biller || f.customerReference || f.amount) setStep('details') } finally { setBusy(false) }
   }
   if (done) return <div className={`${card} space-y-4`} role="status">
-    <p className="text-sm font-semibold tracking-[2px] text-[#8a6512]">PAYMENT PENDING</p>
-    <h2 className="text-2xl font-semibold">{formatMoney(ngwee)} to {biller}</h2>
+        <h2 className="text-2xl font-semibold">{formatMoney(ngwee)} to {biller}</h2>
     <p className="text-sm text-[var(--muted)]">Reference <b className="font-mono">{done.reference}</b> · Pending</p>
-    <div className="flex flex-wrap gap-3"><button type="button" className={primary} onClick={onBack}>Pay another bill</button></div>
+    <div className="flex flex-wrap gap-3"><button type="button" className={primary} onClick={onBack}>Done</button></div>
   </div>
   return step === 'details' ? <form onSubmit={review} noValidate className={`${card} space-y-5`}>
-    <button type="button" className="text-sm font-semibold text-[var(--green)]" onClick={onBack}>← All payment categories</button>
+    <button type="button" className="text-sm font-semibold text-[var(--green)]" onClick={onBack}>← Back</button>
     <h2 className="text-2xl font-semibold">{category.label}</h2>
     {err && <Banner tone="error">{err}</Banner>}
-    {category.billers.length > 0 && <fieldset><legend className="text-sm font-medium">Biller</legend><div className="mt-2 flex flex-wrap gap-2">{category.billers.map(b => <button key={b} type="button" aria-pressed={biller === b} onClick={() => setBiller(b)} className={`min-h-11 rounded-xl px-4 text-sm font-semibold ${biller === b ? 'bg-[#14C38E] text-[#0B1F3A]' : 'border border-[var(--line)]'}`}>{b}</button>)}</div></fieldset>}
-    <Field id="pf-biller" label={category.billers.length ? 'Or another biller' : 'Biller'} value={biller} onChange={setBiller} error={fe.biller} maxLength={100} />
-    <div className="grid gap-5 sm:grid-cols-2"><Field id="pf-ref" label={category.referenceLabel} value={customerReference} onChange={setRef} error={fe.customerReference} maxLength={80} /><Field id="pf-amount" label="Amount (K)" value={amount} onChange={v => setAmount(v.replace(/[^\d.]/g, ''))} error={fe.amount} inputMode="decimal" placeholder="0.00" hint={`Available: ${formatMoney(available)}`} /></div>
-    <button className={primary} disabled={!biller || !customerReference || !amount}>Review payment</button>
+    {category.billers.length > 0 && <fieldset><legend className="sr-only">Biller</legend><div className="flex flex-wrap gap-2">{category.billers.map(b => <button key={b} type="button" aria-pressed={!other && biller === b} onClick={() => { setBiller(b); setOther(false) }} className={`min-h-11 rounded-xl px-4 text-sm font-semibold ${!other && biller === b ? 'bg-[#14C38E] text-[#0B1F3A]' : 'border border-[var(--line)]'}`}>{b}</button>)}<button type="button" aria-pressed={other} onClick={() => { setOther(true); setBiller('') }} className={`min-h-11 rounded-xl px-4 text-sm font-semibold ${other ? 'bg-[#14C38E] text-[#0B1F3A]' : 'border border-[var(--line)]'}`}>Other</button></div></fieldset>}
+    {other && <Field id="pf-biller" label="Biller" value={biller} onChange={setBiller} error={fe.biller} maxLength={100} />}
+    <Field id="pf-ref" label={category.referenceLabel} value={customerReference} onChange={setRef} error={fe.customerReference} maxLength={80} />
+    <AmountField id="pf-amount" value={amount} onChange={setAmount} error={fe.amount} />
+    <button className={`${primary} w-full`} disabled={!biller || !customerReference || !amount}>Continue</button>
   </form> : <form onSubmit={pay} noValidate className={`${card} space-y-5`}>
-    <h2 className="text-2xl font-semibold">Check before you pay</h2>
+    <h2 className="text-2xl font-semibold">Confirm</h2>
     {err && <Banner tone="error">{err}</Banner>}
     <dl className="divide-y divide-[var(--line)] rounded-xl border border-[var(--line)] px-5">{([['Category', category.label], ['Biller', biller], [category.referenceLabel, customerReference], ['Amount', formatMoney(ngwee)], ['From', accountNumber]] as [string, string][]).map(([k, v]) => <div key={k} className="flex flex-wrap justify-between gap-x-6 gap-y-1 py-3 text-sm"><dt className="text-[var(--muted)]">{k}</dt><dd className="font-medium break-words">{v}</dd></div>)}</dl>
     <PasswordField id="pf-password" value={password} onChange={setPassword} error={fe.password} />

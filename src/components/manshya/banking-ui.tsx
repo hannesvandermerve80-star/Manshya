@@ -20,9 +20,56 @@ export function Banner({ tone = 'info', children }: { tone?: 'info' | 'ok' | 'er
   return <div role={tone === 'error' ? 'alert' : 'status'} className={`rounded-xl border p-4 text-sm leading-6 ${cls}`}>{children}</div>
 }
 export function Row({ label, children }: { label: string; children: ReactNode }) { return <div className="flex flex-wrap justify-between gap-x-6 gap-y-1 py-2 text-sm"><dt className="text-[var(--muted)]">{label}</dt><dd className="font-medium break-words">{children}</dd></div> }
-export function Field({ id, label, value, onChange, error, hint, type = 'text', ...rest }: { id: string; label: ReactNode; value: string; onChange: (v: string) => void; error?: string; hint?: string; type?: string; inputMode?: 'numeric' | 'decimal' | 'text'; maxLength?: number; placeholder?: string; autoComplete?: string }) {
-  return <div><label htmlFor={id} className="text-sm font-medium">{label}</label><input id={id} type={type} value={value} onChange={e => onChange(e.target.value)} className="field mt-2" aria-invalid={!!error} {...rest} />{hint && <p className="mt-1 text-xs text-[var(--muted)]">{hint}</p>}{error && <p className="mt-1 text-sm text-[var(--danger)]">{error}</p>}</div>
+const errorText = (id: string, error?: string) => error ? <p id={`${id}-error`} className="mt-1.5 px-1 text-sm text-[var(--danger)]">{error}</p> : null
+const hintText = (id: string, hint?: string) => hint ? <p id={`${id}-hint`} className="mt-1.5 px-1 text-xs text-[var(--muted)]">{hint}</p> : null
+
+/**
+ * A text box whose label sits inside it and moves up once something is typed, so the screen shows only the boxes.
+ * With an explicit placeholder (such as 0.00) the label is for screen readers only. Errors appear under the box only
+ * when there is one to show.
+ */
+export function Field({ id, label, value, onChange, error, hint, type = 'text', placeholder, className = '', ...rest }: { id: string; label: ReactNode; value: string; onChange: (v: string) => void; error?: string; hint?: string; type?: string; inputMode?: 'numeric' | 'decimal' | 'text'; maxLength?: number; placeholder?: string; autoComplete?: string; className?: string }) {
+  const described = [error && `${id}-error`, hint && `${id}-hint`].filter(Boolean).join(' ') || undefined
+  const dateLike = type === 'date' || type === 'datetime-local' // these always show their format, so the label stays up
+  return <div>
+    <div className="relative">
+      <input id={id} type={type} value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder ?? ' '} aria-invalid={!!error} aria-describedby={described}
+        className={`field peer ${placeholder ? '' : '!pt-6 !pb-2'} ${className}`} {...rest} />
+      <label htmlFor={id} className={placeholder ? 'sr-only' : dateLike ? 'pointer-events-none absolute left-[15px] top-[15px] -translate-y-1/2 text-xs text-[var(--muted)]' : 'pointer-events-none absolute left-[15px] top-1/2 -translate-y-1/2 text-base text-[var(--muted)] transition-all duration-150 peer-focus:top-[15px] peer-focus:text-xs peer-[:not(:placeholder-shown)]:top-[15px] peer-[:not(:placeholder-shown)]:text-xs'}>{label}</label>
+    </div>
+    {errorText(id, error)}{hintText(id, hint)}
+  </div>
+}
+
+/** An amount in kwacha: "K" and 0.00 inside a large box, nothing around it. */
+export function AmountField({ id, value, onChange, error, label = 'Amount' }: { id: string; value: string; onChange: (v: string) => void; error?: string; label?: string }) {
+  return <div>
+    <label htmlFor={id} className="sr-only">{label}</label>
+    <div className={`flex items-center gap-2 rounded-2xl border bg-[var(--surface)] px-5 transition focus-within:border-[var(--green)] focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--green)_12%,transparent)] ${error ? 'border-[var(--danger)]' : 'border-[var(--line)]'}`}>
+      <span aria-hidden className="text-2xl font-semibold text-[var(--muted)]">K</span>
+      <input id={id} value={value} inputMode="decimal" autoComplete="off" placeholder="0.00" aria-invalid={!!error} aria-describedby={error ? `${id}-error` : undefined}
+        onChange={e => onChange(e.target.value.replace(/[^\d.]/g, '').replace(/(\..*)\./g, '$1').replace(/(\.\d{2})\d+/, '$1'))}
+        className="min-h-16 w-full min-w-0 bg-transparent text-3xl font-semibold tracking-tight outline-none placeholder:text-[var(--line)]" />
+    </div>
+    {errorText(id, error)}
+  </div>
+}
+
+/** A PIN box: digits only, hidden, the label inside the box. */
+export function PinField({ id, label, value, onChange, length, error }: { id: string; label: string; value: string; onChange: (v: string) => void; length: number; error?: string }) {
+  return <Field id={id} type="password" label={label} value={value} onChange={v => onChange(v.replace(/\D/g, '').slice(0, length))} error={error} inputMode="numeric" maxLength={length} autoComplete="off" className="tracking-[0.5em]" />
+}
+
+/** A choice box: the label is the first, empty choice, so nothing sits outside the box. */
+export function SelectField({ id, label, value, onChange, error, disabled, children }: { id: string; label: string; value: string; onChange: (v: string) => void; error?: string; disabled?: boolean; children: ReactNode }) {
+  return <div>
+    <label htmlFor={id} className="sr-only">{label}</label>
+    <select id={id} className={`field ${value ? '' : 'text-[var(--muted)]'}`} value={value} disabled={disabled} aria-invalid={!!error} aria-describedby={error ? `${id}-error` : undefined} onChange={e => onChange(e.target.value)}>
+      <option value="" disabled>{label}</option>{children}
+    </select>
+    {errorText(id, error)}
+  </div>
 }
 export function PasswordField({ value, onChange, error, id = 'confirm-password' }: { value: string; onChange: (v: string) => void; error?: string; id?: string }) {
-  return <Field id={id} type="password" autoComplete="current-password" label={<>Your password <span className="text-[var(--muted)]">(to confirm)</span></>} value={value} onChange={onChange} error={error} />
+  return <Field id={id} type="password" autoComplete="current-password" label="Password" value={value} onChange={onChange} error={error} />
 }
