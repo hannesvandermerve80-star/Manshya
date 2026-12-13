@@ -69,13 +69,13 @@ export function SignIn({ notice, onDone }: { notice: string; onDone: () => void 
       <div className="auth-prelogin-carousel"><article className="auth-slide future" style={{ position: 'relative' }}>
         <Image src="/assets/manshya-bank-hero.png" alt="" fill priority sizes="60vw" unoptimized />
         <div className="auth-slide-shade" />
-        <div className="auth-slide-copy"><span className="auth-kicker">YOUR MONEY, CLEARLY</span><h1>Bank from anywhere.<br /><em>Stay in control.</em></h1><p>Send money, pay bills, save toward a goal and apply for a loan from one app.</p></div>
+        <div className="auth-slide-copy"><span className="auth-kicker">YOUR MONEY, CLEARLY</span><h1>Bank from anywhere.<br /><em>Stay in control.</em></h1></div>
       </article></div>
       <div className="auth-trust"><span><b>Locks</b> when you step away</span><span><b>Alerts</b> for money in and out</span><span><b>Licensed</b> by the Bank of Zambia</span></div>
     </section>
     <section className="auth-panel">
       <div className="auth-mobile-brand"><Image src="/assets/manshya-bank-logo.png" alt="Manshya Bank" width={203} height={50} priority unoptimized /></div>
-      <div className="auth-heading"><span>WELCOME BACK</span><h2>Sign in securely</h2><p>Access your accounts and manage your money.</p></div>
+      <div className="auth-heading"><span>WELCOME BACK</span><h2>Sign in</h2></div>
       {notice && <div className="auth-error" role="status">{notice}</div>}
       {forgot ? <ForgotPassword onBack={() => setForgot(false)} /> : <form onSubmit={submit} noValidate className="auth-form">
         {error && <div className="auth-error" role="alert">{error}</div>}
@@ -84,8 +84,8 @@ export function SignIn({ notice, onDone }: { notice: string; onDone: () => void 
         <button className="auth-submit" disabled={busy || !email || !password}>{busy ? 'Signing in…' : 'Sign in to Manshya'}<span>→</span></button>
         <button type="button" className="auth-link" onClick={() => setForgot(true)}>Forgot your password?</button>
       </form>}
-      <div className="auth-explore"><span>New to Manshya?</span><a href="/apply">Apply for an account<small>Open your account online with your ID and a selfie</small></a></div>
-      <div className="auth-disclaimer"><span>Run by VINK Group Pty Ltd</span><p>Manshya is a digital bank licensed by the Bank of Zambia. Call +260 955 548 500 if you need help.</p></div>
+      <div className="auth-explore"><span>New to Manshya?</span><a href="/apply">Apply for an account</a></div>
+      <div className="auth-disclaimer"><span>Run by VINK Group Pty Ltd</span><p>Licensed by the Bank of Zambia · +260 955 548 500</p></div>
     </section>
   </main>
 }
@@ -97,13 +97,13 @@ const showCommitment = (d: Data, a: Account) => !!d.commitment && (['approved', 
 const greeting = () => { const h = Number(new Date().toLocaleString('en-GB', { hour: '2-digit', hour12: false, timeZone: 'Africa/Lusaka' })); return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening' }
 const monthName = (key: string) => new Date(`${key}-15T12:00:00Z`).toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' })
 
-function PageHead({ eyebrow, title, text, action }: { eyebrow: string; title: string; text: string; action?: ReactNode }) {
-  return <div className="page-title"><div><span>{eyebrow}</span><h1>{title}</h1><p>{text}</p></div>{action}</div>
+function PageHead({ title, action }: { title: string; action?: ReactNode }) {
+  return <div className="page-title"><div><h1>{title}</h1></div>{action}</div>
 }
 function Back({ label, onClick }: { label: string; onClick: () => void }) { return <button type="button" className="one-back" onClick={onClick}><Icon name="arrow" size={16} />{label}</button> }
 
-function Tiles({ items, onPick }: { items: [string, string, string, IconName][]; onPick: (id: string) => void }) {
-  return <div className="service-grid">{items.map(([id, title, text, icon]) => <button key={id} onClick={() => onPick(id)}><span><Icon name={icon} /></span><strong>{title}</strong><small>{text}</small><Icon name="arrow" /></button>)}</div>
+function Tiles({ items, onPick }: { items: [string, string, IconName][]; onPick: (id: string) => void }) {
+  return <div className="service-grid">{items.map(([id, title, icon]) => <button key={id} onClick={() => onPick(id)}><span><Icon name={icon} /></span><strong>{title}</strong><Icon name="arrow" /></button>)}</div>
 }
 
 export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: string; lockable: boolean; onLockChanged: () => void; onSignOut: () => void }) {
@@ -138,7 +138,7 @@ export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: str
   const currentNav = nav.find(n => n.id === screen)!
   const groups = useMemo(() => [...new Set(nav.map(n => n.group))], [])
   const gate = (n: ReactNode) => <Locked locked={!live}>{n}</Locked>
-  const everyday = (n: ReactNode) => savings ? <Banner>This is paid from your everyday account. Switch to it, or move money out of savings first from Send money.</Banner> : gate(n)
+  const everyday = (n: ReactNode) => savings ? <Banner>Switch to your everyday account.</Banner> : gate(n)
 
   function Switcher() {
     if (!data || data.accounts.length < 2) return null
@@ -148,28 +148,28 @@ export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: str
   let body: ReactNode
   if (error) body = <div className="page"><Banner tone="error">{error}</Banner></div>
   else if (!data) body = <div className="page"><div role="status" className="content-card">Loading your account…</div></div>
-  else if (!account) body = <div className="page"><div className="content-card"><h2>Open your account</h2><p className="one-muted">You do not have an account yet. Finish your application and your account number appears here as soon as it is approved.</p><a className="app-button primary" href="/apply">Continue your application</a></div></div>
+  else if (!account) body = <div className="page"><div className="content-card"><h2>Open your account</h2><a className="app-button primary" href="/apply">Continue your application</a></div></div>
   else if (screen === 'home') body = <HomeScreen name={name} lockable={lockable} data={data} account={account} unread={unread} go={go} refresh={refresh} />
-  else if (!opened) body = <div className="page"><Banner>This area opens when your account is approved. You will get an email and a message here.</Banner></div>
+  else if (!opened) body = <div className="page"><Banner>Available once your account is approved.</Banner></div>
   else if (screen === 'transfers') {
-    const items: [string, string, string, IconName][] = [['pay', 'Pay a beneficiary', 'Manshya, bank or mobile money', 'send'], ['own', 'Between your accounts', 'Move money to savings and back', 'transact'], ['beneficiaries', 'Beneficiaries', 'Add, edit or remove who you pay', 'users'], ['scheduled', 'Scheduled payments', 'Once, weekly or monthly', 'calendar']]
+    const items: [string, string, IconName][] = [['pay', 'Pay a beneficiary', 'send'], ['own', 'Between your accounts', 'transact'], ['beneficiaries', 'Beneficiaries', 'users'], ['scheduled', 'Scheduled payments', 'calendar']]
     const available = account.balance - (account.held ?? 0)
     body = <div className="page">{sub ? <><Back label="Transfers" onClick={() => setSub(null)} /><div className="one-form">{
-      sub === 'pay' ? (savings ? <Banner>Savings can only be moved to your own accounts. Use “Between your accounts”, or switch to your everyday account.</Banner> : gate(<><PayBeneficiary accountNumber={account.accountNumber} available={available} onDone={refresh} onAddBeneficiary={() => setSub('beneficiaries')} onProof={setProof} />{proof && <ProofOfPayment reference={proof} onClose={() => setProof(null)} />}</>))
+      sub === 'pay' ? (savings ? <Banner>Savings can only go to your own accounts.</Banner> : gate(<><PayBeneficiary accountNumber={account.accountNumber} available={available} onDone={refresh} onAddBeneficiary={() => setSub('beneficiaries')} onProof={setProof} />{proof && <ProofOfPayment reference={proof} onClose={() => setProof(null)} />}</>))
       : sub === 'own' ? gate(<OwnTransfer accounts={data.accounts} from={account as Account} onDone={refresh} />)
       : sub === 'beneficiaries' ? <BeneficiaryManager />
       : everyday(<Scheduled account={account} ownAccounts={data.accounts} />)}</div></>
-      : <><PageHead eyebrow="TRANSFERS" title="Transfers" text="Pay saved beneficiaries in Zambia and South Africa, or move money between your own accounts." action={<button className="app-button primary" onClick={() => setSub('pay')}><Icon name="send" size={17} /> Pay someone</button>} /><Switcher /><Tiles items={items} onPick={setSub} /></>}</div>
+      : <><PageHead title="Transfers" action={<button className="app-button primary" onClick={() => setSub('pay')}><Icon name="send" size={17} /> Pay someone</button>} /><Switcher /><Tiles items={items} onPick={setSub} /></>}</div>
   } else if (screen === 'accounts') {
     const picked = sub ? data.accounts.find(x => x.accountNumber === sub) : null
-    const accountActions: [string, string, string, IconName][] = [['cash-send', 'Cash Send', 'Send cash with a 10-digit code', 'cash'], ['receive', 'Receive money', 'Your account details', 'receive'], ['atm', 'Use an ATM', 'Scan the screen. No card needed', 'scan'], ['savings', 'Savings goals', 'Goals and fixed deposits', 'save'], ['loans', 'Loans', 'Apply and repay', 'loans']]
+    const accountActions: [string, string, IconName][] = [['cash-send', 'Cash Send', 'cash'], ['receive', 'Receive money', 'receive'], ['atm', 'Use an ATM', 'scan'], ['savings', 'Savings goals', 'save'], ['loans', 'Loans', 'loans']]
     // Sub-pages carry their own heading inside the form: no second page title.
     const subPage = (n: ReactNode) => <div className="page"><Back label="Accounts" onClick={() => setSub(null)} /><Switcher /><div className="one-form">{n}</div></div>
     const statusText = (st: string) => st === 'active' ? 'Active' : st === 'approved' ? 'Approved' : st === 'pending-approval' ? 'Pending approval' : st.charAt(0).toUpperCase() + st.slice(1)
     const flow = data.cashflow ?? [], maxFlow = Math.max(1, ...flow.flatMap(f => [f.income, f.spending]))
     const held = data.accounts.filter(x => !['closed', 'declined'].includes(x.status)), has = (t: string) => held.some(x => x.type === t)
     const canOpen = held.some(x => ['approved', 'active'].includes(x.status))
-    const openers: { type: 'Everyday' | 'Savings' | 'Business'; title: string; text: string }[] = [{ type: 'Everyday', title: 'Everyday account', text: 'For daily spending and payments.' }, { type: 'Savings', title: 'Savings plan', text: 'Set a goal and save toward it.' }, { type: 'Business', title: 'Business account', text: 'For your business money.' }]
+    const openers: { type: 'Everyday' | 'Savings' | 'Business'; title: string }[] = [{ type: 'Everyday', title: 'Everyday account' }, { type: 'Savings', title: 'Savings plan' }, { type: 'Business', title: 'Business account' }]
     const missing = openers.filter(o => !has(o.type))
     const commitShown = showCommitment(data, account), cm = data.commitment, cmState = cm?.paidAt ? 'received' : cm?.acceptedAt ? 'awaiting' : 'due'
     const cmLabel = cmState === 'received' ? 'Fee received' : cmState === 'awaiting' ? 'Awaiting payment' : 'Fee due'
@@ -177,20 +177,20 @@ export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: str
     else if (sub === 'receive') body = subPage(gate(<Receive data={data} account={account} />))
     else if (sub === 'atm') body = subPage(everyday(<AtmApprove accountNumber={account.accountNumber} accountLabel={accountName(account)} />))
     else if (sub === 'savings') body = subPage(gate(<Savings accounts={data.accounts} onDone={refresh} />))
-    else if (sub === 'loans') body = subPage(savings ? <Banner>Apply from your everyday account. Switch accounts first.</Banner> : gate(<Loans account={account} />))
+    else if (sub === 'loans') body = subPage(savings ? <Banner>Switch to your everyday account.</Banner> : gate(<Loans account={account} />))
     else if (sub === 'commitment' && cm && commitShown) body = <div className="page"><Back label="Accounts" onClick={() => setSub(null)} />
       <div className="content-card one-balance commit-balance"><small>COMMITMENT ACCOUNT · ZMW</small><strong>{cm.paidAt ? money(cm.feeNgwee) : 'Not paid yet'}</strong><span>{cm.paidAt ? 'Founding commitment received' : `Founding commitment fee: ${money(cm.feeNgwee)}`} · linked to account <b>{account.accountNumber}</b></span></div>
       <CommitmentPanel c={cm} accountNumber={account.accountNumber} onDone={refresh} /></div>
     else if (sub?.startsWith('open-')) body = <div className="page"><Back label="Accounts" onClick={() => setSub(null)} /><OpenAccountForm type={sub === 'open-Business' ? 'Business' : 'Everyday'} onDone={refresh} /></div>
-    else if (!picked) body = <div className="page"><PageHead eyebrow="ACCOUNTS" title="Your accounts" text="Balances, history and statements for your spending, savings and loan accounts, plus Cash Send." />
+    else if (!picked) body = <div className="page"><PageHead title="Your accounts" />
       <div className="account-list">{commitShown && cm && <button className="commit-row" onClick={() => { setSub('commitment'); window.scrollTo({ top: 0 }) }}><span className="account-icon"><Icon name="security" /></span><span className="account-meta"><strong>Commitment account</strong><small>{cm.paidAt ? `${money(cm.feeNgwee)} founding fee · non-refundable` : 'Founding fee · non-refundable'}</small></span><em className={`account-status ${cmState}`}>{cmLabel}</em><Icon name="arrow" /></button>}{data.accounts.map(x => <button key={x.accountNumber} onClick={() => { choose(x.accountNumber); setSub(x.accountNumber); window.scrollTo({ top: 0 }) }}>
         <span className="account-icon"><Icon name={x.type === 'Savings' ? 'save' : 'accounts'} /></span>
         <span className="account-meta"><strong>{accountName(x)}</strong><small>{x.type} · {x.accountNumber}</small></span>
         <em className={`account-status ${x.status}`}>{statusText(x.status)}</em><Icon name="arrow" /></button>)}</div>
       <Tiles items={accountActions} onPick={setSub} />
       <section className="content-card open-card"><div className="section-head"><div><span>{held.length} OF 3 ACCOUNTS</span><h2>Open another account</h2></div></div>
-        {!missing.length ? <p className="one-muted">You have all three: Everyday, Savings plan and Business.</p> : !canOpen ? <p className="one-muted">You can open more accounts once your first account is approved. You can have up to three: Everyday, Savings plan and Business.</p>
-          : <div className="account-list">{missing.map(o => <button key={o.type} onClick={() => o.type === 'Savings' ? setSub('savings') : setSub(`open-${o.type}`)}><span className="account-icon"><Icon name={o.type === 'Savings' ? 'save' : o.type === 'Business' ? 'loans' : 'accounts'} /></span><span className="account-meta"><strong>{o.title}</strong><small>{o.text}</small></span><Icon name="arrow" /></button>)}</div>}</section>
+        {!missing.length ? <p className="one-muted">All accounts open.</p> : !canOpen ? <p className="one-muted">Available once your first account is approved.</p>
+          : <div className="account-list">{missing.map(o => <button key={o.type} onClick={() => o.type === 'Savings' ? setSub('savings') : setSub(`open-${o.type}`)}><span className="account-icon"><Icon name={o.type === 'Savings' ? 'save' : o.type === 'Business' ? 'loans' : 'accounts'} /></span><span className="account-meta"><strong>{o.title}</strong></span><Icon name="arrow" /></button>)}</div>}</section>
       {flow.some(f => f.income || f.spending) && <section className="content-card activity-card"><div className="section-head"><div><span>ALL YOUR ACCOUNTS</span><h2>Money in and out</h2></div></div>
         <div className="chart-legend"><span><i className="income" />In</span><span><i className="spend" />Out</span></div>
         <div className="bar-chart" role="img" aria-label={`Money in and out for the last ${flow.length} months`}>{flow.map(f => <div key={f.month}><span><i className="income" style={{ height: `${Math.max(2, (f.income / maxFlow) * 100)}%` }} /><i className="spend" style={{ height: `${Math.max(2, (f.spending / maxFlow) * 100)}%` }} /></span><small>{f.month}</small></div>)}</div></section>}
@@ -200,22 +200,21 @@ export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: str
       <div className="content-card one-balance"><small>{accountName(account).toUpperCase()} · ZMW · AVAILABLE</small><strong>{money(account.balance - (account.held ?? 0))}</strong>{(account.held ?? 0) > 0 && <span>{money(account.held ?? 0)} reserved for pending payments · Balance {money(account.balance)}</span>}<span>Account <b>{account.accountNumber}</b> · {statusText(account.status)}</span>
         <div className="one-balance-actions"><button className="app-button primary" onClick={() => go('transfers', 'pay')}><Icon name="send" size={16} /> Pay someone</button><button className="app-button secondary" onClick={() => go('accounts', 'cash-send')}><Icon name="cash" size={16} /> Cash Send</button><button className="app-button secondary" onClick={() => go('accounts', 'receive')}><Icon name="receive" size={16} /> Receive</button></div></div>
       <section className="content-card"><div className="section-head"><div><span>DOCUMENTS</span><h2>Get a document</h2></div></div>
-        <div className="one-doc-buttons"><button className={`app-button ${doc === 'statement' ? 'primary' : 'secondary'}`} aria-pressed={doc === 'statement'} onClick={() => { setProof(null); setDoc(doc === 'statement' ? null : 'statement') }}>Bank statement</button><button className={`app-button ${doc === 'letter' ? 'primary' : 'secondary'}`} aria-pressed={doc === 'letter'} onClick={() => { setProof(null); setDoc(doc === 'letter' ? null : 'letter') }}>Proof of account</button></div>
-        <p className="one-muted">For a proof of payment, choose “Proof of payment” on a payment in your transactions below.</p></section>
+        <div className="one-doc-buttons"><button className={`app-button ${doc === 'statement' ? 'primary' : 'secondary'}`} aria-pressed={doc === 'statement'} onClick={() => { setProof(null); setDoc(doc === 'statement' ? null : 'statement') }}>Bank statement</button><button className={`app-button ${doc === 'letter' ? 'primary' : 'secondary'}`} aria-pressed={doc === 'letter'} onClick={() => { setProof(null); setDoc(doc === 'letter' ? null : 'letter') }}>Proof of account</button></div></section>
       <div className="one-form">{doc === 'statement' && <Statements account={account as Account} />}{doc === 'letter' && <ConfirmationLetter />}{proof && <ProofOfPayment reference={proof} onClose={() => setProof(null)} />}
         <SpendTracker data={data} />
         <Transactions data={data} filters={filters} setFilters={f => { setFilters(f); setPage(1) }} page={page} setPage={setPage} onProof={ref => { setDoc(null); setProof(ref); window.scrollTo({ top: 0, behavior: 'smooth' }) }} /></div></div>
-  } else if (screen === 'cards') body = <div className="page"><PageHead eyebrow="CARDS" title="Cards" text="Request and manage your Visa or Mastercard debit card." /><div className="one-form">{gate(<Cards account={account} />)}</div></div>
-  else if (screen === 'insurance') body = <div className="page"><PageHead eyebrow="INSURE" title="Insurance" text="Ask for a quote on life, health, home, vehicle, travel or business cover. Cover is provided by the insurer; Manshya acts as an intermediary." /><div className="one-form"><div className="content-card"><SupportForm topic="Insurance enquiry" /></div></div></div>
+  } else if (screen === 'cards') body = <div className="page"><PageHead title="Cards" /><div className="one-form">{gate(<Cards account={account} />)}</div></div>
+  else if (screen === 'insurance') body = <div className="page"><PageHead title="Insurance" /><div className="one-form"><div className="content-card"><p className="one-muted">Cover is provided by the insurer.</p><SupportForm topic="Insurance enquiry" /></div></div></div>
   else if (screen === 'payments') {
-    body = <div className="page"><PageHead eyebrow="PAYMENTS" title="Payments" text="Electricity, water, airtime, data, TV, municipal and other bills, in one place." /><Switcher /><div className="one-form">{everyday(<Payments accountNumber={account.accountNumber} available={account.balance - (account.held ?? 0)} onDone={refresh} />)}</div></div>
-  } else if (screen === 'fx') body = <div className="page"><PageHead eyebrow="EXCHANGE" title="Exchange rates" text="Reference rates against the kwacha. Our treasury team confirms every quote with you directly." /><div className="one-form"><Converter /><RateBoard /><QuoteForm /></div></div>
+    body = <div className="page"><PageHead title="Payments" /><Switcher /><div className="one-form">{everyday(<Payments accountNumber={account.accountNumber} available={account.balance - (account.held ?? 0)} onDone={refresh} />)}</div></div>
+  } else if (screen === 'fx') body = <div className="page"><PageHead title="Exchange rates" /><div className="one-form"><Converter /><RateBoard /><QuoteForm /></div></div>
   else if (screen === 'more') {
-    const items: [string, string, string, IconName][] = [['notifications', unread ? `Notifications (${unread} new)` : 'Notifications', 'Alerts about your money and account', 'bell'], ['cards', 'Cards', 'Request and manage your debit card', 'cards'], ['insurance', 'Insurance', 'Ask for a quote', 'insurance'], ['fx', 'Exchange rates', 'Rates and quotes', 'globe'], ['profile', 'Profile and security', 'App PIN, password and devices', 'profile']]
+    const items: [string, string, IconName][] = [['notifications', unread ? `Notifications (${unread} new)` : 'Notifications', 'bell'], ['cards', 'Cards', 'cards'], ['insurance', 'Insurance', 'insurance'], ['fx', 'Exchange rates', 'globe'], ['profile', 'Profile and security', 'profile']]
     body = <div className="page">{sub === 'notifications' ? <><Back label="More" onClick={() => setSub(null)} /><div className="one-form"><Notifications onRead={loadUnread} /></div></>
-      : <><PageHead eyebrow="MORE" title="More services" text="Everything else, in one place." /><Tiles items={items} onPick={id => id === 'notifications' ? setSub('notifications') : go(id as ScreenId)} />
+      : <><PageHead title="More services" /><Tiles items={items} onPick={id => id === 'notifications' ? setSub('notifications') : go(id as ScreenId)} />
         <Footer installEvent={installEvent} onSignOut={onSignOut} /></>}</div>
-  } else body = <div className="page"><PageHead eyebrow="PROFILE" title="Profile and security" text="Your details, app lock, phone alerts, password and signed-in devices." />
+  } else body = <div className="page"><PageHead title="Profile and security" />
     <div className="one-form"><div className="content-card one-profile"><span className="large-avatar">{initials}</span><div><strong>{name}</strong><small>Account {account.accountNumber}</small></div>
       <button className="app-button secondary" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={17} /> {theme === 'dark' ? 'Light' : 'Dark'} mode</button></div>
       <AppSecurity onChanged={onLockChanged} /><Settings /><Footer installEvent={installEvent} onSignOut={onSignOut} /></div></div>
@@ -236,7 +235,7 @@ export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: str
           <button className="header-profile" onClick={() => go('profile')}><span>{initials}</span><div><strong>{name.split(' ')[0]}</strong><small>Personal</small></div></button>
         </div>
       </header>
-      <main id="app-main" className="main-content">{data && !live && screen !== 'home' && <div className="page" style={{ paddingBottom: 0 }}><Banner>Money services are not available on your account yet. We will tell you when they are.</Banner></div>}{body}</main>
+      <main id="app-main" className="main-content">{data && !live && screen !== 'home' && <div className="page" style={{ paddingBottom: 0 }}><Banner>Money services are not on yet.</Banner></div>}{body}</main>
     </div>
     <nav className="mobile-nav" aria-label="App">{mobileNav.map(id => { const n = nav.find(x => x.id === id)!; return <button key={id} className={screen === id ? 'active' : ''} aria-current={screen === id ? 'page' : undefined} onClick={() => go(id)}><Icon name={n.icon} /><span>{id === 'more' ? 'More' : n.label}</span></button> })}</nav>
     <span className="sr-only">Signed in as {name}</span>
@@ -244,7 +243,7 @@ export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: str
 }
 
 function Receive({ data, account }: { data: Data; account: Account }) {
-  return <div className="content-card"><h2>Receive money</h2><p className="one-muted">Give these details to anyone who wants to pay you.</p>
+  return <div className="content-card"><h2>Receive money</h2>
     <PayQr accountNumber={account.accountNumber} />
     <dl className="one-dl">{([['Bank', 'Manshya Bank'], ['Account number', account.accountNumber], ['Account type', account.type]] as const).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
     <p className="one-muted">To add money from another bank or mobile money, pay using your account number as the reference. {data.depositInstructions ?? 'Call +260 955 548 500 for our deposit details.'}</p>
@@ -255,10 +254,10 @@ function Footer({ installEvent, onSignOut }: { installEvent: { prompt: () => Pro
   const [standalone, setStandalone] = useState(true), [ios, setIos] = useState(false)
   useEffect(() => { setStandalone(window.matchMedia('(display-mode: standalone)').matches || (navigator as unknown as { standalone?: boolean }).standalone === true); setIos(/iphone|ipad|ipod/i.test(navigator.userAgent)) }, [])
   return <div className="one-footer">
-    {!standalone && (installEvent ? <button className="app-button secondary" onClick={() => void installEvent.prompt()}>Add Manshya to your home screen</button> : ios ? <Banner>To add Manshya to your home screen, tap the Share button in Safari, then “Add to Home Screen”.</Banner> : null)}
+    {!standalone && (installEvent ? <button className="app-button secondary" onClick={() => void installEvent.prompt()}>Add Manshya to your home screen</button> : ios ? <Banner>Safari: Share → Add to Home Screen</Banner> : null)}
     <a href="tel:+260955548500" className="app-button secondary">Call us: +260 955 548 500</a>
     <button className="app-button secondary" onClick={onSignOut}>Sign out</button>
-    <p>Manshya is a digital bank run by VINK Group Pty Ltd and licensed by the Bank of Zambia. Nothing from your account is kept on this phone.</p>
+    <p>VINK Group Pty Ltd · Licensed by the Bank of Zambia</p>
   </div>
 }
 
@@ -309,23 +308,23 @@ function HomeScreen({ name, lockable, data, account, unread, go, refresh }: { na
   }, [paused])
   const goal = data.accounts.find(a => a.type === 'Savings' && a.savingsTarget)
   const pct = goal ? Math.min(100, Math.round((goal.balance / (goal.savingsTarget as number)) * 100)) : 0
-  type Feature = [string, string, IconName, () => void]
+  type Feature = [string, IconName, () => void, string?]
   // Each feature appears once, and opens where it lives.
   const banking: Feature[] = [
-    ['Accounts', 'Balances and statements', 'accounts', () => go('accounts')], ['Cash Send', 'Cash with a 10-digit code', 'cash', () => go('accounts', 'cash-send')], ['Transfers', 'Pay a beneficiary', 'send', () => go('transfers')],
-    ['Payments', 'Electricity, airtime, TV and more', 'receipt', () => go('payments')], ['Cards', 'Debit cards', 'cards', () => go('cards')], ['Receive', 'Get paid', 'receive', () => go('accounts', 'receive')],
-    ['Use an ATM', 'No card needed', 'scan', () => go('accounts', 'atm')], ['Beneficiaries', 'People you pay', 'users', () => go('transfers', 'beneficiaries')], ['Scheduled', 'Repeat payments', 'calendar', () => go('transfers', 'scheduled')],
+    ['Accounts', 'accounts', () => go('accounts')], ['Cash Send', 'cash', () => go('accounts', 'cash-send')], ['Transfers', 'send', () => go('transfers')],
+    ['Payments', 'receipt', () => go('payments')], ['Cards', 'cards', () => go('cards')], ['Receive', 'receive', () => go('accounts', 'receive')],
+    ['Use an ATM', 'scan', () => go('accounts', 'atm')], ['Beneficiaries', 'users', () => go('transfers', 'beneficiaries')], ['Scheduled', 'calendar', () => go('transfers', 'scheduled')],
   ]
   const grow: Feature[] = [
-    ['Savings', 'Goals and fixed deposits', 'save', () => go('accounts', 'savings')], ['Loans', 'Apply and repay', 'loans', () => go('accounts', 'loans')], ['Insurance', 'Ask for a quote', 'insurance', () => go('insurance')],
-    ['Exchange', 'Rates against the kwacha', 'globe', () => go('fx')], ['Notifications', unread ? `${unread} new` : 'Money alerts', 'bell', () => go('more', 'notifications')], ['Security', 'App PIN and settings', 'profile', () => go('profile')],
-    ['Call us', 'Speak to our team', 'support', () => { window.location.href = 'tel:+260955548500' }],
+    ['Savings', 'save', () => go('accounts', 'savings')], ['Loans', 'loans', () => go('accounts', 'loans')], ['Insurance', 'insurance', () => go('insurance')],
+    ['Exchange', 'globe', () => go('fx')], ['Notifications', 'bell', () => go('more', 'notifications'), unread ? `${unread} new` : undefined], ['Security', 'profile', () => go('profile')],
+    ['Call us', 'support', () => { window.location.href = 'tel:+260955548500' }],
   ]
-  const grid = (items: Feature[]) => <div className="feature-grid">{items.map(([label, hint, icon, fn]) => <button key={label} className={`${editing ? 'editing' : ''} ${favs.includes(label) ? 'pinned' : ''}`} aria-pressed={editing ? favs.includes(label) : undefined} onClick={editing ? () => togglePin(label) : fn}><span><Icon name={icon} size={22} /></span><strong>{label}</strong><small>{hint}</small></button>)}</div>
-  const slides: { badge: string; title: string; text: string; cta: string; fn: () => void }[] = [
-    { badge: 'WELCOME', title: 'Everything in one app.', text: 'Accounts, payments, cards, savings and loans. Pick a service below.', cta: 'View accounts', fn: () => go('accounts') },
-    { badge: 'SAVING', title: goal ? `${accountName(goal)}: ${pct}% saved` : 'Save toward a goal.', text: goal ? 'Open your savings to see how close you are.' : 'Open a savings account and set a target amount.', cta: goal ? 'View savings' : 'Open savings', fn: () => go('accounts', 'savings') },
-    { badge: 'SECURITY', title: lockable ? 'Your app locks itself.' : 'Lock your app.', text: lockable ? 'It locks when you step away. Manage your PIN and fingerprint unlock.' : 'Set a PIN or fingerprint unlock so it locks when you step away.', cta: 'Security settings', fn: () => go('profile') },
+  const grid = (items: Feature[]) => <div className="feature-grid">{items.map(([label, icon, fn, badge]) => <button key={label} className={`${editing ? 'editing' : ''} ${favs.includes(label) ? 'pinned' : ''}`} aria-pressed={editing ? favs.includes(label) : undefined} onClick={editing ? () => togglePin(label) : fn}><span><Icon name={icon} size={22} /></span><strong>{label}</strong>{badge && <small>{badge}</small>}</button>)}</div>
+  const slides: { badge: string; title: string; cta: string; fn: () => void }[] = [
+    { badge: 'WELCOME', title: 'Everything in one app.', cta: 'View accounts', fn: () => go('accounts') },
+    { badge: 'SAVING', title: goal ? `${accountName(goal)}: ${pct}% saved` : 'Save toward a goal.', cta: goal ? 'View savings' : 'Open savings', fn: () => go('accounts', 'savings') },
+    { badge: 'SECURITY', title: lockable ? 'Your app locks itself.' : 'Lock your app.', cta: 'Security settings', fn: () => go('profile') },
   ]
   return <div className="page home-page">
     <div className="mobile-welcome"><div className="avatar">{name.split(' ').slice(0, 2).map(p => p[0]).join('').toUpperCase()}</div><div><span>{greeting()}</span><h1>{name}</h1></div></div>
@@ -335,21 +334,21 @@ function HomeScreen({ name, lockable, data, account, unread, go, refresh }: { na
         {slides.map((sl, i) => <article key={sl.badge} className={`hero-slide slide-${i + 1}`} aria-hidden={slide !== i}>
           <Image src="/assets/manshya-bank-hero.png" alt="" fill priority={i === 0} sizes="(max-width: 760px) 100vw, 1200px" unoptimized />
           <div className="hero-shade" />
-          <div className="hero-copy"><span className="badge">{sl.badge}</span><h2>{sl.title}</h2><p>{sl.text}</p>
+          <div className="hero-copy"><span className="badge">{sl.badge}</span><h2>{sl.title}</h2>
             <button tabIndex={slide === i ? 0 : -1} className="app-button primary" onClick={sl.fn}>{sl.cta} <Icon name="arrow" size={16} /></button></div></article>)}
       </div>
       <div className="carousel-dots">{['Welcome', 'Saving', 'Security'].map((l, i) => <button key={l} className={slide === i ? 'active' : ''} aria-label={`Show ${l}`} aria-current={slide === i} onClick={() => setSlide(i)} />)}</div>
     </section>
-    {!data.live && <Banner>Money services are not available on your account yet. You cannot make deposits, transfers, withdrawals or payments until they are switched on.</Banner>}
-    {account.status === 'pending-approval' && <Banner>Your application is waiting for approval. We will email you when it is approved.</Banner>}
+    {!data.live && <Banner>Money services are not on yet.</Banner>}
+    {account.status === 'pending-approval' && <Banner>Awaiting approval.</Banner>}
     {['frozen', 'closed', 'declined'].includes(account.status) && <Banner tone="error">This account is {account.status}. Call +260 955 548 500 for help.</Banner>}
-    {commitShown && !data.commitment!.paidAt && <button className="one-nudge" onClick={() => go('accounts', 'commitment')}><b>Founding commitment fee.</b> Read the terms and pay {money(data.commitment!.feeNgwee)} from your Commitment account. <span>Open it</span></button>}
+    {commitShown && !data.commitment!.paidAt && <button className="one-nudge" onClick={() => go('accounts', 'commitment')}><b>Founding commitment fee:</b> {money(data.commitment!.feeNgwee)} <span>Open</span></button>}
     <section className="content-card feature-panel favourites"><div className="section-head"><div><span>FAVOURITES</span><h2>Your shortcuts</h2></div><button className="app-button secondary small" onClick={() => setEditing(e => !e)}>{editing ? 'Done' : 'Edit'}</button></div>
-      {editing && <p className="one-muted">Tap a feature below to pin it here. You can pin up to four. They are saved on this device.</p>}
-      {favs.length ? grid([...banking, ...grow].filter(f => favs.includes(f[0])).sort((a, b) => favs.indexOf(a[0]) - favs.indexOf(b[0]))) : !editing && <p className="one-muted">Pin the features you use most for one tap access. Choose Edit to start.</p>}</section>
+      {editing && <p className="one-muted">Tap to pin (up to 4).</p>}
+      {favs.length ? grid([...banking, ...grow].filter(f => favs.includes(f[0])).sort((a, b) => favs.indexOf(a[0]) - favs.indexOf(b[0]))) : !editing && <p className="one-muted">No favourites yet.</p>}</section>
     <section className="content-card feature-panel"><div className="section-head"><div><span>BANKING</span><h2>What do you need?</h2></div></div>{grid(banking)}</section>
     <section className="content-card feature-panel"><div className="section-head"><div><span>GROW AND GET HELP</span><h2>More from Manshya</h2></div></div>{grid(grow)}</section>
-    {!lockable && <button className="one-nudge" onClick={() => go('profile')}><b>Protect your app.</b> Set a PIN or fingerprint unlock so it locks when you step away. <span>Set it up</span></button>}
-    <section className="content-card announcement"><div className="announcement-icon"><Icon name="bell" /></div><span className="badge">IMPORTANT</span><h2>Banking safely online</h2><p>Manshya Bank will never ask for your PIN, password or one-time code by phone or message.</p><button onClick={() => go('profile')}>Security settings <Icon name="arrow" size={15} /></button></section>
+    {!lockable && <button className="one-nudge" onClick={() => go('profile')}><b>Protect your app.</b> <span>Set it up</span></button>}
+    <section className="content-card announcement"><div className="announcement-icon"><Icon name="bell" /></div><span className="badge">IMPORTANT</span><h2>Banking safely online</h2><p>We never ask for your PIN, password or codes.</p><button onClick={() => go('profile')}>Security settings <Icon name="arrow" size={15} /></button></section>
   </div>
 }

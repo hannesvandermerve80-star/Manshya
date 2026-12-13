@@ -22,9 +22,8 @@ export default function Payments({ accountNumber, available, onDone }: { account
   return <div className="space-y-6">
     {!category ? <div className={card}>
       <h2 className="text-2xl font-semibold">What are you paying?</h2>
-      <p className="mt-2 text-sm text-[var(--muted)]">Choose a category. The amount is reserved from your account straight away and our team pays the biller.</p>
       <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{paymentCatalogue.map(c => <button key={c.id} type="button" onClick={() => setCategory(c)} className="flex min-h-16 flex-col items-start justify-center rounded-xl border border-[var(--line)] px-4 py-3 text-left hover:border-[#14C38E] focus-visible:border-[#14C38E]">
-        <span className="font-semibold">{c.label}</span><span className="text-xs text-[var(--muted)]">{c.hint}</span></button>)}</div>
+        <span className="font-semibold">{c.label}</span></button>)}</div>
     </div> : <PayForm key={category.id} category={category} accountNumber={accountNumber} available={available} onBack={() => setCategory(null)} onPaid={async () => { await reload(); await onDone() }} />}
     {!!data?.payments.length && <div className={card}><h3 className="text-lg font-semibold">Your payments</h3>
       <ul className="mt-3 divide-y divide-[var(--line)]">{data.payments.map(p => { const [label, tone] = status[p.status] ?? [p.status, ''];
@@ -54,7 +53,7 @@ function PayForm({ category, accountNumber, available, onBack, onPaid }: { categ
   if (done) return <div className={`${card} space-y-4`} role="status">
     <p className="text-sm font-semibold tracking-[2px] text-[#8a6512]">PAYMENT PENDING</p>
     <h2 className="text-2xl font-semibold">{formatMoney(ngwee)} to {biller}</h2>
-    <p className="text-sm text-[var(--muted)]">{done.message} Reference <b className="font-mono">{done.reference}</b>. The amount is reserved now; you will see “Paid” here once it is paid.</p>
+    <p className="text-sm text-[var(--muted)]">Reference <b className="font-mono">{done.reference}</b> · Pending</p>
     <div className="flex flex-wrap gap-3"><button type="button" className={primary} onClick={onBack}>Pay another bill</button></div>
   </div>
   return step === 'details' ? <form onSubmit={review} noValidate className={`${card} space-y-5`}>

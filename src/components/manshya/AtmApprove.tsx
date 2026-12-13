@@ -24,14 +24,13 @@ export function AtmApprove({ accountNumber, accountLabel }: { accountNumber: str
     <h2 className="text-2xl font-semibold">Use an ATM</h2>
     <p className="text-sm leading-6 text-[var(--muted)]">No card or PIN needed. Scan the code on the ATM screen, check it is the right machine, then approve with your password. You will take cash from {accountLabel}.</p>
     {error && <Banner tone="error">{error}</Banner>}{done && <Banner tone="ok">{done}</Banner>}
-    {scanning && <QrScanner parse={parseAtmPayload} hint="Point the camera at the code on the ATM screen." onResult={c => void found(c)} onClose={() => setScanning(false)} />}
+    {scanning && <QrScanner parse={parseAtmPayload} onResult={c => void found(c)} onClose={() => setScanning(false)} />}
     {!terminal && <button type="button" className={primary} onClick={() => { setScanning(true); setError('') }}>Scan the ATM screen</button>}
     {terminal && <form onSubmit={approve} className="space-y-4" noValidate>
       <div className="rounded-xl border border-[var(--line)] p-4"><p className="text-xs font-semibold text-[var(--muted)]">THIS ATM</p><p className="mt-1 text-lg font-semibold">{terminal.name}</p><p className="text-sm text-[var(--muted)]">{terminal.address || 'Location not set'} · {terminal.terminalId}</p></div>
-      <p className="text-sm text-[var(--muted)]">Only approve if you are standing at this machine.</p>
+      <p className="text-sm text-[var(--muted)]">Approve only at this machine.</p>
       <PasswordField value={password} onChange={setPassword} />
       <div className="flex flex-wrap gap-3"><button className={primary} disabled={busy || !password}>{busy ? 'Approving…' : 'Approve and continue at the ATM'}</button><button type="button" className={secondary} onClick={() => { setTerminal(null); setCode(''); setPassword('') }}>Cancel</button></div>
     </form>}
-    <p className="text-xs leading-5 text-[var(--muted)]">Manshya will never ask you to approve an ATM you are not standing at. If someone asks you to scan a code for them, do not.</p>
   </div>
 }

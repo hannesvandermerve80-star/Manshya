@@ -67,18 +67,18 @@ export default function CashSend({ accountNumber, onDone }: { accountNumber: str
         <p className="text-sm font-semibold tracking-[2px] text-[var(--green)]">CASH SEND READY</p>
         <p className="mt-2 text-sm">{formatMoney(created.amount)} · reference <b className="font-mono">{created.reference}</b></p>
         <p className="my-4 font-mono text-4xl font-bold tracking-[0.18em]" aria-label={`Cash Send code ${created.code.split('').join(' ')}`}>{grouped(created.code)}</p>
-        <p className="text-sm leading-6 text-[var(--muted)]">Shown only this once. Give the code and, separately, the withdrawal PIN to the person collecting. It can be collected until <b>{when(created.expiresAt)}</b>. If it is not collected, the money comes back to you.</p>
+        <p className="text-sm leading-6 text-[var(--muted)]">Shown once · Expires <b>{when(created.expiresAt)}</b> · Share the PIN separately</p>
         <div className="mt-4 flex flex-wrap justify-center gap-3"><button type="button" className={primary} onClick={() => void share()}>{copied ? 'Copied' : 'Share the code'}</button><button type="button" className={secondary} onClick={() => setCreated(null)}>Done</button></div>
       </> : <Banner>{created.message}</Banner>}
     </div>}
 
     {step === 'details' ? <form onSubmit={review} className={`${card} space-y-5`} noValidate>
       <div><h2 className="text-2xl font-semibold">Cash Send</h2>
-        <p className="mt-2 text-sm leading-6 text-[var(--muted)]">Send cash to anyone. They collect it at a Manshya ATM or counter with a 10-digit code and the withdrawal PIN you set. You do not need their details. The money is reserved from your account straight away.</p></div>
+</div>
       {(error || err) && <Banner tone="error">{error || err}</Banner>}
       <Field id="cs-amount" label="Amount (K)" value={amount} onChange={v => setAmount(v.replace(/[^\d.]/g, ''))} error={fe.amount} inputMode="decimal" placeholder="0.00" hint={data ? `K 10 to ${formatMoney(data.limit)}.` : undefined} />
       <div className="grid gap-5 sm:grid-cols-2">
-        <Field id="cs-pin" type="password" label="Withdrawal PIN (4 digits)" value={pin} onChange={v => setPin(digits(v, 4))} error={fe.withdrawalPin} inputMode="numeric" maxLength={4} autoComplete="off" hint="The person collecting enters this. Do not reuse your card or App PIN." />
+        <Field id="cs-pin" type="password" label="Withdrawal PIN (4 digits)" value={pin} onChange={v => setPin(digits(v, 4))} error={fe.withdrawalPin} inputMode="numeric" maxLength={4} autoComplete="off" hint="Not your card or App PIN" />
         <Field id="cs-pin2" type="password" label="Repeat the withdrawal PIN" value={pin2} onChange={v => setPin2(digits(v, 4))} error={fe.withdrawalPin2} inputMode="numeric" maxLength={4} autoComplete="off" />
       </div>
       <button type="submit" className={primary} disabled={!amount || pin.length !== 4 || pin2.length !== 4}>Continue</button>
@@ -91,7 +91,7 @@ export default function CashSend({ accountNumber, onDone }: { accountNumber: str
         <div className="flex justify-between gap-4 py-3 text-sm"><dt className="text-[var(--muted)]">From account</dt><dd className="font-mono">{accountNumber}</dd></div>
         <div className="flex justify-between gap-4 py-3 text-sm"><dt className="text-[var(--muted)]">Collect within</dt><dd>{data?.hours ?? 24} hours</dd></div>
       </dl>
-      <Field id="cs-app-pin" type="password" label="Your App PIN" value={appPin} onChange={v => setAppPin(digits(v, 6))} error={fe.appPin} inputMode="numeric" maxLength={6} autoComplete="off" hint="The 6-digit PIN that unlocks your app." />
+      <Field id="cs-app-pin" type="password" label="Your App PIN" value={appPin} onChange={v => setAppPin(digits(v, 6))} error={fe.appPin} inputMode="numeric" maxLength={6} autoComplete="off" />
       <div className="flex flex-wrap gap-3"><button type="submit" className={primary} disabled={busy || appPin.length !== 6}>{busy ? 'Sending…' : `Send ${formatMoney(Math.round(Number(amount) * 100))}`}</button><button type="button" className={secondary} onClick={() => { setStep('details'); setErr(''); setAppPin('') }} disabled={busy}>Back</button></div>
     </form>}
 

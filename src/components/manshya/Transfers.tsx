@@ -40,11 +40,11 @@ export function BeneficiaryManager({ onChanged }: { onChanged?: () => void }) {
   return <div className="space-y-6">
     <div className={card}>
       <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-2xl font-semibold">Beneficiaries</h2>
-        <p className="mt-2 text-sm leading-6 text-[var(--muted)]">Save a person or business before you pay them. Payments go only to saved beneficiaries, and you see their details before every payment.</p></div>
+</div>
         <button type="button" className={primary} onClick={() => { setDone(''); setEditing('new') }}>Add a beneficiary</button></div>
       {done && <div className="mt-4"><Banner tone="ok">{done}</Banner></div>}
       {(error || (err && !removing)) && <div className="mt-4"><Banner tone="error">{error || err}</Banner></div>}
-      {data && !data.beneficiaries.length && <p className="mt-5 text-sm text-[var(--muted)]">No beneficiaries yet. Add one to start paying people.</p>}
+      {data && !data.beneficiaries.length && <p className="mt-5 text-sm text-[var(--muted)]">No beneficiaries yet.</p>}
       {!!data?.beneficiaries.length && <ul className="mt-4 divide-y divide-[var(--line)]">{data.beneficiaries.map(b => <li key={b.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
         <div className="min-w-0"><p className="font-medium break-words">{display(b)}</p><p className="text-xs break-words text-[var(--muted)]">{beneficiaryDetail(b)}</p></div>
         <div className="flex gap-2"><button type="button" className={secondary} onClick={() => { setDone(''); setEditing(b) }}>Edit</button><button type="button" className={secondary} onClick={() => { setDone(''); setErr(''); setPassword(''); setRemoving(b) }}>Remove</button></div>
@@ -80,7 +80,7 @@ function BeneficiaryForm({ existing, onCancel, onSaved }: { existing: SavedBenef
   const ready = name.trim().length >= 2 && !!password && (kind === 'bank-account' ? !!country && !!bankCode && !!bankAccountNumber : kind === 'manshya' ? accountNumber.length >= 6 : phone.length >= 10)
   return <form onSubmit={save} noValidate className={`${card} space-y-5`}>
     <h2 className="text-2xl font-semibold">{existing ? `Edit ${existing.name}` : 'Add a beneficiary'}</h2>
-    {existing && <Banner>Changing the account details saves a new beneficiary in its place. The first larger payment to new details waits for the usual cooling-off period.</Banner>}
+    {existing && <Banner>New account details start a new cooling-off period.</Banner>}
     {err && <Banner tone="error">{err}</Banner>}
     <fieldset><legend className="text-sm font-medium">Pay to</legend>
       <div className="mt-2 flex flex-wrap gap-2" role="radiogroup">{(['bank-account', 'manshya', 'mobile-money'] as const).map(k => <button key={k} type="button" role="radio" aria-checked={kind === k} onClick={() => { setKind(k); setFe({}) }} className={`min-h-11 rounded-xl px-4 text-sm font-semibold ${kind === k ? 'bg-[#14C38E] text-[#0B1F3A]' : 'border border-[var(--line)]'}`}>{kindLabel[k]}</button>)}</div></fieldset>
@@ -99,7 +99,7 @@ function BeneficiaryForm({ existing, onCancel, onSaved }: { existing: SavedBenef
         {fe.bankCode && <p className="mt-1 text-sm text-[var(--danger)]">{fe.bankCode}</p>}</div>
       <div className="sm:col-span-2"><Field id="bf-acc" label="Account number" value={bankAccountNumber} onChange={v => setBankAccountNumber(v.replace(/\D/g, '').slice(0, 20))} error={fe.bankAccountNumber || fe.accountNumber} inputMode="numeric" hint={bank ? (bank.digits[0] === bank.digits[1] ? `${bank.name} account numbers have ${bank.digits[0]} digits.` : `${bank.name} account numbers have ${bank.digits[0]} to ${bank.digits[1]} digits.`) : undefined} /></div>
     </div>}
-    {kind === 'manshya' && <Field id="bf-manshya" label="Manshya account number" value={accountNumber} onChange={v => setAccountNumber(v.replace(/\D/g, '').slice(0, 12))} error={fe.accountNumber} inputMode="numeric" hint="We show the account holder's name for you to check before you pay." />}
+    {kind === 'manshya' && <Field id="bf-manshya" label="Manshya account number" value={accountNumber} onChange={v => setAccountNumber(v.replace(/\D/g, '').slice(0, 12))} error={fe.accountNumber} inputMode="numeric" />}
     {kind === 'mobile-money' && <Field id="bf-phone" label="Mobile money number" value={phone} onChange={setPhone} error={fe.details} placeholder="+260…" maxLength={16} />}
     <PasswordField id="bf-password" value={password} onChange={setPassword} error={fe.password} />
     <div className="flex flex-wrap gap-3"><button className={primary} disabled={busy || !ready}>{busy ? 'Saving…' : existing ? 'Save changes' : 'Save beneficiary'}</button><button type="button" className={secondary} onClick={onCancel}>Cancel</button></div>
@@ -146,10 +146,10 @@ export function PayBeneficiary({ accountNumber, available, onDone, onAddBenefici
 
   return <div className="space-y-6">
     {step === 'choose' && <div className={card}>
-      <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-2xl font-semibold">Pay a beneficiary</h2><p className="mt-2 text-sm text-[var(--muted)]">Choose who to pay. Only saved beneficiaries can be paid.</p></div>
+      <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-2xl font-semibold">Pay a beneficiary</h2></div>
         <button type="button" className={secondary} onClick={onAddBeneficiary}>Add a beneficiary</button></div>
       {error && <div className="mt-4"><Banner tone="error">{error}</Banner></div>}
-      {data && !data.beneficiaries.length && <div className="mt-4"><Banner>You have no saved beneficiaries yet. Add one first, then come back to pay them.</Banner></div>}
+      {data && !data.beneficiaries.length && <div className="mt-4"><Banner>No beneficiaries yet.</Banner></div>}
       {!!data?.beneficiaries.length && <ul className="mt-4 divide-y divide-[var(--line)]">{data.beneficiaries.map(b => <li key={b.id}><button type="button" className="flex w-full items-center justify-between gap-3 py-3 text-left" onClick={() => { setChosen(b); setStep('amount') }}>
         <span className="min-w-0"><span className="block font-medium break-words">{display(b)}</span><span className="block text-xs break-words text-[var(--muted)]">{beneficiaryDetail(b)}</span></span><span aria-hidden>→</span></button></li>)}</ul>}
     </div>}
@@ -163,7 +163,6 @@ export function PayBeneficiary({ accountNumber, available, onDone, onAddBenefici
     </form>}
     {step === 'confirm' && chosen && <form onSubmit={pay} noValidate className={`${card} space-y-5`}>
       <h2 className="text-2xl font-semibold">Check before you pay</h2>
-      <p className="text-sm text-[var(--muted)]">Make sure these are the right details. Payments to the wrong account may not be recoverable.</p>
       {err && <Banner tone="error">{err}</Banner>}
       <dl className="divide-y divide-[var(--line)] rounded-xl border border-[var(--line)] px-5">{([
         ['Pay', display(chosen)], ['Amount', formatMoney(ngwee)],
@@ -189,7 +188,7 @@ export function OwnTransfer({ accounts, from, onDone }: { accounts: OwnAccount[]
     try { const r = await api<{ message: string; reference: string }>('transfer', { fromAccountNumber: from.accountNumber, toAccountNumber: to, amount, password, idempotencyKey: key }); setDone(`${r.message} Reference ${r.reference}.`); setAmount(''); setPassword(''); setKey(crypto.randomUUID()); await onDone() }
     catch (er) { setErr(msg(er)); setFe(errs(er)); setPassword('') } finally { setBusy(false) }
   }
-  if (!targets.length) return <div className={card}><h2 className="text-2xl font-semibold">Between your accounts</h2><p className="mt-2 text-sm text-[var(--muted)]">You need a second active account, such as a Savings plan, to move money between your own accounts.</p></div>
+  if (!targets.length) return <div className={card}><h2 className="text-2xl font-semibold">Between your accounts</h2><p className="mt-2 text-sm text-[var(--muted)]">Needs a second active account.</p></div>
   return <form onSubmit={move} noValidate className={`${card} space-y-5`}>
     <h2 className="text-2xl font-semibold">Between your accounts</h2>
     {done && <Banner tone="ok">{done}</Banner>}{err && <Banner tone="error">{err}</Banner>}

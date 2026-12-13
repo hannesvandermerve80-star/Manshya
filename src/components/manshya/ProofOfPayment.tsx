@@ -35,7 +35,7 @@ export default function ProofOfPayment({ reference, onClose }: { reference: stri
   const rows: [string, string][] = [['Payment reference', p.reference], ['Date and time', when(p.paidAt)], ['Amount paid', formatMoney(p.amount)], ['Type', p.kind], ['Paid from', `${p.fromHolder}, account ${p.fromAccount}`], ...(p.toAccount || p.toName ? [['Paid to', [p.toName, p.toAccount ? `account ${p.toAccount}` : ''].filter(Boolean).join(', ')] as [string, string]] : []), ['Description', p.narrative], ['Status', 'Successful']]
   return <div className="space-y-5">
     <div className={`${card} flex flex-wrap items-center justify-between gap-4`}>
-      <div><h2 className="text-2xl font-semibold">Proof of payment</h2><p className="mt-2 text-sm leading-6 text-[var(--muted)]">Print it or choose “Save as PDF” in the print window.</p></div>
+      <div><h2 className="text-2xl font-semibold">Proof of payment</h2></div>
       <div className="flex flex-wrap gap-3"><button type="button" className={primary} onClick={printProof}>Print or save as PDF</button>{onClose && <button type="button" className={secondary} onClick={onClose}>Close</button>}</div>
     </div>
     <article id="proof-of-payment" className="mx-auto max-w-[760px] rounded-2xl border border-[var(--line)] bg-white p-8 text-[15px] leading-7 text-[#10202f] sm:p-12">

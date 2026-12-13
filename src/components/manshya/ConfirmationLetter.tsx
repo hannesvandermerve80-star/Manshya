@@ -32,10 +32,10 @@ export default function ConfirmationLetter() {
   if (error) return <Banner tone="error">{error}</Banner>
   if (!data) return <div role="status" className={card}>Preparing your letter…</div>
   const l = data.letters[pick]
-  if (!l) return <Banner>Your confirmation letter is available once your application is approved.</Banner>
+  if (!l) return <Banner>Available once your account is approved.</Banner>
   return <div className="space-y-5">
     <div className={`${card} flex flex-wrap items-center justify-between gap-4`}>
-      <div><h2 className="text-2xl font-semibold">Account confirmation letter</h2><p className="mt-2 text-sm leading-6 text-[var(--muted)]">A letter confirming your account details. Print it or choose “Save as PDF” in the print window.</p></div>
+      <div><h2 className="text-2xl font-semibold">Account confirmation letter</h2></div>
       <div className="flex flex-wrap gap-3">{data.letters.length > 1 && <select aria-label="Account" className="field !w-auto" value={pick} onChange={e => setPick(Number(e.target.value))}>{data.letters.map((x, i) => <option key={x.accountNumber} value={i}>{x.type} · {x.accountNumber}</option>)}</select>}
         <button type="button" className={primary} onClick={printLetter}>Print or save as PDF</button></div>
     </div>
