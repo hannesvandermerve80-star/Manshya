@@ -81,6 +81,7 @@ export function AppSecurity({ onChanged }: { onChanged: () => void }) {
   return <div className="space-y-5">
     {msg && <Banner>{msg}</Banner>}{err && <Banner tone="error">{err}</Banner>}
     <section className={card} aria-labelledby="pin-h"><h2 id="pin-h" className="text-xl font-semibold">PIN lock</h2>
+      {!s.pin && <div className="mt-3"><Banner>App lock is off. Set an App PIN to lock the app and confirm Cash Send.</Banner></div>}
       <form className="mt-4 space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); void run(() => call('pin-set', { pin, password }).then(() => undefined), s.pin ? 'Your PIN was changed.' : 'Your PIN is set.') }}>
         <PinField id="sec-pin" label={s.pin ? 'New App PIN' : 'App PIN'} value={pin} onChange={setPin} length={6} />
         {needsPassword}

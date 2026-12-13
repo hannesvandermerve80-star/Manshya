@@ -29,3 +29,14 @@ export function maskName(name?: string | null) {
   if (!parts.length) return 'Manshya customer'
   return parts.length === 1 ? parts[0] : `${parts[0]} ${parts.at(-1)![0]}.`
 }
+
+/**
+ * The error to show for an amount typed in the app, or undefined when it is acceptable: the same format rule the server
+ * applies (parseKwacha), then the minimum and optional maximum in ngwee. Shown only when something is wrong.
+ */
+export function amountProblem(text: string, min: number, max?: number): string | undefined {
+  const n = parseKwacha(text)
+  if (n === null) return 'Invalid amount'
+  if (n < min) return `Minimum ${formatMoney(min)}`
+  if (max !== undefined && n > max) return `Maximum ${formatMoney(max)}`
+}

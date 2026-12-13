@@ -1,6 +1,6 @@
 'use client'
 import { useMemo, useState, type FormEvent } from 'react'
-import { AmountField, api, ApiError, Banner, card, Field, PasswordField, primary, secondary, SelectField } from './banking-ui'
+import { AmountField, amountNgwee, amountProblem, api, ApiError, Banner, card, Field, PasswordField, primary, secondary, SelectField } from './banking-ui'
 import { formatMoney } from '@/lib/money'
 import { banksIn, countries, countryName, type CountryCode } from '@/lib/banks'
 import { useLoad } from './BankingExtras'
@@ -104,17 +104,17 @@ function BeneficiaryForm({ existing, onCancel, onSaved }: { existing: SavedBenef
 
 type Result = { reference: string; message: string; pending: boolean }
 
-export function PayBeneficiary({ accountNumber, available, onDone, onAddBeneficiary, onProof }: { accountNumber: string; available: number; onDone: () => Promise<void>; onAddBeneficiary: () => void; onProof?: (reference: string) => void }) {
+export function PayBeneficiary({ accountNumber, onDone, onAddBeneficiary, onProof }: { accountNumber: string; available: number; onDone: () => Promise<void>; onAddBeneficiary: () => void; onProof?: (reference: string) => void }) {
   const { data, error } = useLoad<{ beneficiaries: SavedBeneficiary[] }>('beneficiaries')
   const [chosen, setChosen] = useState<SavedBeneficiary | null>(null), [step, setStep] = useState<'choose' | 'amount' | 'confirm' | 'done'>('choose')
   const [amount, setAmount] = useState(''), [narrative, setNarrative] = useState(''), [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [fe, setFe] = useState<Record<string, string>>({}), [result, setResult] = useState<Result | null>(null)
   const [key, setKey] = useState(() => crypto.randomUUID())
-  const ngwee = Math.round(Number(amount) * 100)
+  const ngwee = amountNgwee(amount) ?? 0
   function next(e: FormEvent) {
     e.preventDefault(); setErr('')
-    if (!/^\d+(\.\d{1,2})?$/.test(amount.trim()) || ngwee < 100) { setFe({ amount: 'Minimum K 1.00' }); return }
-    if (ngwee > available) { setFe({ amount: `Maximum ${formatMoney(available)}` }); return }
+    // Only the format and minimum are checked here: the ledger decides whether the funds are available, from current data.
+    const ap = amountProblem(amount, 100); if (ap) { setFe({ amount: ap }); return }
     setFe({}); setStep('confirm')
   }
   async function pay(e: FormEvent) {
@@ -178,9 +178,7 @@ export function OwnTransfer({ accounts, from, onDone }: { accounts: OwnAccount[]
   const [key, setKey] = useState(() => crypto.randomUUID())
   async function move(e: FormEvent) {
     e.preventDefault(); setErr(''); setDone('')
-    const ngwee = Math.round(Number(amount) * 100), available = from.balance - (from.held ?? 0)
-    if (!/^\d+(\.\d{1,2})?$/.test(amount.trim()) || ngwee < 100) { setFe({ amount: 'Minimum K 1.00' }); return }
-    if (ngwee > available) { setFe({ amount: `Maximum ${formatMoney(available)}` }); return }
+    const ap = amountProblem(amount, 100); if (ap) { setFe({ amount: ap }); return }
     setBusy(true); setFe({})
     try { const r = await api<{ message: string; reference: string }>('transfer', { fromAccountNumber: from.accountNumber, toAccountNumber: to, amount, password, idempotencyKey: key }); setDone(`${r.message} Reference ${r.reference}.`); setAmount(''); setPassword(''); setKey(crypto.randomUUID()); await onDone() }
     catch (er) { setErr(msg(er)); setFe(errs(er)); setPassword('') } finally { setBusy(false) }

@@ -35,7 +35,7 @@ async function confirmAppPin(payload: Payload, user: User, pin: unknown) {
   if ((await verifyAppPin(payload, user.id, pin)) === 'locked') {
     // Every session already ended with the PIN removal; this only clears this browser's cookie.
     await appAuth.logout().catch(() => {})
-    throw new APIError('Too many wrong App PINs. Your App PIN was removed and you were signed out. Sign in with your password and set a new App PIN.', 401)
+    throw new APIError('Too many wrong App PINs. You were signed out and your App PIN was removed. Sign in with your password, then set a new App PIN under Security.', 401)
   }
 }
 

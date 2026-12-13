@@ -1,7 +1,7 @@
 'use client'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { formatMoney } from '@/lib/money'
-import { AmountField, api, ApiError, Banner, card, Field, PasswordField, primary, secondary, SelectField, when, Row } from './banking-ui'
+import { AmountField, amountProblem, api, ApiError, Banner, card, Field, PasswordField, primary, secondary, SelectField, when, Row } from './banking-ui'
 
 export type AccountLite = { accountNumber: string; type: string; nickname: string | null; status: string; balance: number; held?: number; savingsTarget: number | null; targetDate: string | null; lockedUntil?: string | null }
 export type Beneficiary = { id: number; name: string; kind: 'manshya' | 'bank-account' | 'mobile-money'; accountNumber: string | null; holderName: string | null; details: string | null }
@@ -181,9 +181,8 @@ export function Loans({ account }: { account: AccountLite }) {
   const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [fe, setFe] = useState<Record<string, string>>({}), [done, setDone] = useState('')
   async function apply(e: FormEvent) {
     e.preventDefault(); setErr(''); setDone('')
-    const amt = Number(f.amount), term = Number(f.termMonths), p: Record<string, string> = {}
-    if (!/^\d+(\.\d{1,2})?$/.test(f.amount.trim()) || amt < 500) p.amount = 'Minimum K 500.00'
-    else if (amt > 500_000) p.amount = 'Maximum K 500,000.00'
+    const term = Number(f.termMonths), p: Record<string, string> = {}
+    const ap = amountProblem(f.amount, 50_000, 50_000_000); if (ap) p.amount = ap
     if (!Number.isInteger(term) || term < 3 || term > 60) p.termMonths = '3 to 60 months'
     if (Object.keys(p).length) { setFe(p); return }
     setBusy(true); setFe({})

@@ -1,6 +1,6 @@
 'use client'
 import { useState, type FormEvent } from 'react'
-import { api, ApiError, Banner, card, Field, PasswordField, primary, secondary, when, AmountField } from './banking-ui'
+import { api, ApiError, Banner, card, Field, PasswordField, primary, secondary, when, AmountField, amountNgwee, amountProblem } from './banking-ui'
 import { formatMoney } from '@/lib/money'
 import { categoryLabels, paymentCatalogue, type PaymentCategory } from '@/lib/billers'
 import { useLoad } from './BankingExtras'
@@ -24,7 +24,7 @@ export default function Payments({ accountNumber, available, onDone }: { account
       <h2 className="text-2xl font-semibold">What are you paying?</h2>
       <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{paymentCatalogue.map(c => <button key={c.id} type="button" onClick={() => setCategory(c)} className="flex min-h-16 flex-col items-start justify-center rounded-xl border border-[var(--line)] px-4 py-3 text-left hover:border-[#14C38E] focus-visible:border-[#14C38E]">
         <span className="font-semibold">{c.label}</span></button>)}</div>
-    </div> : <PayForm key={category.id} category={category} accountNumber={accountNumber} available={available} onBack={() => setCategory(null)} onPaid={async () => { await reload(); await onDone() }} />}
+    </div> : <PayForm key={category.id} category={category} accountNumber={accountNumber} onBack={() => setCategory(null)} onPaid={async () => { await reload(); await onDone() }} />}
     {!!data?.payments.length && <div className={card}><h3 className="text-lg font-semibold">Your payments</h3>
       <ul className="mt-3 divide-y divide-[var(--line)]">{data.payments.map(p => { const [label, tone] = status[p.status] ?? [p.status, ''];
         return <li key={p.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><div><p className="font-medium">{p.biller} · {categoryLabels[p.category] ?? p.category}</p><p className="text-xs text-[var(--muted)]">{p.reference} · {p.customerReference} · {when(p.createdAt)}</p>{p.staffNote && <p className="text-xs text-[var(--muted)]">{p.staffNote}</p>}</div>
@@ -32,17 +32,16 @@ export default function Payments({ accountNumber, available, onDone }: { account
   </div>
 }
 
-function PayForm({ category, accountNumber, available, onBack, onPaid }: { category: PaymentCategory; accountNumber: string; available: number; onBack: () => void; onPaid: () => Promise<void> }) {
+function PayForm({ category, accountNumber, onBack, onPaid }: { category: PaymentCategory; accountNumber: string; onBack: () => void; onPaid: () => Promise<void> }) {
   const [biller, setBiller] = useState(category.billers[0] ?? ''), [other, setOther] = useState(!category.billers.length), [customerReference, setRef] = useState(''), [amount, setAmount] = useState(''), [password, setPassword] = useState('')
   const [step, setStep] = useState<'details' | 'confirm'>('details'), [busy, setBusy] = useState(false), [err, setErr] = useState(''), [fe, setFe] = useState<Record<string, string>>({}), [done, setDone] = useState<{ reference: string; message: string } | null>(null)
-  const ngwee = Math.round(Number(amount) * 100)
+  const ngwee = amountNgwee(amount) ?? 0
   function review(e: FormEvent) {
     e.preventDefault(); setErr('')
     const p: Record<string, string> = {}
     if (biller.trim().length < 2) p.biller = 'Required'
     if (customerReference.trim().length < 2) p.customerReference = 'Required'
-    if (!/^\d+(\.\d{1,2})?$/.test(amount.trim()) || ngwee < 100) p.amount = 'Minimum K 1.00'
-    else if (ngwee > available) p.amount = `Maximum ${formatMoney(available)}`
+    const ap = amountProblem(amount, 100); if (ap) p.amount = ap // the ledger checks the funds from current data
     setFe(p); if (!Object.keys(p).length) setStep('confirm')
   }
   async function pay(e: FormEvent) {

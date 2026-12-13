@@ -1,6 +1,6 @@
 'use client'
 import { useState, type FormEvent } from 'react'
-import { AmountField, api, ApiError, Banner, card, PinField, primary, secondary, when } from './banking-ui'
+import { AmountField, amountNgwee, amountProblem, api, ApiError, Banner, card, PinField, primary, secondary, when } from './banking-ui'
 import { formatMoney } from '@/lib/money'
 import { useLoad } from './BankingExtras'
 
@@ -26,8 +26,7 @@ export default function CashSend({ accountNumber, onDone }: { accountNumber: str
   function review(e: FormEvent) {
     e.preventDefault(); setErr('')
     const problems: Record<string, string> = {}
-    if (!/^\d+(\.\d{1,2})?$/.test(amount.trim()) || Number(amount) < 10) problems.amount = 'Minimum K 10.00'
-    else if (data && Number(amount) * 100 > data.limit) problems.amount = `Maximum ${formatMoney(data.limit)}`
+    const ap = amountProblem(amount, 1_000, data?.limit); if (ap) problems.amount = ap
     if (!/^\d{4}$/.test(pin)) problems.withdrawalPin = 'Enter 4 digits.'
     setFe(problems)
     if (!Object.keys(problems).length) setStep('confirm')
@@ -75,19 +74,19 @@ export default function CashSend({ accountNumber, onDone }: { accountNumber: str
 </div>
       {(error || err) && <Banner tone="error">{error || err}</Banner>}
       <AmountField id="cs-amount" value={amount} onChange={setAmount} error={fe.amount} />
-      <PinField id="cs-pin" label="PIN" value={pin} onChange={setPin} length={4} error={fe.withdrawalPin} />
+      <PinField id="cs-pin" label="Collector PIN (new)" value={pin} onChange={setPin} length={4} error={fe.withdrawalPin} />
       <button type="submit" className={`${primary} w-full`} disabled={!amount || pin.length !== 4}>Continue</button>
     </form>
     : <form onSubmit={send} className={`${card} space-y-5`} noValidate>
       <h2 className="text-2xl font-semibold">Confirm Cash Send</h2>
       {err && <Banner tone="error">{err}</Banner>}
       <dl className="divide-y divide-[var(--line)] rounded-xl border border-[var(--line)] px-5">
-        <div className="flex justify-between gap-4 py-3 text-sm"><dt className="text-[var(--muted)]">Amount</dt><dd className="font-semibold">{formatMoney(Math.round(Number(amount) * 100))}</dd></div>
+        <div className="flex justify-between gap-4 py-3 text-sm"><dt className="text-[var(--muted)]">Amount</dt><dd className="font-semibold">{formatMoney(amountNgwee(amount) ?? 0)}</dd></div>
         <div className="flex justify-between gap-4 py-3 text-sm"><dt className="text-[var(--muted)]">From account</dt><dd className="font-mono">{accountNumber}</dd></div>
         <div className="flex justify-between gap-4 py-3 text-sm"><dt className="text-[var(--muted)]">Collect within</dt><dd>{data?.hours ?? 24} hours</dd></div>
       </dl>
       <PinField id="cs-app-pin" label="App PIN" value={appPin} onChange={setAppPin} length={6} error={fe.appPin} />
-      <div className="flex flex-wrap gap-3"><button type="submit" className={primary} disabled={busy || appPin.length !== 6}>{busy ? 'Sending…' : `Send ${formatMoney(Math.round(Number(amount) * 100))}`}</button><button type="button" className={secondary} onClick={() => { setStep('details'); setErr(''); setAppPin('') }} disabled={busy}>Back</button></div>
+      <div className="flex flex-wrap gap-3"><button type="submit" className={primary} disabled={busy || appPin.length !== 6}>{busy ? 'Sending…' : `Send ${formatMoney(amountNgwee(amount) ?? 0)}`}</button><button type="button" className={secondary} onClick={() => { setStep('details'); setErr(''); setAppPin('') }} disabled={busy}>Back</button></div>
     </form>}
 
     {!!data?.codes.length && <div className={card}><h3 className="text-lg font-semibold">Your Cash Sends</h3>

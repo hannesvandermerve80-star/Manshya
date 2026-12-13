@@ -73,7 +73,7 @@ export async function POST(request: Request, { params }: Context) {
       }
       // Too many guesses: the PIN was removed. The session ends; only the password gets back in.
       await appAuth.logout()
-      return json({ error: 'Too many wrong PINs. For your safety you have been signed out. Sign in with your password.', signedOut: true }, 401)
+      return json({ error: 'Too many wrong PINs. You were signed out and your App PIN was removed. Sign in with your password, then set a new App PIN under Security.', signedOut: true }, 401)
     }
 
     // ---- passkeys: the phone's own fingerprint or face check ----
