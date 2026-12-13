@@ -1,20 +1,29 @@
 'use client'
 /**
  * Keeps a form's draft for one sign-in: when the session ends while a signed-in form is open, its text is held in this
- * tab's session storage, the customer signs in again, and the form restores the draft once and clears it. Nothing is
- * kept beyond this browser tab. Never used for passwords, PINs or card details.
+ * tab's session storage with the id of the customer who wrote it. After signing in again, the form restores it only for
+ * that same customer, once, and clears it; a different customer never sees it. Nothing is kept beyond this browser tab.
+ * Never used for passwords, PINs or card details.
  */
-export function saveDraft(key: string, value: object) {
-  try { window.sessionStorage.setItem(`manshya.draft.${key}`, JSON.stringify(value)) } catch { /* storage unavailable */ }
+type Stored = { customerId: string; value: unknown }
+/** True when the draft was saved. */
+export function saveDraft(key: string, customerId: number | string, value: object): boolean {
+  try { window.sessionStorage.setItem(`manshya.draft.${key}`, JSON.stringify({ customerId: String(customerId), value } satisfies Stored)); return true } catch { return false }
 }
-export function takeDraft<T extends object>(key: string): Partial<T> | null {
+/** The draft for this customer, once. A draft written by anyone else is discarded unread. */
+export function takeDraft<T extends object>(key: string, customerId: number | string): Partial<T> | null {
   try {
     const raw = window.sessionStorage.getItem(`manshya.draft.${key}`)
     if (!raw) return null
     window.sessionStorage.removeItem(`manshya.draft.${key}`)
-    const parsed = JSON.parse(raw)
-    return parsed && typeof parsed === 'object' ? parsed as Partial<T> : null
+    const parsed = JSON.parse(raw) as Partial<Stored>
+    if (parsed.customerId !== String(customerId) || !parsed.value || typeof parsed.value !== 'object') return null
+    return parsed.value as Partial<T>
   } catch { return null }
 }
-/** Save the draft, then reopen the app on the same screen (the sign-in screen shows first when the session has ended). */
-export function signInAgain(key: string, value: object, tab: string) { saveDraft(key, value); window.location.assign(`/app?tab=${encodeURIComponent(tab)}`) }
+/** Save the draft, then reopen the app on the same screen (sign-in shows first). Returns false, staying put, if it could not be saved. */
+export function signInAgain(key: string, customerId: number | string, value: object, tab: string): boolean {
+  if (!saveDraft(key, customerId, value)) return false
+  window.location.assign(`/app?tab=${encodeURIComponent(tab)}`)
+  return true
+}

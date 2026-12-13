@@ -115,11 +115,11 @@ type Quote = { name: string; email: string; from: string; to: string; amount: st
 const purposes = ['Paying a supplier abroad', 'Receiving export income', 'Investment or savings', 'Personal or family transfer', 'Other']
 
 /** With signedIn, the customer's name and email come from their account: the form does not ask for them. */
-export function QuoteForm({ signedIn = false }: { signedIn?: boolean } = {}) {
+export function QuoteForm({ signedIn = false, customerId }: { signedIn?: boolean; customerId?: number | string } = {}) {
   const [v, setV] = useState<Quote>({ name: '', email: '', from: 'USD', to: 'ZMW', amount: '', purpose: purposes[0], notes: '', consent: false, website: '' })
   const [errors, setErrors] = useState<Record<string, string>>({}), [busy, setBusy] = useState(false), [error, setError] = useState(''), [reference, setReference] = useState(''), [sessionEnded, setSessionEnded] = useState(false)
   // A draft kept when the session ended comes back after signing in again.
-  useEffect(() => { if (!signedIn) return; const d = takeDraft<Quote>('fxquote'); if (d) setV(p => ({ ...p, from: d.from ?? p.from, to: d.to ?? p.to, amount: d.amount ?? p.amount, purpose: d.purpose ?? p.purpose, notes: d.notes ?? p.notes, consent: d.consent === true })) }, [signedIn])
+  useEffect(() => { if (!signedIn || customerId === undefined) return; const d = takeDraft<Quote>('fxquote', customerId); if (d) setV(p => ({ ...p, from: d.from ?? p.from, to: d.to ?? p.to, amount: d.amount ?? p.amount, purpose: d.purpose ?? p.purpose, notes: d.notes ?? p.notes })) }, [signedIn, customerId])
   const patch = (k: keyof Quote, x: string | boolean) => { setV(p => ({ ...p, [k]: x })); setErrors(e => ({ ...e, [k]: '' })) }
   const problems = useMemo(() => {
     const e: Record<string, string> = {}
@@ -148,7 +148,7 @@ export function QuoteForm({ signedIn = false }: { signedIn?: boolean } = {}) {
   const err = (k: string) => errors[k] ? <p className="mt-1 text-xs text-[var(--danger)]">{errors[k]}</p> : null
   return <form onSubmit={submit} noValidate className="space-y-5 rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-6 md:p-8">
     <div><h2 className="text-xl font-semibold">Request an FX quote</h2><p className="mt-2 text-sm text-[var(--muted)]">Never include passwords, card numbers or ID document details.</p></div>
-    {sessionEnded && <p role="alert" className="rounded-xl border border-[var(--danger)] p-4 text-sm text-[var(--danger)]">Your session ended. <button type="button" className="font-semibold underline" onClick={() => signInAgain('fxquote', { from: v.from, to: v.to, amount: v.amount, purpose: v.purpose, notes: v.notes, consent: v.consent }, 'fx')}>Sign in again</button> to send this. Your request is kept.</p>}
+    {sessionEnded && <p role="alert" className="rounded-xl border border-[var(--danger)] p-4 text-sm text-[var(--danger)]">Your session ended. <button type="button" className="font-semibold underline" onClick={() => { if (customerId === undefined || !signInAgain('fxquote', customerId, { from: v.from, to: v.to, amount: v.amount, purpose: v.purpose, notes: v.notes }, 'fx')) { setSessionEnded(false); setError('Your request could not be kept. Copy it, then sign in again.') } }}>Sign in again</button> to send this. Your request is kept.</p>}
     {error && !sessionEnded && <p role="alert" className="rounded-xl border border-[var(--danger)] p-4 text-sm text-[var(--danger)]">{error}</p>}
     <div className="grid gap-5 sm:grid-cols-2">
       {!signedIn && <><Field id="fxq-name" label="Name" value={v.name} onChange={x => patch('name', x)} error={errors.name} autoComplete="name" />

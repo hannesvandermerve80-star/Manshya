@@ -106,7 +106,7 @@ function Tiles({ items, onPick }: { items: [string, string, IconName][]; onPick:
   return <div className="service-grid">{items.map(([id, title, icon]) => <button key={id} onClick={() => onPick(id)}><span><Icon name={icon} /></span><strong>{title}</strong><Icon name="arrow" /></button>)}</div>
 }
 
-export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: string; lockable: boolean; onLockChanged: () => void; onSignOut: () => void }) {
+export function Signed({ userId, name, lockable, onLockChanged, onSignOut }: { userId: number | string; name: string; lockable: boolean; onLockChanged: () => void; onSignOut: () => void }) {
   const [screen, setScreen] = useState<ScreenId>('home'), [sub, setSub] = useState<string | null>(null)
   const [data, setData] = useState<Data | null>(null), [error, setError] = useState('')
   const [filters, setFilters] = useState<Filters>(noFilters), [page, setPage] = useState(1), [proof, setProof] = useState<string | null>(null), [doc, setDoc] = useState<'statement' | 'letter' | null>(null), [current, setCurrent] = useState(''), [unread, setUnread] = useState(0)
@@ -205,10 +205,10 @@ export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: str
         <SpendTracker data={data} />
         <Transactions data={data} filters={filters} setFilters={f => { setFilters(f); setPage(1) }} page={page} setPage={setPage} onProof={ref => { setDoc(null); setProof(ref); window.scrollTo({ top: 0, behavior: 'smooth' }) }} /></div></div>
   } else if (screen === 'cards') body = <div className="page"><PageHead title="Cards" /><div className="one-form">{gate(<Cards account={account} />)}</div></div>
-  else if (screen === 'insurance') body = <div className="page"><PageHead title="Insurance" /><div className="one-form"><div className="content-card"><p className="one-muted">Cover is provided by the insurer.</p><SupportForm topic="Insurance enquiry" signedIn /></div></div></div>
+  else if (screen === 'insurance') body = <div className="page"><PageHead title="Insurance" /><div className="one-form"><div className="content-card"><p className="one-muted">Cover is provided by the insurer.</p><SupportForm topic="Insurance enquiry" signedIn customerId={userId} /></div></div></div>
   else if (screen === 'payments') {
     body = <div className="page"><PageHead title="Payments" /><Switcher /><div className="one-form">{everyday(<Payments accountNumber={account.accountNumber} available={account.balance - (account.held ?? 0)} onDone={refresh} />)}</div></div>
-  } else if (screen === 'fx') body = <div className="page"><PageHead title="Exchange rates" /><div className="one-form"><Converter /><RateBoard /><QuoteForm signedIn /></div></div>
+  } else if (screen === 'fx') body = <div className="page"><PageHead title="Exchange rates" /><div className="one-form"><Converter /><RateBoard /><QuoteForm signedIn customerId={userId} /></div></div>
   else if (screen === 'more') {
     const items: [string, string, IconName][] = [['notifications', unread ? `Notifications (${unread} new)` : 'Notifications', 'bell'], ['cards', 'Cards', 'cards'], ['insurance', 'Insurance', 'insurance'], ['fx', 'Exchange rates', 'globe'], ['profile', 'Profile and security', 'profile']]
     body = <div className="page">{sub === 'notifications' ? <><Back label="More" onClick={() => setSub(null)} /><div className="one-form"><Notifications onRead={loadUnread} /></div></>
