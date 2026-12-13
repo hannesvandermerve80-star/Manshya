@@ -150,7 +150,9 @@ export async function POST(request: Request, context: Context) {
         topic: body.topic, message: typeof body.message === 'string' ? body.message.trim() : '',
         consent: body.consent,
       }
-      const errors = validateSupport(data as Partial<SupportValues>)
+      const errors = validateSupport(data as Partial<SupportValues>, { accountName: Boolean(user?.name) })
+      // Signed in, the contact details come from the account; if they are missing here, the session has ended.
+      if (!user && body.signedIn === true) return json({ error: 'Your session ended. Sign in again to send this.', sessionEnded: true }, 401)
       if (Object.keys(errors).length) return json({ error: 'Check the highlighted fields.', errors }, 400)
       const saved = await payload.create({ collection: 'support-requests', overrideAccess: false, user: user ?? undefined, context: { publicSupportRequest: true }, data: data as RequiredDataFromCollectionSlug<'support-requests'> })
       return json({ ok: true, reference: saved.reference })

@@ -2805,6 +2805,17 @@ await check('the general ledger cut-over runs once only', async () => {
     await payload.update({ collection: 'accounts', id: biz.id, overrideAccess: false, user: asOwner, depth: 0, data: { directors: [{ fullName: 'Someone Else', idNumber: 'ZZ999999' }] } as never }).catch(() => null)
     const after = await payload.findByID({ collection: 'accounts', id: biz.id, overrideAccess: true, depth: 0 }) as unknown as { directors: { fullName: string; idNumber: string }[] }
     assert.deepEqual(after.directors.map(d => [d.fullName, d.idNumber]), [['Mary Banda', '123456/78/1']], 'the customer cannot rewrite the directors')
+    // Operations staff may update accounts, but the directors field itself stays as the customer requested it.
+    const ops = await mkAdmin('operations', 'ops-dir')
+    await payload.update({ collection: 'accounts', id: biz.id, overrideAccess: false, user: { ...ops, collection: 'admins' } as never, depth: 0, data: { directors: [{ fullName: 'Changed By Staff', idNumber: 'YY888888' }] } as never }).catch(() => null)
+    const afterOps = await payload.findByID({ collection: 'accounts', id: biz.id, overrideAccess: true, depth: 0 }) as unknown as { directors: { fullName: string }[] }
+    assert.deepEqual(afterOps.directors.map(d => d.fullName), ['Mary Banda'], 'field-level protection holds for staff too')
+    // Staff without an approval duty (HR) do not read directors' ID numbers.
+    const hr = await mkAdmin('hr', 'hr-dir')
+    const hrView = await payload.findByID({ collection: 'accounts', id: biz.id, overrideAccess: false, user: { ...hr, collection: 'admins' } as never, depth: 0 }) as unknown as { directors?: unknown[] }
+    assert.ok(!hrView.directors?.length, 'HR cannot read directors')
+    const opsView = await payload.findByID({ collection: 'accounts', id: biz.id, overrideAccess: false, user: { ...ops, collection: 'admins' } as never, depth: 0 }) as unknown as { directors?: unknown[] }
+    assert.equal(opsView.directors?.length, 1, 'operations staff, who approve accounts, can')
     const seen = await payload.findByID({ collection: 'accounts', id: biz.id, overrideAccess: false, user: asOwner, depth: 0 }) as unknown as { directors: unknown[] }
     assert.equal(seen.directors.length, 1, 'the owner sees what was requested')
   })

@@ -75,3 +75,18 @@ test('business directors: names, ID numbers and phones are checked; duplicates r
   assert.ok(checkDirectors(Array.from({ length: MAX_OTHER_DIRECTORS + 1 }, () => ({}))).errors.directors)
   assert.ok(checkDirectors('x').errors.directors)
 })
+
+test('directors: NRC with or without slashes is one person; accented names are accepted', async () => {
+  const { checkDirectors } = await import('../src/lib/directors.ts')
+  const dup = checkDirectors([{ fullName: 'Mary Banda', idNumber: '123456/78/1' }, { fullName: 'Mary Banda', idNumber: '123456781' }])
+  assert.equal(dup.errors['directors.1.idNumber'], 'Already listed')
+  const accented = checkDirectors([{ fullName: 'Chipo Mwánza', idNumber: 'ZN1234567' }, { fullName: 'René Ng’andu'.replace('’', "'"), idNumber: 'ZN7654321' }])
+  assert.deepEqual(accented.errors, {})
+})
+
+test('support requests: a signed-in customer’s stored name of any length is accepted', async () => {
+  const { validateSupport } = await import('../src/lib/support-validation.ts')
+  const base = { email: 'a@b.co', topic: 'Insurance enquiry', message: 'Please call me back.', consent: true }
+  assert.ok(validateSupport({ ...base, name: 'A' }).name, 'a typed one-letter name is still refused')
+  assert.equal(validateSupport({ ...base, name: 'A' }, { accountName: true }).name, undefined)
+})

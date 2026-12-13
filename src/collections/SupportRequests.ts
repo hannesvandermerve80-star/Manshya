@@ -13,7 +13,8 @@ export const SupportRequests: CollectionConfig = {
   hooks: {
     beforeValidate: [({ data, operation, originalDoc, req }) => {
       if (!data) return data
-      const errors = validateSupport({ ...originalDoc, ...data })
+      const merged = { ...originalDoc, ...data }
+      const errors = validateSupport(merged, { accountName: req.user?.collection === 'users' && merged.name === req.user.name })
       if (Object.keys(errors).length) throw new APIError(Object.values(errors)[0], 400)
       if (operation === 'create') {
         data.reference = `MNS-${randomBytes(6).toString('hex').toUpperCase()}`

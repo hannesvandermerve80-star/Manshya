@@ -1,5 +1,9 @@
 import { APIError, type CollectionConfig } from 'payload'
-import { hasRole, noField, ownerOrStaff } from './banking-access'
+import type { FieldAccess } from 'payload'
+import { hasRole, hasRoleField, noField, ownerOrStaff } from './banking-access'
+
+/** Directors' ID numbers and phones: the owning customer (the collection already limits them to their own accounts) and the staff who approve accounts. */
+const directorsRead: FieldAccess = args => args.req.user?.collection === 'users' || hasRoleField('operations', 'compliance')(args)
 import { formatMoney } from '../lib/money'
 import { addNotification } from '../lib/alerts'
 
@@ -52,7 +56,7 @@ export const Accounts: CollectionConfig = {
     { name: 'openedInApp', type: 'checkbox', defaultValue: false, access: { create: noField, update: noField }, admin: { readOnly: true, position: 'sidebar', description: 'Requested from inside the app after the first account. Check the customer’s details before approving.' } },
     { name: 'businessName', type: 'text', maxLength: 120, access: { create: noField, update: noField }, admin: { readOnly: true, condition: data => data?.type === 'Business' } },
     { name: 'registrationNumber', type: 'text', maxLength: 30, access: { create: noField, update: noField }, admin: { readOnly: true, description: 'Company registration number given by the customer. Check it against the registry before approving.', condition: data => data?.type === 'Business' } },
-    { name: 'directors', type: 'array', maxRows: 9, access: { create: noField, update: noField }, admin: { readOnly: true, description: 'Other directors given by the customer when requesting a Business account (the customer is the first director). Check each against the company register and their ID before approving.', condition: data => data?.type === 'Business' },
+    { name: 'directors', type: 'array', maxRows: 9, access: { create: noField, update: noField, read: directorsRead }, admin: { readOnly: true, description: 'Other directors given by the customer when requesting a Business account (the customer is the first director). Check each against the company register and their ID before approving.', condition: data => data?.type === 'Business' },
       fields: [
         { name: 'fullName', type: 'text', required: true, maxLength: 100 },
         { name: 'idNumber', type: 'text', required: true, maxLength: 30, admin: { description: 'NRC or passport number.' } },

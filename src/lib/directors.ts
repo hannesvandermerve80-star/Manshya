@@ -15,13 +15,15 @@ export function checkDirectors(input: unknown): { directors: Director[]; errors:
   const seen = new Set<string>()
   const directors = input.map((raw, i) => {
     const d = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
-    const fullName = String(d.fullName ?? '').replace(/\s+/g, ' ').trim()
+    const fullName = String(d.fullName ?? '').normalize('NFC').replace(/\s+/g, ' ').trim()
     const idNumber = String(d.idNumber ?? '').replace(/\s+/g, '').toUpperCase()
     const phone = String(d.phone ?? '').replace(/[\s-]/g, '')
-    if (!/^[\p{L}][\p{L} .'-]{2,99}$/u.test(fullName) || !fullName.includes(' ')) errors[`directors.${i}.fullName`] = 'Enter first and last name'
+    if (!/^\p{L}[\p{L}\p{M} .'-]{2,99}$/u.test(fullName) || !fullName.includes(' ')) errors[`directors.${i}.fullName`] = 'Enter first and last name'
     if (!/^[A-Z0-9/]{6,30}$/.test(idNumber)) errors[`directors.${i}.idNumber`] = 'Invalid NRC or passport number'
-    else if (seen.has(idNumber)) errors[`directors.${i}.idNumber`] = 'Already listed'
-    seen.add(idNumber)
+    // An NRC may be written with or without its slashes (123456/78/1 or 123456781): compare without them.
+    const key = idNumber.replace(/\//g, '')
+    if (!errors[`directors.${i}.idNumber`] && seen.has(key)) errors[`directors.${i}.idNumber`] = 'Already listed'
+    seen.add(key)
     if (phone && !/^\+?\d{9,15}$/.test(phone)) errors[`directors.${i}.phone`] = 'Invalid phone number'
     return { fullName, idNumber, phone }
   })
