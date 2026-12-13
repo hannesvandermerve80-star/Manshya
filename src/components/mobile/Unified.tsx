@@ -6,7 +6,7 @@ import Image from 'next/image'
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import { formatMoney } from '@/lib/money'
 import { api, Banner, Field, PasswordField, primary, secondary } from '../manshya/banking-ui'
-import { accountName, Locked, noFilters, Statements, Transactions, type Account, type Data, type Filters } from '../manshya/AccountDashboard'
+import { accountName, accountTypeName, Locked, noFilters, Statements, Transactions, type Account, type Data, type Filters } from '../manshya/AccountDashboard'
 import { Cards, ForgotPassword, Loans, Notifications, Savings, Scheduled, Settings } from '../manshya/BankingExtras'
 import CashSend from '../manshya/CashSend'
 import Payments from '../manshya/Payments'
@@ -94,7 +94,6 @@ export function SignIn({ notice, onDone }: { notice: string; onDone: () => void 
 const money = (n: number) => formatMoney(n)
 /** The Commitment account shows once the application is approved (to pay) or after the fee is recorded (receipt). */
 const showCommitment = (d: Data, a: Account) => !!d.commitment && (['approved', 'active'].includes(a.status) || !!d.commitment.paidAt)
-const greeting = () => { const h = Number(new Date().toLocaleString('en-GB', { hour: '2-digit', hour12: false, timeZone: 'Africa/Lusaka' })); return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening' }
 const monthName = (key: string) => new Date(`${key}-15T12:00:00Z`).toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' })
 
 function PageHead({ title, action }: { title: string; action?: ReactNode }) {
@@ -142,7 +141,7 @@ export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: str
 
   function Switcher() {
     if (!data || data.accounts.length < 2) return null
-    return <div className="one-switch" role="group" aria-label="Choose an account">{data.accounts.map(a => <button key={a.accountNumber} className={a.accountNumber === account?.accountNumber ? 'active' : ''} aria-pressed={a.accountNumber === account?.accountNumber} onClick={() => choose(a.accountNumber)}>{accountName(a)}<small>{a.accountNumber.slice(-4).padStart(8, '•')}</small></button>)}</div>
+    return <div className="one-switch" role="group" aria-label="Choose an account">{data.accounts.map(a => <button key={a.accountNumber} className={a.accountNumber === account?.accountNumber ? 'active' : ''} aria-pressed={a.accountNumber === account?.accountNumber} onClick={() => choose(a.accountNumber)}>{accountTypeName(a)}<small>{a.accountNumber.slice(-4).padStart(8, '•')}</small></button>)}</div>
   }
 
   let body: ReactNode
@@ -173,7 +172,7 @@ export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: str
     const missing = openers.filter(o => !has(o.type))
     const commitShown = showCommitment(data, account), cm = data.commitment, cmState = cm?.paidAt ? 'received' : cm?.acceptedAt ? 'awaiting' : 'due'
     const cmLabel = cmState === 'received' ? 'Fee received' : cmState === 'awaiting' ? 'Awaiting payment' : 'Fee due'
-    if (sub === 'cash-send') body = subPage(everyday(<CashSend accountNumber={account.accountNumber} onDone={refresh} />))
+    if (sub === 'cash-send') body = subPage(everyday(<CashSend accountNumber={account.accountNumber} accountLabel={accountTypeName(account)} onDone={refresh} />))
     else if (sub === 'receive') body = subPage(gate(<Receive data={data} account={account} />))
     else if (sub === 'atm') body = subPage(everyday(<AtmApprove accountNumber={account.accountNumber} accountLabel={accountName(account)} />))
     else if (sub === 'savings') body = subPage(gate(<Savings accounts={data.accounts} onDone={refresh} />))
@@ -185,7 +184,7 @@ export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: str
     else if (!picked) body = <div className="page"><PageHead title="Your accounts" />
       <div className="account-list">{commitShown && cm && <button className="commit-row" onClick={() => { setSub('commitment'); window.scrollTo({ top: 0 }) }}><span className="account-icon"><Icon name="security" /></span><span className="account-meta"><strong>Commitment account</strong><small>{cm.paidAt ? `${money(cm.feeNgwee)} founding fee · non-refundable` : 'Founding fee · non-refundable'}</small></span><em className={`account-status ${cmState}`}>{cmLabel}</em><Icon name="arrow" /></button>}{data.accounts.map(x => <button key={x.accountNumber} onClick={() => { choose(x.accountNumber); setSub(x.accountNumber); window.scrollTo({ top: 0 }) }}>
         <span className="account-icon"><Icon name={x.type === 'Savings' ? 'save' : 'accounts'} /></span>
-        <span className="account-meta"><strong>{accountName(x)}</strong><small>{x.type} · {x.accountNumber}</small></span>
+        <span className="account-meta"><strong>{accountTypeName(x)}</strong><small>{x.accountNumber}</small></span>
         <em className={`account-status ${x.status}`}>{statusText(x.status)}</em><Icon name="arrow" /></button>)}</div>
       <Tiles items={accountActions} onPick={setSub} />
       <section className="content-card open-card"><div className="section-head"><div><span>{held.length} OF 3 ACCOUNTS</span><h2>Open another account</h2></div></div>
@@ -197,7 +196,7 @@ export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: str
     </div>
     else if (account.accountNumber !== picked.accountNumber) body = <div className="page"><Back label="Accounts" onClick={() => setSub(null)} /><div role="status" className="content-card">Loading account…</div></div>
     else body = <div className="page"><Back label="Accounts" onClick={() => setSub(null)} />
-      <div className="content-card one-balance"><small>{accountName(account).toUpperCase()} · ZMW · AVAILABLE</small><strong>{money(account.balance - (account.held ?? 0))}</strong>{(account.held ?? 0) > 0 && <span>{money(account.held ?? 0)} reserved for pending payments · Balance {money(account.balance)}</span>}<span>Account <b>{account.accountNumber}</b> · {statusText(account.status)}</span>
+      <div className="content-card one-balance"><small>{accountTypeName(account).toUpperCase()} · ZMW · AVAILABLE</small><strong>{money(account.balance - (account.held ?? 0))}</strong>{(account.held ?? 0) > 0 && <span>{money(account.held ?? 0)} reserved for pending payments · Balance {money(account.balance)}</span>}<span>Account <b>{account.accountNumber}</b> · {statusText(account.status)}</span>
         <div className="one-balance-actions"><button className="app-button primary" onClick={() => go('transfers', 'pay')}><Icon name="send" size={16} /> Pay someone</button><button className="app-button secondary" onClick={() => go('accounts', 'cash-send')}><Icon name="cash" size={16} /> Cash Send</button><button className="app-button secondary" onClick={() => go('accounts', 'receive')}><Icon name="receive" size={16} /> Receive</button></div></div>
       <section className="content-card"><div className="section-head"><div><span>DOCUMENTS</span><h2>Get a document</h2></div></div>
         <div className="one-doc-buttons"><button className={`app-button ${doc === 'statement' ? 'primary' : 'secondary'}`} aria-pressed={doc === 'statement'} onClick={() => { setProof(null); setDoc(doc === 'statement' ? null : 'statement') }}>Bank statement</button><button className={`app-button ${doc === 'letter' ? 'primary' : 'secondary'}`} aria-pressed={doc === 'letter'} onClick={() => { setProof(null); setDoc(doc === 'letter' ? null : 'letter') }}>Proof of account</button></div></section>
@@ -215,7 +214,7 @@ export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: str
       : <><PageHead title="More services" /><Tiles items={items} onPick={id => id === 'notifications' ? setSub('notifications') : go(id as ScreenId)} />
         <Footer installEvent={installEvent} onSignOut={onSignOut} /></>}</div>
   } else body = <div className="page"><PageHead title="Profile and security" />
-    <div className="one-form"><div className="content-card one-profile"><span className="large-avatar">{initials}</span><div><strong>{name}</strong><small>Account {account.accountNumber}</small></div>
+    <div className="one-form"><div className="content-card one-profile"><span className="large-avatar">{initials}</span><div><strong>{name}</strong><small>Account {account.accountNumber}</small><small>We never ask for your PIN, password or codes.</small></div>
       <button className="app-button secondary" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={17} /> {theme === 'dark' ? 'Light' : 'Dark'} mode</button></div>
       <AppSecurity onChanged={onLockChanged} /><Settings /><Footer installEvent={installEvent} onSignOut={onSignOut} /></div></div>
 
@@ -232,7 +231,7 @@ export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: str
         <div className="header-actions">
           <button className="icon-button" aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}><Icon name={theme === 'dark' ? 'sun' : 'moon'} /></button>
           <button className="icon-button notification-button" aria-label={unread ? `Notifications, ${unread} new` : 'Notifications'} onClick={() => go('more', 'notifications')}><Icon name="bell" />{unread > 0 && <i>{unread}</i>}</button>
-          <button className="header-profile" onClick={() => go('profile')}><span>{initials}</span><div><strong>{name.split(' ')[0]}</strong><small>Personal</small></div></button>
+          <button className="header-profile" aria-label="Profile and settings" onClick={() => go('profile')}><span>{initials}</span></button>
         </div>
       </header>
       <main id="app-main" className="main-content">{data && !live && screen !== 'home' && <div className="page" style={{ paddingBottom: 0 }}><Banner>Money services are not on yet.</Banner></div>}{body}</main>
@@ -327,8 +326,6 @@ function HomeScreen({ name, lockable, data, account, unread, go, refresh }: { na
     { badge: 'SECURITY', title: lockable ? 'Your app locks itself.' : 'Lock your app.', cta: 'Security settings', fn: () => go('profile') },
   ]
   return <div className="page home-page">
-    <div className="mobile-welcome"><div className="avatar">{name.split(' ').slice(0, 2).map(p => p[0]).join('').toUpperCase()}</div><div><span>{greeting()}</span><h1>{name}</h1></div></div>
-    <div className="desktop-greeting"><span>{greeting()}</span><h1>{name}</h1></div>
     <section className="hero-carousel" aria-label="Highlights" onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)} onFocus={() => setPaused(true)} onBlur={() => setPaused(false)}>
       <div className="hero-track" style={{ transform: `translateX(-${slide * 100}%)` }}>
         {slides.map((sl, i) => <article key={sl.badge} className={`hero-slide slide-${i + 1}`} aria-hidden={slide !== i}>
@@ -349,6 +346,6 @@ function HomeScreen({ name, lockable, data, account, unread, go, refresh }: { na
     <section className="content-card feature-panel"><div className="section-head"><div><span>BANKING</span><h2>What do you need?</h2></div></div>{grid(banking)}</section>
     <section className="content-card feature-panel"><div className="section-head"><div><span>GROW AND GET HELP</span><h2>More from Manshya</h2></div></div>{grid(grow)}</section>
     {!lockable && <button className="one-nudge" onClick={() => go('profile')}><b>Protect your app.</b> <span>Set it up</span></button>}
-    <section className="content-card announcement"><div className="announcement-icon"><Icon name="bell" /></div><span className="badge">IMPORTANT</span><h2>Banking safely online</h2><p>We never ask for your PIN, password or codes.</p><button onClick={() => go('profile')}>Security settings <Icon name="arrow" size={15} /></button></section>
+
   </div>
 }

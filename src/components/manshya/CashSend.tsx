@@ -16,7 +16,7 @@ const grouped = (code: string) => code.replace(/(\d{3})(\d{3})(\d{4})/, '$1 $2 $
  * The amount is reserved at once (it shows as pending in your history) and a 10-digit code is shown once. The person
  * collecting needs the code and the PIN, at a Manshya ATM or counter. No recipient details are needed.
  */
-export default function CashSend({ accountNumber, onDone }: { accountNumber: string; onDone: () => Promise<void> }) {
+export default function CashSend({ accountNumber, accountLabel, onDone }: { accountNumber: string; accountLabel: string; onDone: () => Promise<void> }) {
   const { data, error, reload } = useLoad<{ limit: number; hours: number; codes: Send[] }>('cashouts')
   const [amount, setAmount] = useState(''), [pin, setPin] = useState(''), [appPin, setAppPin] = useState('')
   const [step, setStep] = useState<'details' | 'confirm'>('details'), [busy, setBusy] = useState(false)
@@ -82,7 +82,7 @@ export default function CashSend({ accountNumber, onDone }: { accountNumber: str
       {err && <Banner tone="error">{err}</Banner>}
       <dl className="divide-y divide-[var(--line)] rounded-xl border border-[var(--line)] px-5">
         <div className="flex justify-between gap-4 py-3 text-sm"><dt className="text-[var(--muted)]">Amount</dt><dd className="font-semibold">{formatMoney(amountNgwee(amount) ?? 0)}</dd></div>
-        <div className="flex justify-between gap-4 py-3 text-sm"><dt className="text-[var(--muted)]">From account</dt><dd className="font-mono">{accountNumber}</dd></div>
+        <div className="flex justify-between gap-4 py-3 text-sm"><dt className="text-[var(--muted)]">From</dt><dd>{accountLabel} <span className="font-mono text-[var(--muted)]">••••{accountNumber.slice(-4)}</span></dd></div>
         <div className="flex justify-between gap-4 py-3 text-sm"><dt className="text-[var(--muted)]">Collect within</dt><dd>{data?.hours ?? 24} hours</dd></div>
       </dl>
       <PinField id="cs-app-pin" label="App PIN" value={appPin} onChange={setAppPin} length={6} error={fe.appPin} />
