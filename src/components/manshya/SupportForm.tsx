@@ -27,11 +27,11 @@ export default function SupportForm({ topic = 'General enquiry', onSaved }: { to
   if (reference) return <div role="status" className="rounded-2xl border border-[#59b494] bg-[var(--mint)] p-6">
     <span className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-[var(--surface)] text-xl text-[var(--green)]">✓</span>
     <h3 className="mt-4 text-2xl font-semibold">Your request is in.</h3><p className="mt-3 text-sm text-[var(--muted)]">Reference:</p>
-    <p className="mt-3 break-all font-mono text-lg font-semibold">{reference}</p>
+    <p className="mt-3 break-all font-mono text-lg font-semibold">{reference}</p><p className="mt-3 text-sm text-[var(--muted)]">Sign in before sending to track requests.</p>
     <div className="mt-5 flex flex-wrap gap-3"><Link className={buttonClass} href="/dashboard">View dashboard</Link><button className="min-h-12 px-3 text-sm underline underline-offset-4" onClick={() => { setReference(''); setValues(v => ({ ...v, message: '', consent: false })) }}>Send another request</button></div>
   </div>
   return <form onSubmit={submit} noValidate className="space-y-5">
-    <p className="text-sm text-[var(--muted)]">Never include passwords or card numbers.</p>
+    <p className="text-sm text-[var(--muted)]">Never include passwords, card or ID numbers.</p>
     {error && <p role="alert" className="rounded-xl border border-[var(--danger)] p-4 text-sm text-[var(--danger)]">{error}</p>}
     <div className="grid gap-5 sm:grid-cols-2">{[['name', 'Your name', 'text'], ['email', 'Email address', 'email']].map(([key, label, type]) => <div key={key}><label htmlFor={`support-${key}`} className="text-sm font-medium">{label} *</label><input id={`support-${key}`} name={key} autoComplete={key} type={type} required value={String(values[key as keyof SupportValues])} maxLength={key === 'name' ? 100 : 254} onChange={e => patch(key as keyof SupportValues, e.target.value)} aria-invalid={!!errors[key]} aria-describedby={`support-${key}-error`} className={`field mt-2 ${errors[key] ? '!border-[var(--danger)]' : ''}`} /><p id={`support-${key}-error`} className="mt-1 text-sm text-[var(--danger)]">{errors[key]}</p></div>)}</div>
     <div><label htmlFor="support-topic" className="text-sm font-medium">How can we help? *</label><select id="support-topic" className="field mt-2" value={values.topic} onChange={e => patch('topic', e.target.value)}>{supportTopics.map(x => <option key={x}>{x}</option>)}</select>{errors.topic && <p className="mt-1 text-sm text-[var(--danger)]">{errors.topic}</p>}</div>

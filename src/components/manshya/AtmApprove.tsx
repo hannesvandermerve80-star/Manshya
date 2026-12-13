@@ -24,7 +24,7 @@ export function AtmApprove({ accountNumber, accountLabel }: { accountNumber: str
     <h2 className="text-2xl font-semibold">Use an ATM</h2>
     <p className="text-sm leading-6 text-[var(--muted)]">No card or PIN needed. Scan the code on the ATM screen, check it is the right machine, then approve with your password. You will take cash from {accountLabel}.</p>
     {error && <Banner tone="error">{error}</Banner>}{done && <Banner tone="ok">{done}</Banner>}
-    {scanning && <QrScanner parse={parseAtmPayload} onResult={c => void found(c)} onClose={() => setScanning(false)} />}
+    {scanning && <QrScanner parse={parseAtmPayload} hint="Scan the code on the ATM screen." onResult={c => void found(c)} onClose={() => setScanning(false)} />}
     {!terminal && <button type="button" className={primary} onClick={() => { setScanning(true); setError('') }}>Scan the ATM screen</button>}
     {terminal && <form onSubmit={approve} className="space-y-4" noValidate>
       <div className="rounded-xl border border-[var(--line)] p-4"><p className="text-xs font-semibold text-[var(--muted)]">THIS ATM</p><p className="mt-1 text-lg font-semibold">{terminal.name}</p><p className="text-sm text-[var(--muted)]">{terminal.address || 'Location not set'} · {terminal.terminalId}</p></div>
