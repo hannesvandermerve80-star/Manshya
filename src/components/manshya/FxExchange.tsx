@@ -83,7 +83,7 @@ export function Converter() {
     </div>
     <div className="border-t border-white/10 bg-black/15 px-6 py-4 text-sm leading-6 text-white/70 md:px-8">
       {state.status === 'error' ? <p role="alert" className="text-[#ffb3b6]">Reference rates are not available right now. We do not show estimated numbers. <button className="ms-1 min-h-11 font-semibold underline underline-offset-4" onClick={retry}>Try again</button></p> : state.status === 'ok' ? <p>Reference rates as of {when(state.data.updatedAt)}, Lusaka time{state.data.stale ? '. The latest refresh failed, so these may be slightly out of date' : ''}.</p> : null}
-      <p className="mt-1">Mid-market rates, not an offer. The rate we quote for a deal will differ and is confirmed on your quote. No money moves from this page.</p>
+      <p className="mt-1">Reference rates, not an offer.</p>
     </div>
   </div>
 }
@@ -105,7 +105,7 @@ export function RateBoard() {
   return <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-6 md:p-8">
     <h2 className="text-xl font-semibold">What one unit buys in kwacha</h2>
     {state.status === 'ok' ? <ul className="mt-4 divide-y divide-[var(--line)]">{majors.map(([c, z]) => { const r = crossRate(state.data.usdRates, c, z); return r ? <li key={c} className="flex items-center gap-4 py-3.5"><span aria-hidden="true" className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[var(--mint)] text-xs font-bold text-[var(--green)]">{c}</span><span className="min-w-0 flex-1"><span className="block font-semibold">{names[c]}</span><span className="block text-sm text-[var(--muted)] tabular-nums">1 ZMW = {rateText(1 / r)} {c}</span></span><span className="text-end"><span className="block text-xl font-semibold tabular-nums">{rateText(r)}</span><span className="block text-sm text-[var(--muted)]">ZMW</span></span></li> : null })}</ul> : state.status === 'loading' ? <div className="mt-4 space-y-3" role="status" aria-label="Loading reference rates">{majors.map(([c]) => <div key={c} className="h-14 animate-pulse rounded-xl bg-[var(--soft)]" />)}</div> : <p role="alert" className="mt-4 rounded-xl border border-[var(--danger)] p-4 text-sm text-[var(--danger)]">Reference rates are not available right now. We do not show estimated numbers. <button className="ms-1 min-h-11 underline underline-offset-4" onClick={retry}>Try again</button></p>}
-    {state.status === 'ok' && <p className="mt-3 text-sm text-[var(--muted)]">Rate provider updated <Freshness at={state.data.updatedAt} />. This page checks for new rates every 30 seconds while it is open. Reference rates only; your quote is confirmed by treasury.</p>}
+    {state.status === 'ok' && <p className="mt-3 text-sm text-[var(--muted)]">Rate provider updated <Freshness at={state.data.updatedAt} />.</p>}
   </div>
 }
 
@@ -138,10 +138,10 @@ export function QuoteForm() {
       setReference(data.reference)
     } catch (err) { setError(err instanceof Error ? err.message : 'Please check your connection and try again.') } finally { setBusy(false) }
   }
-  if (reference) return <div role="status" className="rounded-2xl border border-[#59b494] bg-[var(--mint)] p-6"><h3 className="text-2xl font-semibold">Quote request received.</h3><p className="mt-3 text-sm leading-7 text-[var(--muted)]">Saved for our treasury staff to review. Keep this reference:</p><p className="mt-3 break-all font-mono text-lg font-semibold">{reference}</p><p className="mt-3 text-sm leading-6 text-[var(--muted)]">This is a request, not a deal: nothing is bought or sold until you accept a quote.</p></div>
+  if (reference) return <div role="status" className="rounded-2xl border border-[#59b494] bg-[var(--mint)] p-6"><h3 className="text-2xl font-semibold">Quote request received.</h3><p className="mt-3 text-sm text-[var(--muted)]">Reference:</p><p className="mt-3 break-all font-mono text-lg font-semibold">{reference}</p></div>
   const err = (k: string) => errors[k] ? <p className="mt-1 text-xs text-[var(--danger)]">{errors[k]}</p> : null
   return <form onSubmit={submit} noValidate className="space-y-5 rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-6 md:p-8">
-    <div><h2 className="text-xl font-semibold">Request an FX quote</h2><p className="mt-2 text-sm leading-6 text-[var(--muted)]">Tell us what you need to exchange. Our treasury staff review requests. Do not include card numbers, passwords or identity documents.</p></div>
+    <div><h2 className="text-xl font-semibold">Request an FX quote</h2><p className="mt-2 text-sm text-[var(--muted)]">Never include passwords, card numbers or ID document details.</p></div>
     {error && <p role="alert" className="rounded-xl border border-[var(--danger)] p-4 text-sm text-[var(--danger)]">{error}</p>}
     <div className="grid gap-5 sm:grid-cols-2">
       <div><label htmlFor="fxq-name" className="text-sm font-medium">Your name *</label><input id="fxq-name" className="field mt-2" autoComplete="name" value={v.name} onChange={e => patch('name', e.target.value)} />{err('name')}</div>
@@ -153,7 +153,7 @@ export function QuoteForm() {
     </div>
     <div><label htmlFor="fxq-notes" className="text-sm font-medium">Anything else (optional)</label><textarea id="fxq-notes" className="field mt-2 min-h-24 resize-y" value={v.notes} onChange={e => patch('notes', e.target.value)} />{err('notes')}</div>
     <div className="hidden" aria-hidden="true"><label htmlFor="fxq-website">Leave this blank</label><input id="fxq-website" tabIndex={-1} autoComplete="off" value={v.website} onChange={e => patch('website', e.target.value)} /></div>
-    <label className="flex min-h-12 items-start gap-3 text-sm leading-6"><input type="checkbox" checked={v.consent} onChange={e => patch('consent', e.target.checked)} className="mt-1" />I agree that this request and my contact details may be stored for authorised staff to review.</label>{err('consent')}
+    <label className="flex min-h-12 items-start gap-3 text-sm leading-6"><input type="checkbox" checked={v.consent} onChange={e => patch('consent', e.target.checked)} className="mt-1" />I agree my request and contact details may be stored for review.</label>{err('consent')}
     <button className={buttonClass} type="submit" disabled={busy}>{busy ? 'Sending securely…' : 'Request a quote →'}</button>
   </form>
 }

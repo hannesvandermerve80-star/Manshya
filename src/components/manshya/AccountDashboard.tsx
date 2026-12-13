@@ -24,7 +24,7 @@ const tabs = ['Transactions', 'Receive money', 'Statements', 'Account letter', '
 /** Before we are licensed every money service is shown in full but cannot be used. The server refuses these requests as well. */
 export function Locked({ locked, children }: { locked: boolean; children: ReactNode }) {
   if (!locked) return <>{children}</>
-  return <div className="space-y-4"><Banner>This service is not switched on for your account yet. You can see how it works now, but it cannot be used until we switch it on.</Banner><fieldset disabled className="min-w-0 space-y-6 border-0 p-0 opacity-70">{children}</fieldset></div>
+  return <div className="space-y-4"><Banner>Not on yet.</Banner><fieldset disabled className="min-w-0 space-y-6 border-0 p-0 opacity-70">{children}</fieldset></div>
 }
 
 export default function AccountDashboard() {
@@ -40,12 +40,12 @@ export default function AccountDashboard() {
   if (error) return <Banner tone="error">{error}</Banner>
   if (!data) return <div role="status" className={card}>Loading your account…</div>
   const { account } = data
-  if (!account) return <div className={card}><h2 className="text-2xl font-semibold">Open your account</h2><p className="mt-3 text-sm leading-6 text-[var(--muted)]">You do not have an account yet. Start your application and your account number is generated when you submit it.</p><Link href="/apply" className={`${primary} mt-5`}>Start your application</Link></div>
+  if (!account) return <div className={card}><h2 className="text-2xl font-semibold">Open your account</h2><Link href="/apply" className={`${primary} mt-5`}>Start your application</Link></div>
   const active = account.status === 'active', opened = active || account.status === 'approved'
   const pick = async (number: string) => { setCurrent(number); setPage(1); setFilters(noFilters); setView('Transactions') }
   const refresh = async (open?: string) => { if (open) await pick(open); else await load(); void loadUnread() }
   return <div className="space-y-6">
-    {!data.live && <Banner>Money services are not switched on for your account yet. You cannot make deposits, transfers, withdrawals or payments until they are.</Banner>}
+    {!data.live && <Banner>Money services are not on yet.</Banner>}
     {data.accounts.length > 1 && <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Choose an account">{data.accounts.map(a => <button key={a.accountNumber} aria-pressed={a.accountNumber === account.accountNumber} onClick={() => void pick(a.accountNumber)} className={`min-h-11 rounded-xl px-4 text-sm font-semibold ${a.accountNumber === account.accountNumber ? 'bg-[#0B1F3A] text-white' : 'border border-[var(--line)] bg-[var(--surface)]'}`}>{accountName(a)} · {formatMoney(a.balance)}</button>)}</div>}
     <div className="rounded-2xl bg-[#0B1F3A] p-7 text-white">
       <p className="text-xs font-semibold tracking-[2px] text-[#6ce0b9]">MANSHYA {account.type.toUpperCase()} ACCOUNT · {account.currency}{account.nickname ? ` · ${account.nickname.toUpperCase()}` : ''}</p>
@@ -55,17 +55,17 @@ export default function AccountDashboard() {
       <div className="mt-5 flex flex-wrap items-center gap-x-8 gap-y-2 text-sm"><span>Account number <b className="font-mono tracking-wide">{account.accountNumber}</b></span><span className="rounded-full border border-[#40566c] px-3 py-1 text-xs">{statusText[account.status] ?? account.status}</span>
         <button type="button" className="min-h-11 underline" onClick={() => void navigator.clipboard?.writeText(account.accountNumber)}>Copy number</button></div>
     </div>
-    {account.status === 'pending-approval' && <Banner>Your account number has been generated and your application is waiting for approval. We will email you when it is approved.</Banner>}
+    {account.status === 'pending-approval' && <Banner>Awaiting approval.</Banner>}
     {data.commitment && (account.status === 'approved' || data.commitment.paidAt) && (data.live ? !!data.commitment.paidAt : true) && <CommitmentPanel c={data.commitment} accountNumber={account.accountNumber} onDone={refresh} />}
     {account.status === 'approved' && data.live && <div className={card}><h2 className="text-2xl font-semibold">Make your first deposit to activate</h2>
-      <p className="mt-3 text-sm leading-6 text-[var(--muted)]">Your application is approved. Your account becomes active when we confirm your first deposit. Use your account number <b className="text-[var(--text)]">{account.accountNumber}</b> as the payment reference.</p>
+      <p className="mt-3 text-sm leading-6 text-[var(--muted)]">Payment reference: <b className="text-[var(--text)]">{account.accountNumber}</b></p>
       <p className="mt-3 text-sm leading-6">{data.depositInstructions ?? 'Call +260 955 548 500 for our deposit details and we will confirm them with you.'}</p></div>}
     {['frozen', 'closed', 'declined'].includes(account.status) && <Banner tone="error">This account is {account.status}. Call +260 955 548 500 for help.</Banner>}
     {opened && <>
-      <div className={`${card} flex flex-wrap items-center justify-between gap-4`}><div><h2 className="text-xl font-semibold">Send, pay and Cash Send in the app</h2><p className="mt-1 text-sm text-[var(--muted)]">Transfers to beneficiaries, Cash Send and bill payments are in the Manshya app, on your phone or computer.</p></div><Link href="/app" className={primary}>Open the Manshya app</Link></div>
+      <div className={`${card} flex flex-wrap items-center justify-between gap-4`}><div><h2 className="text-xl font-semibold">Send, pay and Cash Send in the app</h2></div><Link href="/app" className={primary}>Open the Manshya app</Link></div>
       <div className="flex flex-wrap gap-2" role="tablist" aria-label="Account actions">{tabs.map(x => <button key={x} role="tab" aria-selected={view === x} onClick={() => setView(x)} className={`min-h-11 rounded-xl px-4 text-sm font-semibold ${view === x ? 'bg-[#14C38E] text-[#0B1F3A]' : 'border border-[var(--line)] bg-[var(--surface)]'}`}>{x}{x === 'Notifications' && unread > 0 ? <span className="ml-2 rounded-full bg-[#0B1F3A] px-2 py-0.5 text-xs text-white" aria-label={`${unread} unread`}>{unread}</span> : null}</button>)}</div>
       {view === 'Transactions' && <Transactions data={data} filters={filters} setFilters={f => { setFilters(f); setPage(1) }} page={page} setPage={setPage} />}
-      {view === 'Receive money' && <Locked locked={!data.live}><div className={card}><h2 className="text-2xl font-semibold">Receive money</h2><p className="mt-3 text-sm leading-6 text-[var(--muted)]">Give these details to anyone who wants to pay you. Transfers from other Manshya customers arrive instantly and show in your transactions.</p>
+      {view === 'Receive money' && <Locked locked={!data.live}><div className={card}><h2 className="text-2xl font-semibold">Receive money</h2>
         <dl className="mt-5 divide-y divide-[var(--line)] rounded-xl border border-[var(--line)] px-5"><Row label="Bank">Manshya Bank Ltd</Row><Row label="Account number"><span className="font-mono">{account.accountNumber}</span></Row><Row label="Account type">{account.type}</Row><Row label="Currency">Zambian kwacha (ZMW)</Row></dl>
         <p className="mt-4 text-sm leading-6 text-[var(--muted)]">To add money from another bank or mobile money, pay using your account number as the reference. {data.depositInstructions ?? 'Call +260 955 548 500 for our deposit details.'} Deposits show here once we confirm them.</p></div></Locked>}
       {view === 'Statements' && <Statements account={account} />}

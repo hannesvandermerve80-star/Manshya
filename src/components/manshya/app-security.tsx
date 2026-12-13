@@ -81,7 +81,6 @@ export function AppSecurity({ onChanged }: { onChanged: () => void }) {
   return <div className="space-y-5">
     {msg && <Banner>{msg}</Banner>}{err && <Banner tone="error">{err}</Banner>}
     <section className={card} aria-labelledby="pin-h"><h2 id="pin-h" className="text-xl font-semibold">PIN lock</h2>
-      <p className="mt-2 text-sm leading-6 text-[var(--muted)]">The app locks itself after a minute away. A 6-digit PIN unlocks it without signing in again. Five wrong PINs sign you out and remove the PIN.</p>
       <form className="mt-4 space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); if (pin !== pin2) return setErr('The two PINs do not match.'); void run(() => call('pin-set', { pin, password }).then(() => undefined), s.pin ? 'Your PIN was changed.' : 'Your PIN is set.') }}>
         <Field id="sec-pin" type="password" label={s.pin ? 'New 6-digit PIN' : '6-digit PIN'} value={pin} onChange={v => setPin(v.replace(/\D/g, '').slice(0, 6))} autoComplete="off" inputMode="numeric" maxLength={6} />
         <Field id="sec-pin2" type="password" label="Repeat the PIN" value={pin2} onChange={v => setPin2(v.replace(/\D/g, '').slice(0, 6))} autoComplete="off" inputMode="numeric" maxLength={6} />
@@ -91,7 +90,6 @@ export function AppSecurity({ onChanged }: { onChanged: () => void }) {
       {s.pin && <button className={`${secondary} mt-3 w-full`} disabled={busy || !password} onClick={() => void run(() => call('pin-remove', { password }).then(() => undefined), 'Your PIN was removed.')}>Remove PIN (enter your password above)</button>}
     </section>
     <section className={card} aria-labelledby="bio-h"><h2 id="bio-h" className="text-xl font-semibold">Fingerprint or face unlock</h2>
-      <p className="mt-2 text-sm leading-6 text-[var(--muted)]">Uses your phone&apos;s own fingerprint or face check. Manshya never sees or stores your fingerprint or face, only a key your phone holds.</p>
       {passkeyOk ? <>
         <div className="mt-4 space-y-3">{needsPassword}
           <button className={`${primary} w-full`} disabled={busy || !password} onClick={() => void run(async () => {
@@ -100,11 +98,10 @@ export function AppSecurity({ onChanged }: { onChanged: () => void }) {
             await call('passkey-register', { response, label: /iphone|ipad/i.test(navigator.userAgent) ? 'iPhone' : /android/i.test(navigator.userAgent) ? 'Android phone' : 'This device' })
           }, 'Fingerprint or face unlock is on for this phone.')}>Add fingerprint or face unlock</button></div>
         {s.passkeys.length > 0 && <ul className="mt-4 divide-y divide-[var(--line)] text-sm">{s.passkeys.map(p => <li key={p.id} className="flex items-center justify-between gap-3 py-3"><span>{p.label}<span className="block text-xs text-[var(--muted)]">Added {new Date(p.createdAt).toLocaleDateString()}</span></span><button className="min-h-11 px-2 text-sm font-semibold underline" disabled={busy || !password} onClick={() => void run(() => call('passkey-remove', { id: p.id, password }).then(() => undefined), 'Removed.')}>Remove</button></li>)}</ul>}
-      </> : <p className="mt-3 text-sm text-[var(--muted)]">This phone or browser does not offer fingerprint or face unlock for web apps. Use the PIN.</p>}
+      </> : <p className="mt-3 text-sm text-[var(--muted)]">Not available on this device.</p>}
     </section>
     <section className={card} aria-labelledby="push-h"><h2 id="push-h" className="text-xl font-semibold">Phone alerts</h2>
-      <p className="mt-2 text-sm leading-6 text-[var(--muted)]">Get a nudge on this phone when you have a new notification. The alert never shows amounts or names, so nobody can read your money on your lock screen. On iPhone, install the app to your home screen first.</p>
-      {!s.push.available ? <p className="mt-3 text-sm text-[var(--muted)]">Phone alerts are not switched on yet.</p> : !pushOk ? <p className="mt-3 text-sm text-[var(--muted)]">This browser cannot receive phone alerts. Install the app to your home screen and try again.</p>
+      {!s.push.available ? <p className="mt-3 text-sm text-[var(--muted)]">Phone alerts are not switched on yet.</p> : !pushOk ? <p className="mt-3 text-sm text-[var(--muted)]">Install the app to your home screen first.</p>
         : s.push.enabled ? <button className={`${secondary} mt-4 w-full`} disabled={busy} onClick={() => void run(unsubscribe, 'Phone alerts are off for this phone.')}>Turn off phone alerts</button>
         : <button className={`${primary} mt-4 w-full`} disabled={busy} onClick={() => void run(subscribe, 'Phone alerts are on.')}>Turn on phone alerts</button>}
     </section>

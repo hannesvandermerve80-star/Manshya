@@ -2759,6 +2759,14 @@ await check('the general ledger cut-over runs once only', async () => {
     assert.equal(await retireBeneficiary(payload, me.id as number, d2), 1, 'removing the last entry cancels it')
     assert.equal(await status(dupSched.id), 'cancelled')
   })
+  await check("each loan is listed with the account its repayments come from", async () => {
+    const { customerLoans } = await import('../../src/lib/loan-list')
+    const loans = await customerLoans(payload, { ...alice, collection: 'users' } as never)
+    const l = loans.find(x => x.reference === `LNP-${run}`)
+    assert.ok(l, 'the loan is listed')
+    assert.equal(l!.accountNumber, a.accountNumber, "the loan's own linked account")
+    assert.ok(!(await customerLoans(payload, { ...bob, collection: 'users' } as never)).some(x => x.reference === `LNP-${run}`), "another customer's loan is never listed")
+  })
   await check('money goes to someone else only through a saved beneficiary; own accounts need none', async () => {
     const asUser = { ...sender, collection: 'users' } as never
     await assert.rejects(transferTarget(payload, asUser, { toAccountNumber: oAcc.accountNumber }), /beneficiary first/)
