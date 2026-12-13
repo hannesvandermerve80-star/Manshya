@@ -2614,6 +2614,27 @@ await check('the general ledger cut-over runs once only', async () => {
     await runDueSchedules(payload)
     assert.equal(await balance(sAcc.id as number), s0 - 1_500)
   })
+  await check('a scheduled payment whose notice cannot be saved stays due and is paid exactly once when it runs again', async () => {
+    const { runDueSchedules } = await import('../../src/lib/scheduled-transfers')
+    const runAt = new Date(Date.now() - 60_000).toISOString()
+    const sched = await payload.create({ collection: 'scheduled-transfers', overrideAccess: true, depth: 0, data: { owner: sender.id, account: sAcc.id, toAccountNumber: oAcc.accountNumber, amount: 1_200, frequency: 'once', nextRunAt: runAt, status: 'active' } as never })
+    const s0 = await balance(sAcc.id as number)
+    const create = payload.create.bind(payload); let failed = false
+    payload.create = (async (args: Parameters<typeof create>[0]) => {
+      if (!failed && args.collection === 'notifications' && (args.data as { title?: string }).title === 'Scheduled transfer sent') { failed = true; throw new Error('simulated notice failure') }
+      return create(args)
+    }) as typeof payload.create
+    try { await runDueSchedules(payload) } finally { payload.create = create }
+    assert.ok(failed)
+    const after = await payload.findByID({ collection: 'scheduled-transfers', id: sched.id, overrideAccess: true, depth: 0 })
+    assert.equal(await balance(sAcc.id as number), s0, 'nothing was paid while the notice failed')
+    assert.ok(after.status === 'active' || after.status === 'stopped')
+    await payload.update({ collection: 'scheduled-transfers', id: sched.id, overrideAccess: true, depth: 0, data: { nextRunAt: runAt, status: 'active', failures: 0 } as never })
+    await runDueSchedules(payload)
+    assert.equal(await balance(sAcc.id as number), s0 - 1_200)
+    assert.equal((await payload.findByID({ collection: 'scheduled-transfers', id: sched.id, overrideAccess: true, depth: 0 })).status, 'completed')
+    assert.ok((await payload.count({ collection: 'notifications', overrideAccess: true, where: { and: [{ owner: { equals: sender.id } }, { title: { equals: 'Scheduled transfer sent' } }] } })).totalDocs >= 1)
+  })
   await check('money goes to someone else only through a saved beneficiary; own accounts need none', async () => {
     const asUser = { ...sender, collection: 'users' } as never
     await assert.rejects(transferTarget(payload, asUser, { toAccountNumber: oAcc.accountNumber }), /beneficiary first/)

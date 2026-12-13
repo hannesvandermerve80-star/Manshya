@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
 import type { Payload, PayloadRequest } from 'payload'
 import { inLedgerTransaction, postTransfer } from './ledger'
-import { addNotification, emailAlert } from './alerts'
+import { emailAlert } from './alerts'
+import { sendPush } from './push'
 import { formatMoney } from './money'
 
 export const nextDate = (from: Date, frequency: string) => {
@@ -44,6 +45,9 @@ export async function runDueSchedules(payload: Payload, now = new Date()) {
         if (!owner || !account) throw new Error('Account not found.')
         await postTransfer(payload, { fromAccountNumber: account.accountNumber, toAccountNumber: s.toAccountNumber, amount: s.amount, narrative: s.narrative ?? 'Scheduled transfer', idempotencyKey: key, ownerId: owner.id })
         await payload.update({ collection: 'scheduled-transfers', id: s.id, req: req as PayloadRequest, overrideAccess: true, depth: 0, data: nextState(s, true, 'Sent') as never })
+        // The in-app notice commits with the run: if it cannot be saved, the run stays due and is retried with the same
+        // transfer key (no second debit).
+        await payload.create({ collection: 'notifications', req: req as PayloadRequest, depth: 0, overrideAccess: true, data: { owner: owner.id, title: 'Scheduled transfer sent', body: `${formatMoney(s.amount)} was sent to ${s.toAccountNumber}.`, kind: 'money' } })
         return { ownerId: owner.id, amount: s.amount, to: s.toAccountNumber }
       })
       if (!sent) { skipped++; continue }
@@ -55,14 +59,16 @@ export async function runDueSchedules(payload: Payload, now = new Date()) {
         const s = await fresh(req)
         if (!s) return null
         await payload.update({ collection: 'scheduled-transfers', id: s.id, req: req as PayloadRequest, overrideAccess: true, depth: 0, data: nextState(s, false, result) as never })
-        return { ownerId: typeof s.owner === 'object' && s.owner ? s.owner.id : null, amount: s.amount, to: s.toAccountNumber, result }
+        const ownerId = typeof s.owner === 'object' && s.owner ? s.owner.id : null
+        if (ownerId) await payload.create({ collection: 'notifications', req: req as PayloadRequest, depth: 0, overrideAccess: true, data: { owner: ownerId, title: 'Scheduled transfer not sent', body: `${formatMoney(s.amount)} to ${s.toAccountNumber} could not be sent. ${result}`, kind: 'money' } })
+        return { ownerId, amount: s.amount, to: s.toAccountNumber, result }
       })
       if (!failure) { skipped++; continue }
       failed++
     }
-    // Messages go out only after the run is recorded.
-    if (sent) await addNotification(payload, undefined, sent.ownerId as number, 'Scheduled transfer sent', `${formatMoney(sent.amount)} was sent to ${sent.to}.`, 'money')
-    if (failure?.ownerId) { await addNotification(payload, undefined, failure.ownerId as number, 'Scheduled transfer not sent', `${formatMoney(failure.amount)} to ${failure.to} could not be sent. ${failure.result}`, 'money'); void emailAlert(payload, failure.ownerId as number, 'Scheduled transfer not sent', `${formatMoney(failure.amount)} to ${failure.to} could not be sent. ${failure.result}`) }
+    // Push and email go out only after the run (and its in-app notice) committed.
+    if (sent) void Promise.resolve().then(() => sendPush(payload, sent!.ownerId as number, 'money')).catch(() => {})
+    if (failure?.ownerId) { void Promise.resolve().then(() => sendPush(payload, failure!.ownerId as number, 'money')).catch(() => {}); void emailAlert(payload, failure.ownerId as number, 'Scheduled transfer not sent', `${formatMoney(failure.amount)} to ${failure.to} could not be sent. ${failure.result}`) }
   }
   return { due: due.docs.length, ran, failed, skipped }
 }
