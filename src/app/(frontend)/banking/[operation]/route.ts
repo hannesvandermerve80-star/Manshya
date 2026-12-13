@@ -9,7 +9,7 @@ import { validateSupport, type SupportValues } from '@/lib/support-validation'
 import { otpRequired, sendOtp, verifyOtp, type Channel } from '@/lib/otp'
 import { createHeldRequest, heldAmountFor, isBankingLive, limits, postTransfer, maskName, requireBankingLive } from '@/lib/ledger'
 import { formatMoney, isValidAccountNumber, parseKwacha } from '@/lib/money'
-import { handlePost, handlePublic, handleRead, postOperations, readOperations, spendingAccount } from '@/lib/banking-ops'
+import { handlePost, handlePublic, handleRead, payoutInstruction, postOperations, readOperations, savedBeneficiary, spendingAccount, transferTarget } from '@/lib/banking-ops'
 import { emailAlert } from '@/lib/alerts'
 import { statementHtml } from '@/lib/statement-html'
 import { COMMITMENT_PHRASE, COMMITMENT_TERMS_VERSION, commitmentFeeNgwee, commitmentPoints } from '@/lib/commitment'
@@ -65,6 +65,11 @@ export async function GET(_request: Request, context: Context) {
       const byCategory = new Map<string, number>()
       for (const r of flowRows) { if (r.direction !== 'debit' || String(r.type).startsWith('own-transfer')) continue; if (monthKey(new Date(r.createdAt)) !== thisMonth) continue; const k = spendLabel[String(r.type)] ?? 'Other'; byCategory.set(k, (byCategory.get(k) ?? 0) + r.amount) }
       const spendTracker = { month: thisMonth ?? null, previousTotal: cashflow.find(c => c.month === lastMonth)?.spending ?? 0, categories: [...byCategory.entries()].map(([name, amount]) => ({ name, amount })).sort((a, b) => b.amount - a.amount) }
+      // Pending items: money reserved but not yet paid out (Cash Send, bill payments, payouts, card payments). They show in
+      // the history straight away, with what is reserved, until they are paid (then a posting replaces them) or released.
+      const holdLabel: Record<string, string> = { 'cash-send': 'Cash Send', 'bill-payment': 'Bill payment', withdrawal: 'Payout to a beneficiary', card: 'Card payment' }
+      const pendingRows = account ? (await payload.find({ collection: 'holds', overrideAccess: false, user, depth: 0, limit: 50, pagination: false, sort: '-createdAt', where: { and: [{ account: { equals: account.id } }, { status: { equals: 'active' } }, { expiresAt: { greater_than: new Date().toISOString() } }] } })).docs : []
+      const pending = pendingRows.map(h => ({ reference: h.sourceReference ?? h.reference, label: holdLabel[String(h.source)] ?? 'Pending payment', amount: h.amount, createdAt: h.createdAt, expiresAt: h.expiresAt }))
       const max = limits()
       // Funds reserved by pending payments (card authorisations, withdrawal requests, bill payments): shown so "available" never includes money that is already spoken for.
       // Holds are read first and balances after: a capture that commits in between lowers the balance and closes its
@@ -81,6 +86,7 @@ export async function GET(_request: Request, context: Context) {
         accounts: accounts.docs.map(a => ({ accountNumber: a.accountNumber, type: a.type, nickname: a.nickname ?? null, status: a.status, balance: a.balance ?? 0, held: held.get(String(a.id)) ?? 0, savingsTarget: a.savingsTarget ?? null, lockedUntil: a.lockedUntil ?? null, targetDate: a.targetDate ?? null })),
         account: account ? { accountNumber: account.accountNumber, type: account.type, nickname: account.nickname ?? null, status: account.status, balance: account.balance ?? 0, held: held.get(String(account.id)) ?? 0, currency: 'ZMW', activatedAt: account.activatedAt ?? null, savingsTarget: account.savingsTarget ?? null, targetDate: account.targetDate ?? null } : null,
         transactions: transactions?.docs.map(r => ({ id: r.id, createdAt: r.createdAt, reference: r.reference, type: r.type, direction: r.direction, amount: r.amount, balanceAfter: r.balanceAfter, narrative: r.narrative, counterpartyAccount: r.counterpartyAccount ?? null, counterpartyName: r.counterpartyName ?? null })) ?? [],
+        pending,
         totalPages: transactions?.totalPages ?? 0, page,
         withdrawals: withdrawals?.docs.map(r => ({ id: r.id, reference: r.reference, amount: r.amount, status: r.status, payoutMethod: r.payoutMethod, createdAt: r.createdAt, staffNote: r.staffNote ?? null })) ?? [],
       })
@@ -191,7 +197,9 @@ export async function POST(request: Request, context: Context) {
       if (operation === 'transfer') {
         const key = typeof body.idempotencyKey === 'string' ? body.idempotencyKey : ''
         if (!/^[0-9a-f-]{36}$/i.test(key)) return json({ error: 'Refresh the page and try again.' }, 400)
-        const to = typeof body.toAccountNumber === 'string' ? body.toAccountNumber.replace(/\s/g, '') : ''
+        // Someone else is paid only as a saved beneficiary; own accounts need none.
+        const target = await transferTarget(payload, user, { beneficiaryId: body.beneficiaryId, toAccountNumber: body.toAccountNumber })
+        const to = target.accountNumber
         const result = await postTransfer(payload, { fromAccountNumber: mine.accountNumber, toAccountNumber: to, amount, narrative: typeof body.narrative === 'string' ? body.narrative : '', idempotencyKey: key, ownerId: user.id })
         if (!result.repeated && !result.own) {
           void emailAlert(payload, user.id, 'Money sent', `${formatMoney(amount)} was sent from account ${mine.accountNumber} to ${to}.`)
@@ -199,14 +207,16 @@ export async function POST(request: Request, context: Context) {
         }
         return json({ ok: true, reference: result.transaction.reference, repeated: result.repeated, message: result.own ? `${formatMoney(amount)} moved to your account ${to}.` : `${formatMoney(amount)} sent to ${to}.` })
       }
-      const method = body.payoutMethod, details = typeof body.payoutDetails === 'string' ? body.payoutDetails.trim() : ''
-      if (!['bank-account', 'mobile-money'].includes(String(method)) || details.length < 6 || details.length > 200) return json({ error: 'Tell us where to send the money.', errors: { payoutDetails: 'Enter the bank account or mobile money number (6-200 characters).' } }, 400)
+      // Payouts to another bank or mobile money go only to a saved beneficiary; the instruction is built from it.
+      const beneficiary = await savedBeneficiary(payload, user, body.beneficiaryId, ['bank-account', 'mobile-money'])
+      if (!beneficiary) return json({ error: 'Choose a saved bank or mobile money beneficiary. Add them under Transfers first.', errors: { beneficiaryId: 'Choose a saved beneficiary.' } }, 400)
+      const method = beneficiary.kind as 'bank-account' | 'mobile-money', details = payoutInstruction(beneficiary).slice(0, 200)
       if (amount > (mine.balance ?? 0) - await heldAmountFor(payload, user, mine.id)) return json({ error: 'Insufficient funds.', errors: { amount: 'More than your available balance.' } }, 409)
       const open = await payload.count({ collection: 'withdrawal-requests', overrideAccess: true, where: { and: [{ account: { equals: mine.id } }, { status: { in: ['pending', 'approved'] } }] } })
       if (open.totalDocs >= 3) return json({ error: 'You already have 3 withdrawal requests waiting. Please wait for them to be processed.' }, 409)
       const reference = `WD-${randomUUID().slice(0, 8).toUpperCase()}`
       // The amount is reserved now, atomically with the availability check; paying it spends the hold, rejecting releases it.
-      await createHeldRequest(payload, { collection: 'withdrawal-requests', accountId: mine.id, amount, reference, data: { owner: user.id, payoutMethod: method as 'bank-account' | 'mobile-money', payoutDetails: details } })
+      await createHeldRequest(payload, { collection: 'withdrawal-requests', accountId: mine.id, amount, reference, data: { owner: user.id, payoutMethod: method, payoutDetails: details } })
       if (amount >= riskLimits().largeAmount) await raiseFlag(payload, {}, mine.id, 'large-withdrawal', `${formatMoney(amount)} withdrawal requested (${reference})`, reference)
       return json({ ok: true, reference, message: `Withdrawal request ${reference} received. We will pay it out and update your balance.` })
     }

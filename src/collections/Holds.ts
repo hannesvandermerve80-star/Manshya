@@ -16,7 +16,7 @@ export const Holds: CollectionConfig = {
     { name: 'account', access: { create: noField, update: noField }, type: 'relationship', relationTo: 'accounts', required: true, index: true },
     { name: 'owner', access: { create: noField, update: noField }, type: 'relationship', relationTo: 'users', required: true, index: true },
     { name: 'amount', access: { create: noField, update: noField }, type: 'number', required: true, min: 1, admin: { description: 'In ngwee.' } },
-    { name: 'source', access: { create: noField, update: noField }, type: 'select', required: true, defaultValue: 'card', options: [{ label: 'Card authorisation', value: 'card' }, { label: 'Withdrawal request', value: 'withdrawal' }, { label: 'Bill payment', value: 'bill-payment' }] },
+    { name: 'source', access: { create: noField, update: noField }, type: 'select', required: true, defaultValue: 'card', options: [{ label: 'Card authorisation', value: 'card' }, { label: 'Withdrawal request', value: 'withdrawal' }, { label: 'Bill payment', value: 'bill-payment' }, { label: 'Cash Send', value: 'cash-send' }] },
     { name: 'sourceReference', access: { create: noField, update: noField }, type: 'text', index: true, admin: { description: 'The card transaction, withdrawal request or bill payment that placed this hold.' } },
     { name: 'status', access: { create: noField, update: noField }, type: 'select', required: true, defaultValue: 'active', index: true, options: [
       { label: 'Active (funds reserved)', value: 'active' }, { label: 'Captured (posted)', value: 'captured' },

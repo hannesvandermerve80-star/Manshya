@@ -3,7 +3,9 @@ import { noField, ownerOrStaff, staffField } from './banking-access'
 import { addNotification, emailAlert, ownerId } from '../lib/alerts'
 import { formatMoney } from '../lib/money'
 
-export const billCategories = ['electricity', 'water', 'internet', 'school-fees', 'retail', 'other'] as const
+/** Categories offered in Payments (in this order). The older internet, school-fees and retail categories stay valid for existing payments. */
+export const paymentCategories = ['electricity', 'water', 'airtime', 'data', 'tv', 'municipal', 'other'] as const
+export const billCategories = [...paymentCategories, 'internet', 'school-fees', 'retail'] as const
 
 /**
  * A customer asks us to pay a bill; the amount is reserved (held) from that moment. Staff approve it, a different

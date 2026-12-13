@@ -6,9 +6,11 @@ import Image from 'next/image'
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import { formatMoney } from '@/lib/money'
 import { api, Banner, Field, PasswordField, primary, secondary } from '../manshya/banking-ui'
-import { accountName, labels, Locked, noFilters, SendCash, SendMoney, Statements, Transactions, Withdraw, type Account, type Data, type Filters } from '../manshya/AccountDashboard'
-import { Beneficiaries, Bills, Cards, ForgotPassword, Loans, Notifications, Savings, Scheduled, Settings } from '../manshya/BankingExtras'
-import CashCode from '../manshya/CashCode'
+import { accountName, Locked, noFilters, Statements, Transactions, type Account, type Data, type Filters } from '../manshya/AccountDashboard'
+import { Cards, ForgotPassword, Loans, Notifications, Savings, Scheduled, Settings } from '../manshya/BankingExtras'
+import CashSend from '../manshya/CashSend'
+import Payments from '../manshya/Payments'
+import { BeneficiaryManager, OwnTransfer, PayBeneficiary } from '../manshya/Transfers'
 import CommitmentPanel from '../manshya/CommitmentPanel'
 import ConfirmationLetter from '../manshya/ConfirmationLetter'
 import ProofOfPayment from '../manshya/ProofOfPayment'
@@ -17,23 +19,24 @@ import { Converter, QuoteForm, RateBoard } from '../manshya/FxExchange'
 import { AppSecurity } from '../manshya/app-security'
 import { Icon, type IconName } from './icons'
 
-type ScreenId = 'home' | 'transact' | 'accounts' | 'cards' | 'save' | 'loans' | 'insurance' | 'payments' | 'fx' | 'more' | 'profile'
+// One place per job: Accounts (balances, history, statements, savings, loans, Cash Send), Transfers (saved
+// beneficiaries and your own accounts), Payments (bills by category). No feature has two entries.
+type ScreenId = 'home' | 'accounts' | 'transfers' | 'payments' | 'cards' | 'insurance' | 'fx' | 'more' | 'profile'
 const nav: { id: ScreenId; label: string; group: string; icon: IconName }[] = [
   { id: 'home', label: 'Home', group: 'Overview', icon: 'home' },
-  { id: 'transact', label: 'Transact', group: 'Banking', icon: 'transact' },
   { id: 'accounts', label: 'Accounts', group: 'Banking', icon: 'accounts' },
+  { id: 'transfers', label: 'Transfers', group: 'Banking', icon: 'send' },
+  { id: 'payments', label: 'Payments', group: 'Banking', icon: 'receipt' },
   { id: 'cards', label: 'Cards', group: 'Banking', icon: 'cards' },
-  { id: 'save', label: 'Save', group: 'Grow', icon: 'save' },
-  { id: 'loans', label: 'Loans', group: 'Grow', icon: 'loans' },
-  { id: 'insurance', label: 'Insurance', group: 'Grow', icon: 'insurance' },
-  { id: 'payments', label: 'Bills and people', group: 'Services', icon: 'payments' },
+  { id: 'insurance', label: 'Insurance', group: 'Services', icon: 'insurance' },
   { id: 'fx', label: 'Exchange rates', group: 'Services', icon: 'globe' },
   { id: 'more', label: 'More', group: 'Support', icon: 'more' },
   { id: 'profile', label: 'Profile and security', group: 'Support', icon: 'profile' },
 ]
-const mobileNav: ScreenId[] = ['home', 'transact', 'accounts', 'cards', 'more']
+const mobileNav: ScreenId[] = ['home', 'accounts', 'transfers', 'payments', 'more']
 const isScreen = (v: string | null): v is ScreenId => !!v && nav.some(n => n.id === v)
-const legacyTabs: Record<string, ScreenId> = { pay: 'transact', activity: 'accounts' }
+// Older links keep working: they open where the feature lives now.
+const legacyTabs: Record<string, [ScreenId, string | null]> = { pay: ['transfers', null], transact: ['transfers', null], activity: ['accounts', null], save: ['accounts', 'savings'], loans: ['accounts', 'loans'], cash: ['accounts', 'cash-send'], code: ['accounts', 'cash-send'] }
 
 const readTheme = () => { try { return localStorage.getItem('manshya-theme') } catch { return null } }
 const writeTheme = (t: string) => { try { localStorage.setItem('manshya-theme', t) } catch { /* the choice just is not remembered */ } }
@@ -117,7 +120,7 @@ export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: str
   const loadUnread = useCallback(async () => { try { setUnread((await api<{ unread: number }>('notifications')).unread) } catch { /* optional */ } }, [])
   useEffect(() => { load().catch(e => setError(e instanceof Error ? e.message : 'Could not load your account.')) }, [load])
   useEffect(() => { void loadUnread() }, [loadUnread, data?.transactions.length])
-  useEffect(() => { const t = new URLSearchParams(window.location.search).get('tab'); if (t && legacyTabs[t]) setScreen(legacyTabs[t]); else if (isScreen(t)) setScreen(t) }, [])
+  useEffect(() => { const t = new URLSearchParams(window.location.search).get('tab'); if (t && legacyTabs[t]) { setScreen(legacyTabs[t][0]); setSub(legacyTabs[t][1]) } else if (isScreen(t)) setScreen(t) }, [])
   useEffect(() => {
     const h = (e: Event) => { e.preventDefault(); setInstallEvent(e as unknown as { prompt: () => Promise<void> }) }
     window.addEventListener('beforeinstallprompt', h); return () => window.removeEventListener('beforeinstallprompt', h)
@@ -147,19 +150,20 @@ export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: str
   else if (!account) body = <div className="page"><div className="content-card"><h2>Open your account</h2><p className="one-muted">You do not have an account yet. Finish your application and your account number appears here as soon as it is approved.</p><a className="app-button primary" href="/apply">Continue your application</a></div></div>
   else if (screen === 'home') body = <HomeScreen name={name} lockable={lockable} data={data} account={account} unread={unread} go={go} refresh={refresh} />
   else if (!opened) body = <div className="page"><Banner>This area opens when your account is approved. You will get an email and a message here.</Banner></div>
-  else if (screen === 'transact') {
-    const items: [string, string, string, IconName][] = [['send', 'Send money', 'To a Manshya account, a saved person or your own accounts', 'send'], ['cash', 'Send cash', 'Anyone with a mobile number can collect it', 'cash'], ['atm', 'Use an ATM', 'Scan the ATM screen. No card needed', 'scan'], ['code', 'Cash code', 'Withdraw cash without a card', 'scan'], ['withdraw', 'Withdraw', 'To a bank account or mobile money', 'receive'], ['scheduled', 'Scheduled', 'Once, weekly or monthly transfers', 'calendar'], ['receive', 'Receive money', 'Your account details to share', 'receipt']]
-    body = <div className="page">{sub ? <><Back label="Transact" onClick={() => setSub(null)} /><div className="one-form">{
-      sub === 'send' ? gate(<><SendMoney data={data} account={account as Account} onDone={refresh} onPaid={setProof} />{proof && <ProofOfPayment reference={proof} onClose={() => setProof(null)} />}</>)
-      : sub === 'cash' ? everyday(<SendCash account={account as Account} onDone={refresh} />)
-      : sub === 'atm' ? everyday(<AtmApprove accountNumber={account.accountNumber} accountLabel={accountName(account)} />)
-      : sub === 'code' ? everyday(<CashCode accountNumber={account.accountNumber} onDone={refresh} />)
-      : sub === 'withdraw' ? everyday(<Withdraw data={data} account={account as Account} onDone={refresh} />)
-      : sub === 'scheduled' ? everyday(<Scheduled account={account} />)
-      : gate(<Receive data={data} account={account} />)}</div></>
-      : <><PageHead eyebrow="MOVE MONEY" title="Transact" text="Send, schedule, withdraw and receive money." action={<button className="app-button primary" onClick={() => setSub('send')}><Icon name="send" size={17} /> New payment</button>} /><Switcher /><Tiles items={items} onPick={setSub} /></>}</div>
+  else if (screen === 'transfers') {
+    const items: [string, string, string, IconName][] = [['pay', 'Pay a beneficiary', 'Manshya, bank or mobile money', 'send'], ['own', 'Between your accounts', 'Move money to savings and back', 'transact'], ['beneficiaries', 'Beneficiaries', 'Add, edit or remove who you pay', 'users'], ['scheduled', 'Scheduled payments', 'Once, weekly or monthly', 'calendar']]
+    const available = account.balance - (account.held ?? 0)
+    body = <div className="page">{sub ? <><Back label="Transfers" onClick={() => setSub(null)} /><div className="one-form">{
+      sub === 'pay' ? (savings ? <Banner>Savings can only be moved to your own accounts. Use “Between your accounts”, or switch to your everyday account.</Banner> : gate(<><PayBeneficiary accountNumber={account.accountNumber} available={available} onDone={refresh} onAddBeneficiary={() => setSub('beneficiaries')} onProof={setProof} />{proof && <ProofOfPayment reference={proof} onClose={() => setProof(null)} />}</>))
+      : sub === 'own' ? gate(<OwnTransfer accounts={data.accounts} from={account as Account} onDone={refresh} />)
+      : sub === 'beneficiaries' ? <BeneficiaryManager />
+      : everyday(<Scheduled account={account} ownAccounts={data.accounts} />)}</div></>
+      : <><PageHead eyebrow="TRANSFERS" title="Transfers" text="Pay saved beneficiaries in Zambia and South Africa, or move money between your own accounts." action={<button className="app-button primary" onClick={() => setSub('pay')}><Icon name="send" size={17} /> Pay someone</button>} /><Switcher /><Tiles items={items} onPick={setSub} /></>}</div>
   } else if (screen === 'accounts') {
     const picked = sub ? data.accounts.find(x => x.accountNumber === sub) : null
+    const accountActions: [string, string, string, IconName][] = [['cash-send', 'Cash Send', 'Send cash with a 10-digit code', 'cash'], ['receive', 'Receive money', 'Your account details', 'receive'], ['atm', 'Use an ATM', 'Scan the screen. No card needed', 'scan'], ['savings', 'Savings goals', 'Goals and fixed deposits', 'save'], ['loans', 'Loans', 'Apply and repay', 'loans']]
+    // Sub-pages carry their own heading inside the form: no second page title.
+    const subPage = (n: ReactNode) => <div className="page"><Back label="Accounts" onClick={() => setSub(null)} /><Switcher /><div className="one-form">{n}</div></div>
     const statusText = (st: string) => st === 'active' ? 'Active' : st === 'approved' ? 'Approved' : st === 'pending-approval' ? 'Pending approval' : st.charAt(0).toUpperCase() + st.slice(1)
     const flow = data.cashflow ?? [], maxFlow = Math.max(1, ...flow.flatMap(f => [f.income, f.spending]))
     const held = data.accounts.filter(x => !['closed', 'declined'].includes(x.status)), has = (t: string) => held.some(x => x.type === t)
@@ -168,18 +172,24 @@ export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: str
     const missing = openers.filter(o => !has(o.type))
     const commitShown = showCommitment(data, account), cm = data.commitment, cmState = cm?.paidAt ? 'received' : cm?.acceptedAt ? 'awaiting' : 'due'
     const cmLabel = cmState === 'received' ? 'Fee received' : cmState === 'awaiting' ? 'Awaiting payment' : 'Fee due'
-    if (sub === 'commitment' && cm && commitShown) body = <div className="page"><Back label="Accounts" onClick={() => setSub(null)} />
+    if (sub === 'cash-send') body = subPage(everyday(<CashSend accountNumber={account.accountNumber} onDone={refresh} />))
+    else if (sub === 'receive') body = subPage(gate(<Receive data={data} account={account} />))
+    else if (sub === 'atm') body = subPage(everyday(<AtmApprove accountNumber={account.accountNumber} accountLabel={accountName(account)} />))
+    else if (sub === 'savings') body = subPage(gate(<Savings accounts={data.accounts} onDone={refresh} />))
+    else if (sub === 'loans') body = subPage(savings ? <Banner>Apply from your everyday account. Switch accounts first.</Banner> : gate(<Loans account={account} />))
+    else if (sub === 'commitment' && cm && commitShown) body = <div className="page"><Back label="Accounts" onClick={() => setSub(null)} />
       <div className="content-card one-balance commit-balance"><small>COMMITMENT ACCOUNT · ZMW</small><strong>{cm.paidAt ? money(cm.feeNgwee) : 'Not paid yet'}</strong><span>{cm.paidAt ? 'Founding commitment received' : `Founding commitment fee: ${money(cm.feeNgwee)}`} · linked to account <b>{account.accountNumber}</b></span></div>
       <CommitmentPanel c={cm} accountNumber={account.accountNumber} onDone={refresh} /></div>
     else if (sub?.startsWith('open-')) body = <div className="page"><Back label="Accounts" onClick={() => setSub(null)} /><OpenAccountForm type={sub === 'open-Business' ? 'Business' : 'Everyday'} onDone={refresh} /></div>
-    else if (!picked) body = <div className="page"><PageHead eyebrow="ACCOUNTS" title="Your accounts" text="Choose an account to see its balance, activity and statements." />
+    else if (!picked) body = <div className="page"><PageHead eyebrow="ACCOUNTS" title="Your accounts" text="Balances, history and statements for your spending, savings and loan accounts, plus Cash Send." />
       <div className="account-list">{commitShown && cm && <button className="commit-row" onClick={() => { setSub('commitment'); window.scrollTo({ top: 0 }) }}><span className="account-icon"><Icon name="security" /></span><span className="account-meta"><strong>Commitment account</strong><small>{cm.paidAt ? `${money(cm.feeNgwee)} founding fee · non-refundable` : 'Founding fee · non-refundable'}</small></span><em className={`account-status ${cmState}`}>{cmLabel}</em><Icon name="arrow" /></button>}{data.accounts.map(x => <button key={x.accountNumber} onClick={() => { choose(x.accountNumber); setSub(x.accountNumber); window.scrollTo({ top: 0 }) }}>
         <span className="account-icon"><Icon name={x.type === 'Savings' ? 'save' : 'accounts'} /></span>
         <span className="account-meta"><strong>{accountName(x)}</strong><small>{x.type} · {x.accountNumber}</small></span>
         <em className={`account-status ${x.status}`}>{statusText(x.status)}</em><Icon name="arrow" /></button>)}</div>
+      <Tiles items={accountActions} onPick={setSub} />
       <section className="content-card open-card"><div className="section-head"><div><span>{held.length} OF 3 ACCOUNTS</span><h2>Open another account</h2></div></div>
         {!missing.length ? <p className="one-muted">You have all three: Everyday, Savings plan and Business.</p> : !canOpen ? <p className="one-muted">You can open more accounts once your first account is approved. You can have up to three: Everyday, Savings plan and Business.</p>
-          : <div className="account-list">{missing.map(o => <button key={o.type} onClick={() => o.type === 'Savings' ? go('save') : setSub(`open-${o.type}`)}><span className="account-icon"><Icon name={o.type === 'Savings' ? 'save' : o.type === 'Business' ? 'loans' : 'accounts'} /></span><span className="account-meta"><strong>{o.title}</strong><small>{o.text}</small></span><Icon name="arrow" /></button>)}</div>}</section>
+          : <div className="account-list">{missing.map(o => <button key={o.type} onClick={() => o.type === 'Savings' ? setSub('savings') : setSub(`open-${o.type}`)}><span className="account-icon"><Icon name={o.type === 'Savings' ? 'save' : o.type === 'Business' ? 'loans' : 'accounts'} /></span><span className="account-meta"><strong>{o.title}</strong><small>{o.text}</small></span><Icon name="arrow" /></button>)}</div>}</section>
       {flow.some(f => f.income || f.spending) && <section className="content-card activity-card"><div className="section-head"><div><span>ALL YOUR ACCOUNTS</span><h2>Money in and out</h2></div></div>
         <div className="chart-legend"><span><i className="income" />In</span><span><i className="spend" />Out</span></div>
         <div className="bar-chart" role="img" aria-label={`Money in and out for the last ${flow.length} months`}>{flow.map(f => <div key={f.month}><span><i className="income" style={{ height: `${Math.max(2, (f.income / maxFlow) * 100)}%` }} /><i className="spend" style={{ height: `${Math.max(2, (f.spending / maxFlow) * 100)}%` }} /></span><small>{f.month}</small></div>)}</div></section>}
@@ -187,7 +197,7 @@ export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: str
     else if (account.accountNumber !== picked.accountNumber) body = <div className="page"><Back label="Accounts" onClick={() => setSub(null)} /><div role="status" className="content-card">Loading account…</div></div>
     else body = <div className="page"><Back label="Accounts" onClick={() => setSub(null)} />
       <div className="content-card one-balance"><small>{accountName(account).toUpperCase()} · ZMW · AVAILABLE</small><strong>{money(account.balance - (account.held ?? 0))}</strong>{(account.held ?? 0) > 0 && <span>{money(account.held ?? 0)} reserved for pending payments · Balance {money(account.balance)}</span>}<span>Account <b>{account.accountNumber}</b> · {statusText(account.status)}</span>
-        <div className="one-balance-actions"><button className="app-button primary" onClick={() => go('transact', 'send')}><Icon name="send" size={16} /> Send money</button><button className="app-button secondary" onClick={() => go('transact', 'receive')}><Icon name="receive" size={16} /> Receive</button></div></div>
+        <div className="one-balance-actions"><button className="app-button primary" onClick={() => go('transfers', 'pay')}><Icon name="send" size={16} /> Pay someone</button><button className="app-button secondary" onClick={() => go('accounts', 'cash-send')}><Icon name="cash" size={16} /> Cash Send</button><button className="app-button secondary" onClick={() => go('accounts', 'receive')}><Icon name="receive" size={16} /> Receive</button></div></div>
       <section className="content-card"><div className="section-head"><div><span>DOCUMENTS</span><h2>Get a document</h2></div></div>
         <div className="one-doc-buttons"><button className={`app-button ${doc === 'statement' ? 'primary' : 'secondary'}`} aria-pressed={doc === 'statement'} onClick={() => { setProof(null); setDoc(doc === 'statement' ? null : 'statement') }}>Bank statement</button><button className={`app-button ${doc === 'letter' ? 'primary' : 'secondary'}`} aria-pressed={doc === 'letter'} onClick={() => { setProof(null); setDoc(doc === 'letter' ? null : 'letter') }}>Proof of account</button></div>
         <p className="one-muted">For a proof of payment, choose “Proof of payment” on a payment in your transactions below.</p></section>
@@ -195,16 +205,12 @@ export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: str
         <SpendTracker data={data} />
         <Transactions data={data} filters={filters} setFilters={f => { setFilters(f); setPage(1) }} page={page} setPage={setPage} onProof={ref => { setDoc(null); setProof(ref); window.scrollTo({ top: 0, behavior: 'smooth' }) }} /></div></div>
   } else if (screen === 'cards') body = <div className="page"><PageHead eyebrow="CARDS" title="Cards" text="Request and manage your Visa or Mastercard debit card." /><div className="one-form">{gate(<Cards account={account} />)}</div></div>
-  else if (screen === 'save') body = <div className="page"><PageHead eyebrow="SAVE" title="Savings and fixed deposits" text="Set a goal, move money in and out of your own accounts, or lock a savings account until a date." /><div className="one-form">{gate(<Savings accounts={data.accounts} onDone={refresh} />)}</div></div>
-  else if (screen === 'loans') body = <div className="page"><PageHead eyebrow="BORROW" title="Loans" text="Apply online. Our team reviews every application and shows the full cost in writing before you accept." /><div className="one-form">{savings ? <Banner>Apply from your everyday account. Switch accounts first.</Banner> : gate(<Loans account={account} />)}</div></div>
   else if (screen === 'insurance') body = <div className="page"><PageHead eyebrow="INSURE" title="Insurance" text="Ask for a quote on life, health, home, vehicle, travel or business cover. Cover is provided by the insurer; Manshya acts as an intermediary." /><div className="one-form"><div className="content-card"><SupportForm topic="Insurance enquiry" /></div></div></div>
   else if (screen === 'payments') {
-    const items: [string, string, string, IconName][] = [['bills', 'Pay bills', 'Airtime, utilities and more', 'receipt'], ['people', 'Saved people', 'Beneficiaries you pay often', 'users'], ['scheduled', 'Scheduled transfers', 'Once, weekly or monthly', 'calendar']]
-    body = <div className="page">{sub ? <><Back label="Bills and people" onClick={() => setSub(null)} /><div className="one-form">{sub === 'bills' ? everyday(<Bills account={account} onDone={refresh} />) : sub === 'people' ? <Beneficiaries /> : everyday(<Scheduled account={account} />)}</div></>
-      : <><PageHead eyebrow="SERVICES" title="Bills and people" text="Pay bills, keep the people you pay often, and schedule payments." /><Tiles items={items} onPick={setSub} /></>}</div>
+    body = <div className="page"><PageHead eyebrow="PAYMENTS" title="Payments" text="Electricity, water, airtime, data, TV, municipal and other bills, in one place." /><Switcher /><div className="one-form">{everyday(<Payments accountNumber={account.accountNumber} available={account.balance - (account.held ?? 0)} onDone={refresh} />)}</div></div>
   } else if (screen === 'fx') body = <div className="page"><PageHead eyebrow="EXCHANGE" title="Exchange rates" text="Reference rates against the kwacha. Our treasury team confirms every quote with you directly." /><div className="one-form"><Converter /><RateBoard /><QuoteForm /></div></div>
   else if (screen === 'more') {
-    const items: [string, string, string, IconName][] = [['notifications', unread ? `Notifications (${unread} new)` : 'Notifications', 'Alerts about your money and account', 'bell'], ['save', 'Savings', 'Goals and fixed deposits', 'save'], ['loans', 'Loans', 'Apply online', 'loans'], ['insurance', 'Insurance', 'Ask for a quote', 'insurance'], ['payments', 'Bills and people', 'Bills, saved people, scheduled', 'payments'], ['fx', 'Exchange rates', 'Rates and quotes', 'globe'], ['profile', 'Profile and security', 'App lock, password, devices', 'settings']]
+    const items: [string, string, string, IconName][] = [['notifications', unread ? `Notifications (${unread} new)` : 'Notifications', 'Alerts about your money and account', 'bell'], ['cards', 'Cards', 'Request and manage your debit card', 'cards'], ['insurance', 'Insurance', 'Ask for a quote', 'insurance'], ['fx', 'Exchange rates', 'Rates and quotes', 'globe'], ['profile', 'Profile and security', 'App PIN, password and devices', 'profile']]
     body = <div className="page">{sub === 'notifications' ? <><Back label="More" onClick={() => setSub(null)} /><div className="one-form"><Notifications onRead={loadUnread} /></div></>
       : <><PageHead eyebrow="MORE" title="More services" text="Everything else, in one place." /><Tiles items={items} onPick={id => id === 'notifications' ? setSub('notifications') : go(id as ScreenId)} />
         <Footer installEvent={installEvent} onSignOut={onSignOut} /></>}</div>
@@ -303,21 +309,21 @@ function HomeScreen({ name, lockable, data, account, unread, go, refresh }: { na
   const goal = data.accounts.find(a => a.type === 'Savings' && a.savingsTarget)
   const pct = goal ? Math.min(100, Math.round((goal.balance / (goal.savingsTarget as number)) * 100)) : 0
   type Feature = [string, string, IconName, () => void]
+  // Each feature appears once, and opens where it lives.
   const banking: Feature[] = [
-    ['Accounts', 'Balances and statements', 'accounts', () => go('accounts')], ['Transact', 'Send and withdraw', 'transact', () => go('transact')], ['Receive', 'Get paid', 'receive', () => go('transact', 'receive')],
-    ['Cards', 'Debit cards', 'cards', () => go('cards')], ['Bills and people', 'Pay and save contacts', 'payments', () => go('payments')], ['Exchange', 'Rates against the kwacha', 'globe', () => go('fx')],
-    ['Scan to pay', 'Pay by QR code', 'send', () => go('transact', 'send')], ['Airtime and power', 'ZESCO, MTN, Airtel', 'payments', () => go('payments')], ['Spending', 'Where money went', 'accounts', () => go('accounts', account.accountNumber)],
-    ['Use an ATM', 'No card needed', 'scan', () => go('transact', 'atm')], ['Cash code', 'Cash without a card', 'receive', () => go('transact', 'code')], ['Scheduled', 'Repeat payments', 'calendar', () => go('transact', 'scheduled')],
+    ['Accounts', 'Balances and statements', 'accounts', () => go('accounts')], ['Cash Send', 'Cash with a 10-digit code', 'cash', () => go('accounts', 'cash-send')], ['Transfers', 'Pay a beneficiary', 'send', () => go('transfers')],
+    ['Payments', 'Electricity, airtime, TV and more', 'receipt', () => go('payments')], ['Cards', 'Debit cards', 'cards', () => go('cards')], ['Receive', 'Get paid', 'receive', () => go('accounts', 'receive')],
+    ['Use an ATM', 'No card needed', 'scan', () => go('accounts', 'atm')], ['Beneficiaries', 'People you pay', 'users', () => go('transfers', 'beneficiaries')], ['Scheduled', 'Repeat payments', 'calendar', () => go('transfers', 'scheduled')],
   ]
   const grow: Feature[] = [
-    ['Save', 'Goals and fixed deposits', 'save', () => go('save')], ['Loans', 'Apply online', 'loans', () => go('loans')], ['Insurance', 'Ask for a quote', 'insurance', () => go('insurance')],
-    ['Notifications', unread ? `${unread} new` : 'Money alerts', 'bell', () => go('more', 'notifications')], ['Security', 'App lock and settings', 'profile', () => go('profile')], ['More', 'Everything else', 'more', () => go('more')],
-    ['Call us', 'Speak to our team', 'bell', () => { window.location.href = 'tel:+260955548500' }],
+    ['Savings', 'Goals and fixed deposits', 'save', () => go('accounts', 'savings')], ['Loans', 'Apply and repay', 'loans', () => go('accounts', 'loans')], ['Insurance', 'Ask for a quote', 'insurance', () => go('insurance')],
+    ['Exchange', 'Rates against the kwacha', 'globe', () => go('fx')], ['Notifications', unread ? `${unread} new` : 'Money alerts', 'bell', () => go('more', 'notifications')], ['Security', 'App PIN and settings', 'profile', () => go('profile')],
+    ['Call us', 'Speak to our team', 'support', () => { window.location.href = 'tel:+260955548500' }],
   ]
   const grid = (items: Feature[]) => <div className="feature-grid">{items.map(([label, hint, icon, fn]) => <button key={label} className={`${editing ? 'editing' : ''} ${favs.includes(label) ? 'pinned' : ''}`} aria-pressed={editing ? favs.includes(label) : undefined} onClick={editing ? () => togglePin(label) : fn}><span><Icon name={icon} size={22} /></span><strong>{label}</strong><small>{hint}</small></button>)}</div>
   const slides: { badge: string; title: string; text: string; cta: string; fn: () => void }[] = [
     { badge: 'WELCOME', title: 'Everything in one app.', text: 'Accounts, payments, cards, savings and loans. Pick a service below.', cta: 'View accounts', fn: () => go('accounts') },
-    { badge: 'SAVING', title: goal ? `${accountName(goal)}: ${pct}% saved` : 'Save toward a goal.', text: goal ? 'Open your savings to see how close you are.' : 'Open a savings account and set a target amount.', cta: goal ? 'View savings' : 'Open savings', fn: () => go('save') },
+    { badge: 'SAVING', title: goal ? `${accountName(goal)}: ${pct}% saved` : 'Save toward a goal.', text: goal ? 'Open your savings to see how close you are.' : 'Open a savings account and set a target amount.', cta: goal ? 'View savings' : 'Open savings', fn: () => go('accounts', 'savings') },
     { badge: 'SECURITY', title: lockable ? 'Your app locks itself.' : 'Lock your app.', text: lockable ? 'It locks when you step away. Manage your PIN and fingerprint unlock.' : 'Set a PIN or fingerprint unlock so it locks when you step away.', cta: 'Security settings', fn: () => go('profile') },
   ]
   return <div className="page home-page">

@@ -16,7 +16,11 @@ export const CashOutCodes: CollectionConfig = {
   hooks: {
     beforeChange: [({ data, operation, originalDoc, req }) => {
       if (req.context?.staffDecision === true) return data
-      if (operation === 'create' ? (data.status ?? 'ready') !== 'ready' || data.transaction : (data.status !== undefined && data.status !== originalDoc?.status) || data.transaction !== undefined || data.collectedAt !== undefined)
+      // Payload passes the merged document on update, so compare with what is stored: only a real change to the payout
+      // state (status, posting, collection time, reservation) is refused outside the workflow.
+      const key = (v: unknown) => (v && typeof v === 'object' ? String((v as { id?: unknown }).id ?? '') : String(v ?? ''))
+      const changed = (f: string) => data[f] !== undefined && key(data[f]) !== key(originalDoc?.[f])
+      if (operation === 'create' ? (data.status ?? 'ready') !== 'ready' || data.transaction || data.collectedAt : ['status', 'transaction', 'collectedAt', 'hold'].some(changed))
         throw new APIError('Pay out or cancel cash codes on the teller desk or at an ATM.', 403)
       return data
     }],
@@ -29,8 +33,15 @@ export const CashOutCodes: CollectionConfig = {
     { name: 'amountKwacha', type: 'text', virtual: true, admin: { readOnly: true }, hooks: { afterRead: [({ siblingData }) => (Number(siblingData?.amount ?? 0) / 100).toFixed(2)] } },
     { name: 'channel', type: 'select', defaultValue: 'counter', options: [{ label: 'Counter / agent', value: 'counter' }, { label: 'ATM (when an ATM partner is connected)', value: 'atm' }], access: { create: noField, update: noField } },
     { name: 'codeHash', type: 'text', required: true, access: { read: () => false, create: noField, update: noField }, admin: { hidden: true } },
+    // Cash Send: the withdrawal PIN the sender chose, hashed with its own salt (scrypt); never stored or shown in plain text.
+    { name: 'pinHash', type: 'text', access: { read: () => false, create: noField, update: noField }, admin: { hidden: true } },
+    { name: 'pinFails', type: 'number', defaultValue: 0, access: { read: () => false, create: noField, update: noField }, admin: { hidden: true } },
+    // The funds reserved for this code when it was created; redeeming spends it, cancelling, blocking or expiry releases it.
+    { name: 'hold', type: 'relationship', relationTo: 'holds', access: { create: noField, update: noField }, admin: { readOnly: true } },
+    // The sender's request id: a repeated request returns the same code instead of reserving the money twice.
+    { name: 'requestKey', type: 'text', unique: true, index: true, access: { read: () => false, create: noField, update: noField }, admin: { hidden: true } },
     { name: 'expiresAt', type: 'date', required: true, access: { update: noField }, admin: { date: { pickerAppearance: 'dayAndTime' } } },
-    { name: 'status', type: 'select', defaultValue: 'ready', options: ['ready', 'collected', 'cancelled'], access: { create: noField, update: staffField }, admin: { position: 'sidebar' } },
+    { name: 'status', type: 'select', defaultValue: 'ready', options: ['ready', 'collected', 'cancelled', 'blocked'], access: { create: noField, update: staffField }, admin: { position: 'sidebar' } },
     { name: 'collectedAt', type: 'date', access: { create: noField, update: noField }, admin: { readOnly: true } },
     { name: 'transaction', type: 'relationship', relationTo: 'transactions', access: { create: noField, update: noField }, admin: { readOnly: true } },
   ],

@@ -1,48 +1,30 @@
 'use client'
-import { QrScanner } from './ScanPay'
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import Link from 'next/link'
 import { formatMoney } from '@/lib/money'
-import { api, Banner, card, Field, PasswordField, primary, Row, secondary, when } from './banking-ui'
-import CashCode from './CashCode'
+import { api, Banner, card, Field, primary, Row, secondary, when } from './banking-ui'
 import ConfirmationLetter from './ConfirmationLetter'
 import CommitmentPanel, { type Commitment } from './CommitmentPanel'
-import { Beneficiaries, Bills, Cards, Notifications, Loans, Savings, Scheduled, Settings, type AccountLite, type Beneficiary } from './BankingExtras'
+import { Notifications, Settings, type AccountLite } from './BankingExtras'
 
 export type Account = AccountLite & { currency: string; activatedAt: string | null }
 type Tx = { id: number; createdAt: string; reference: string; type: string; direction: 'credit' | 'debit'; amount: number; balanceAfter: number; narrative: string; counterpartyAccount: string | null; counterpartyName: string | null }
 type Withdrawal = { id: number; reference: string; amount: number; status: string; payoutMethod: string; createdAt: string; staffNote: string | null }
-export type Data = { spendTracker?: { month: string | null; previousTotal: number; categories: { name: string; amount: number }[] }; cashflow?: { month: string; income: number; spending: number }[]; live: boolean; limits: { perTransfer: number; perDay: number }; depositInstructions: string | null; commitment: Commitment | null; accounts: AccountLite[]; account: Account | null; transactions: Tx[]; totalPages: number; page: number; withdrawals: Withdrawal[] }
+export type Pending = { reference: string; label: string; amount: number; createdAt: string; expiresAt: string }
+export type Data = { pending?: Pending[]; spendTracker?: { month: string | null; previousTotal: number; categories: { name: string; amount: number }[] }; cashflow?: { month: string; income: number; spending: number }[]; live: boolean; limits: { perTransfer: number; perDay: number }; depositInstructions: string | null; commitment: Commitment | null; accounts: AccountLite[]; account: Account | null; transactions: Tx[]; totalPages: number; page: number; withdrawals: Withdrawal[] }
 export type Filters = { type: string; q: string; min: string; max: string; from: string; to: string }
 export const noFilters: Filters = { type: '', q: '', min: '', max: '', from: '', to: '' }
 
 export const labels: Record<string, string> = { deposit: 'Deposit', withdrawal: 'Withdrawal', 'transfer-in': 'Received', 'transfer-out': 'Sent', 'own-transfer-in': 'Moved in', 'own-transfer-out': 'Moved out', payment: 'Bill payment', fee: 'Fee', refund: 'Refund', reversal: 'Reversal', interest: 'Interest', 'loan-disbursement': 'Loan paid out', 'loan-repayment': 'Loan repayment' , 'card-purchase': 'Card payment', 'card-refund': 'Card refund' }
 const statusText: Record<string, string> = { 'pending-approval': 'Pending approval', approved: 'Approved. Awaiting first deposit', active: 'Active', frozen: 'Frozen', closed: 'Closed', declined: 'Declined' }
 export const accountName = (a: { type: string; nickname?: string | null }) => a.nickname || (a.type === 'Savings' ? 'Savings plan' : `${a.type} account`)
-const tabs = ['Transactions', 'Send money', 'Send cash', 'Cash code', 'Receive money', 'Withdraw', 'Scheduled', 'Pay bills', 'Loans', 'Savings', 'Card', 'Beneficiaries', 'Statements', 'Account letter', 'Notifications', 'Settings']
+// The website shows your accounts; money is moved in the Manshya app (one place for every payment flow).
+const tabs = ['Transactions', 'Receive money', 'Statements', 'Account letter', 'Notifications', 'Settings']
 
 /** Before we are licensed every money service is shown in full but cannot be used. The server refuses these requests as well. */
 export function Locked({ locked, children }: { locked: boolean; children: ReactNode }) {
   if (!locked) return <>{children}</>
   return <div className="space-y-4"><Banner>This service is not switched on for your account yet. You can see how it works now, but it cannot be used until we switch it on.</Banner><fieldset disabled className="min-w-0 space-y-6 border-0 p-0 opacity-70">{children}</fieldset></div>
-}
-
-export function SendCash({ account, onDone }: { account: Account; onDone: () => Promise<void> }) {
-  const [phone, setPhone] = useState(''), [amount, setAmount] = useState(''), [password, setPassword] = useState('')
-  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [errors, setErrors] = useState<Record<string, string>>({}), [done, setDone] = useState('')
-  async function submit(e: FormEvent) {
-    e.preventDefault(); setBusy(true); setError(''); setErrors({}); setDone('')
-    try { const r = await api<{ message: string }>('withdraw', { fromAccountNumber: account.accountNumber, amount, payoutMethod: 'mobile-money', payoutDetails: `Cash send to ${phone.replace(/[ ()-]/g, '')}`, password }); setDone(r.message); setPhone(''); setAmount(''); setPassword(''); await onDone() }
-    catch (er) { setError(er instanceof Error ? er.message : 'Request failed.'); setErrors((er as { errors?: Record<string, string> }).errors ?? {}) } finally { setBusy(false) }
-  }
-  return <form onSubmit={submit} className={`${card} space-y-5`} noValidate>
-    <h2 className="text-2xl font-semibold">Send cash</h2>
-    <p className="text-sm leading-6 text-[var(--muted)]">Send cash to anyone with a mobile number, even if they do not bank with us. They collect it in cash and we confirm the payout to you here. Your balance is reduced when we pay it out.</p>
-    {done && <Banner tone="ok">{done}</Banner>}{error && <Banner tone="error">{error}</Banner>}
-    <div className="grid gap-5 sm:grid-cols-2"><Field id="sc-phone" label="Recipient mobile number" value={phone} onChange={setPhone} error={errors.payoutDetails} placeholder="+260…" inputMode="text" maxLength={16} /><Field id="sc-amount" label="Amount (K)" value={amount} onChange={setAmount} error={errors.amount} inputMode="decimal" placeholder="0.00" /></div>
-    <PasswordField id="sc-password" value={password} onChange={setPassword} error={errors.password} />
-    <button type="submit" className={primary} disabled={busy || !/^\+260[0-9]{9}$/.test(phone.replace(/[ ()-]/g, '')) || !amount || !password}>{busy ? 'Sending request…' : `Send ${amount ? `K ${amount}` : 'cash'}`}</button>
-  </form>
 }
 
 export default function AccountDashboard() {
@@ -59,7 +41,7 @@ export default function AccountDashboard() {
   if (!data) return <div role="status" className={card}>Loading your account…</div>
   const { account } = data
   if (!account) return <div className={card}><h2 className="text-2xl font-semibold">Open your account</h2><p className="mt-3 text-sm leading-6 text-[var(--muted)]">You do not have an account yet. Start your application and your account number is generated when you submit it.</p><Link href="/apply" className={`${primary} mt-5`}>Start your application</Link></div>
-  const active = account.status === 'active', opened = active || account.status === 'approved', isSavings = account.type === 'Savings'
+  const active = account.status === 'active', opened = active || account.status === 'approved'
   const pick = async (number: string) => { setCurrent(number); setPage(1); setFilters(noFilters); setView('Transactions') }
   const refresh = async (open?: string) => { if (open) await pick(open); else await load(); void loadUnread() }
   return <div className="space-y-6">
@@ -80,21 +62,12 @@ export default function AccountDashboard() {
       <p className="mt-3 text-sm leading-6">{data.depositInstructions ?? 'Call +260 955 548 500 for our deposit details and we will confirm them with you.'}</p></div>}
     {['frozen', 'closed', 'declined'].includes(account.status) && <Banner tone="error">This account is {account.status}. Call +260 955 548 500 for help.</Banner>}
     {opened && <>
+      <div className={`${card} flex flex-wrap items-center justify-between gap-4`}><div><h2 className="text-xl font-semibold">Send, pay and Cash Send in the app</h2><p className="mt-1 text-sm text-[var(--muted)]">Transfers to beneficiaries, Cash Send and bill payments are in the Manshya app, on your phone or computer.</p></div><Link href="/app" className={primary}>Open the Manshya app</Link></div>
       <div className="flex flex-wrap gap-2" role="tablist" aria-label="Account actions">{tabs.map(x => <button key={x} role="tab" aria-selected={view === x} onClick={() => setView(x)} className={`min-h-11 rounded-xl px-4 text-sm font-semibold ${view === x ? 'bg-[#14C38E] text-[#0B1F3A]' : 'border border-[var(--line)] bg-[var(--surface)]'}`}>{x}{x === 'Notifications' && unread > 0 ? <span className="ml-2 rounded-full bg-[#0B1F3A] px-2 py-0.5 text-xs text-white" aria-label={`${unread} unread`}>{unread}</span> : null}</button>)}</div>
       {view === 'Transactions' && <Transactions data={data} filters={filters} setFilters={f => { setFilters(f); setPage(1) }} page={page} setPage={setPage} />}
-      {view === 'Send money' && <Locked locked={!data.live}><SendMoney data={data} account={account} onDone={refresh} /></Locked>}
-      {view === 'Send cash' && (isSavings ? <Banner>Cash is sent from your everyday account. Move money out of savings first.</Banner> : <Locked locked={!data.live}><SendCash account={account} onDone={refresh} /></Locked>)}
-      {view === 'Cash code' && (isSavings ? <Banner>Cash codes use your everyday account. Move money out of savings first.</Banner> : <Locked locked={!data.live}><CashCode accountNumber={account.accountNumber} onDone={refresh} /></Locked>)}
       {view === 'Receive money' && <Locked locked={!data.live}><div className={card}><h2 className="text-2xl font-semibold">Receive money</h2><p className="mt-3 text-sm leading-6 text-[var(--muted)]">Give these details to anyone who wants to pay you. Transfers from other Manshya customers arrive instantly and show in your transactions.</p>
         <dl className="mt-5 divide-y divide-[var(--line)] rounded-xl border border-[var(--line)] px-5"><Row label="Bank">Manshya Bank Ltd</Row><Row label="Account number"><span className="font-mono">{account.accountNumber}</span></Row><Row label="Account type">{account.type}</Row><Row label="Currency">Zambian kwacha (ZMW)</Row></dl>
         <p className="mt-4 text-sm leading-6 text-[var(--muted)]">To add money from another bank or mobile money, pay using your account number as the reference. {data.depositInstructions ?? 'Call +260 955 548 500 for our deposit details.'} Deposits show here once we confirm them.</p></div></Locked>}
-      {view === 'Withdraw' && (isSavings ? <Banner>Withdrawals are paid from your everyday account. Move money out of savings first, from Send money.</Banner> : <Locked locked={!data.live}><Withdraw data={data} account={account} onDone={refresh} /></Locked>)}
-      {view === 'Loans' && (isSavings ? <Banner>Apply from your everyday account. Switch accounts first.</Banner> : <Locked locked={!data.live}><Loans account={account} /></Locked>)}
-      {view === 'Scheduled' && <Locked locked={!data.live}><Scheduled account={account} /></Locked>}
-      {view === 'Pay bills' && (isSavings ? <Banner>Bills are paid from your everyday account. Move money out of savings first, from Send money.</Banner> : <Locked locked={!data.live}><Bills account={account} onDone={refresh} /></Locked>)}
-      {view === 'Savings' && <Locked locked={!data.live}><Savings accounts={data.accounts} onDone={refresh} /></Locked>}
-      {view === 'Card' && <Locked locked={!data.live}><Cards account={account} /></Locked>}
-      {view === 'Beneficiaries' && <Beneficiaries />}
       {view === 'Statements' && <Statements account={account} />}
       {view === 'Account letter' && <ConfirmationLetter />}
       {view === 'Notifications' && <Notifications onRead={loadUnread} />}
@@ -118,69 +91,11 @@ export function Transactions({ data, filters, setFilters, page, setPage, onProof
       <Field id="f-max" label={<span className="text-xs">Max (K)</span>} value={draft.max} onChange={set('max')} inputMode="decimal" />
       <div className="flex gap-2 sm:col-span-3 lg:col-span-6"><button className={secondary}>Apply filters</button>{filtered && <button type="button" className={secondary} onClick={() => { setDraft(noFilters); setFilters(noFilters) }}>Clear</button>}</div>
     </form>
+    {!filtered && page === 1 && !!data.pending?.length && <div className="mt-5"><h3 className="text-xs font-semibold tracking-[2px] text-[#8a6512]">PENDING · RESERVED FROM YOUR BALANCE</h3>
+      <ul className="mt-2 divide-y divide-[var(--line)] rounded-xl border border-dashed border-[#c99a2e] px-4">{data.pending.map(p => <li key={p.reference} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"><div><p className="font-medium">{p.label}</p><p className="text-xs text-[var(--muted)]">{p.reference} · {when(p.createdAt)} · pending</p></div><p className="font-semibold">−{formatMoney(p.amount)}</p></li>)}</ul></div>}
     {!data.transactions.length ? <p className="mt-6 text-sm text-[var(--muted)]">{filtered ? 'No transactions match these filters.' : 'No transactions yet.'}</p> : <ul className="mt-4 divide-y divide-[var(--line)]">{data.transactions.map(t => <li key={t.id} className="flex flex-wrap items-center justify-between gap-3 py-4"><div className="min-w-0"><p className="font-medium break-words">{t.narrative}</p><p className="text-xs text-[var(--muted)]">{labels[t.type] ?? t.type} · {t.reference} · {when(t.createdAt)}{t.counterpartyName ? ` · ${t.counterpartyName}` : ''}</p></div><div className="text-end"><p className={`font-semibold ${t.direction === 'credit' ? 'text-[var(--green)]' : ''}`}>{t.direction === 'credit' ? '+' : '−'}{formatMoney(t.amount)}</p><p className="text-xs text-[var(--muted)]">Balance {formatMoney(t.balanceAfter)}</p>{onProof && t.direction === 'debit' && ['transfer-out', 'own-transfer-out', 'payment', 'withdrawal', 'loan-repayment'].includes(t.type) && <button type="button" className="mt-1 text-xs font-semibold text-[var(--accent-ink,#0B1F3A)] underline" onClick={() => onProof(t.reference)}>Proof of payment</button>}</div></li>)}</ul>}
     {data.totalPages > 1 && <div className="mt-5 flex items-center justify-between"><button className={secondary} disabled={page <= 1} onClick={() => setPage(page - 1)}>← Newer</button><span className="text-sm text-[var(--muted)]">Page {page} of {data.totalPages}</span><button className={secondary} disabled={page >= data.totalPages} onClick={() => setPage(page + 1)}>Older →</button></div>}
   </div>
-}
-
-type Target = { key: string; label: string; number?: string; name?: string; external?: Beneficiary }
-export function SendMoney({ data, account, onDone, onPaid }: { data: Data; account: Account; onDone: () => Promise<void>; onPaid?: (reference: string) => void }) {
-  const [bens, setBens] = useState<Beneficiary[]>([]), [choice, setChoice] = useState('number'), [to, setTo] = useState(''), [name, setName] = useState(''), [amount, setAmount] = useState(''), [narrative, setNarrative] = useState(''), [password, setPassword] = useState('')
-  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [errors, setErrors] = useState<Record<string, string>>({}), [done, setDone] = useState(''), [key, setKey] = useState(() => crypto.randomUUID()), [scanning, setScanning] = useState(false)
-  useEffect(() => { api<{ beneficiaries: Beneficiary[] }>('beneficiaries').then(r => setBens(r.beneficiaries)).catch(() => setBens([])) }, [])
-  const isSavings = account.type === 'Savings'
-  const targets: Target[] = [
-    ...data.accounts.filter(a => a.accountNumber !== account.accountNumber && a.status === 'active').map(a => ({ key: `own:${a.accountNumber}`, label: `My ${accountName(a)} (${a.accountNumber})`, number: a.accountNumber, name: `Your ${accountName(a)}` })),
-    ...(isSavings ? [] : bens.map(b => b.kind === 'manshya' ? { key: `ben:${b.id}`, label: `${b.name} · Manshya ${b.accountNumber}`, number: b.accountNumber!, name: b.holderName ?? b.name } : { key: `ben:${b.id}`, label: `${b.name} · ${b.kind === 'bank-account' ? 'other bank' : 'mobile money'}`, external: b })),
-  ]
-  const target = targets.find(t => t.key === choice)
-  const external = target?.external
-  const dest = target?.number ?? to
-  const verifiedName = target ? target.name : name
-  function select(value: string) { setChoice(value); setError(''); setDone(''); setName(''); setTo('') }
-  async function lookup(number = to) { setBusy(true); setError(''); setName(''); setDone(''); try { setName((await api<{ name: string }>('lookup', { accountNumber: number, fromAccountNumber: account.accountNumber })).name) } catch (e) { setError(e instanceof Error ? e.message : 'Lookup failed.') } finally { setBusy(false) } }
-  async function send(e: FormEvent) {
-    e.preventDefault(); setBusy(true); setError(''); setErrors({})
-    try {
-      if (external) { const r = await api<{ message: string }>('withdraw', { fromAccountNumber: account.accountNumber, amount, payoutMethod: external.kind, payoutDetails: external.details, password }); setDone(r.message) }
-      else { const r = await api<{ message: string; reference?: string }>('transfer', { fromAccountNumber: account.accountNumber, toAccountNumber: dest, amount, narrative, password, idempotencyKey: key }); setDone(r.message); if (r.reference) onPaid?.(r.reference) }
-      setTo(''); setName(''); setAmount(''); setNarrative(''); setPassword(''); setKey(crypto.randomUUID()); await onDone()
-    } catch (er) { setError(er instanceof Error ? er.message : 'Transfer failed.'); setErrors((er as { errors?: Record<string, string> }).errors ?? {}) } finally { setBusy(false) }
-  }
-  return <form onSubmit={send} className={`${card} space-y-5`} noValidate>
-    <h2 className="text-2xl font-semibold">Send money</h2>
-    <p className="text-sm leading-6 text-[var(--muted)]">From {accountName(account)} ({formatMoney(account.balance)}). Instant and free between your own accounts and to other Manshya customers. Limits: {formatMoney(data.limits.perTransfer)} per transfer and {formatMoney(data.limits.perDay)} per day.</p>
-    {scanning && <QrScanner onClose={() => setScanning(false)} onResult={n => { setScanning(false); setChoice('number'); setTo(n); void lookup(n) }} />}
-    {done && <Banner tone="ok">{done}</Banner>}{error && <Banner tone="error">{error}</Banner>}
-    <div><label htmlFor="to-choice" className="text-sm font-medium">Send to</label><select id="to-choice" className="field mt-2" value={choice} onChange={e => select(e.target.value)}>{!isSavings && <option value="number">Another Manshya account number</option>}{targets.map(t => <option key={t.key} value={t.key}>{t.label}</option>)}</select></div>
-    {external && <Banner>{external.kind === 'bank-account' ? 'Other banks' : 'Mobile money'} payments are sent to {external.details} by our team as a withdrawal request. Your balance is reduced when it is paid.</Banner>}
-    {!target && !isSavings && <div><label htmlFor="to-account" className="text-sm font-medium">Recipient account number</label><div className="mt-2 flex flex-wrap gap-3"><input id="to-account" inputMode="numeric" maxLength={12} value={to} onChange={e => { setTo(e.target.value.replace(/\D/g, '')); setName('') }} className="field !w-60 font-mono" /><button type="button" className={secondary} disabled={busy || to.length !== 12} onClick={() => void lookup()}>Check account</button><button type="button" className={secondary} onClick={() => setScanning(true)}>Scan QR code</button></div></div>}
-    {verifiedName && !external && <p className="text-sm font-medium text-[var(--green)]" role="status">✓ Account holder: {verifiedName}</p>}
-    <div className="grid gap-5 sm:grid-cols-2"><Field id="amount" label="Amount (K)" value={amount} onChange={setAmount} error={errors.amount} inputMode="decimal" placeholder="0.00" />
-      {!external && <Field id="narrative" label={<>Reference <span className="text-[var(--muted)]">(optional)</span></>} value={narrative} onChange={setNarrative} maxLength={80} />}</div>
-    <PasswordField value={password} onChange={setPassword} error={errors.password} />
-    <button type="submit" className={primary} disabled={busy || (!external && !verifiedName) || !amount || !password}>{busy ? 'Sending…' : external ? `Request ${amount ? `K ${amount}` : 'payment'}` : `Send ${amount ? `K ${amount}` : 'money'}`}</button>
-  </form>
-}
-
-export function Withdraw({ data, account, onDone }: { data: Data; account: Account; onDone: () => Promise<void> }) {
-  const [amount, setAmount] = useState(''), [method, setMethod] = useState('mobile-money'), [details, setDetails] = useState(''), [password, setPassword] = useState('')
-  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [errors, setErrors] = useState<Record<string, string>>({}), [done, setDone] = useState('')
-  async function submit(e: FormEvent) {
-    e.preventDefault(); setBusy(true); setError(''); setErrors({}); setDone('')
-    try { const result = await api<{ message: string }>('withdraw', { fromAccountNumber: account.accountNumber, amount, payoutMethod: method, payoutDetails: details, password }); setDone(result.message); setAmount(''); setDetails(''); setPassword(''); await onDone() }
-    catch (er) { setError(er instanceof Error ? er.message : 'Request failed.'); setErrors((er as { errors?: Record<string, string> }).errors ?? {}) } finally { setBusy(false) }
-  }
-  return <div className="space-y-6"><form onSubmit={submit} className={`${card} space-y-5`} noValidate>
-    <h2 className="text-2xl font-semibold">Withdraw</h2><p className="text-sm leading-6 text-[var(--muted)]">Ask us to pay money out to a bank account or mobile money number. Your balance is reduced when we pay the request.</p>
-    {done && <Banner tone="ok">{done}</Banner>}{error && <Banner tone="error">{error}</Banner>}
-    <div className="grid gap-5 sm:grid-cols-2"><Field id="w-amount" label="Amount (K)" value={amount} onChange={setAmount} error={errors.amount} inputMode="decimal" />
-      <div><label htmlFor="w-method" className="text-sm font-medium">Pay out to</label><select id="w-method" value={method} onChange={e => setMethod(e.target.value)} className="field mt-2"><option value="mobile-money">Mobile money number</option><option value="bank-account">Bank account</option></select></div></div>
-    <Field id="w-details" label={method === 'mobile-money' ? 'Mobile money number' : 'Bank name, account name and account number'} value={details} onChange={setDetails} error={errors.payoutDetails} maxLength={200} />
-    <PasswordField value={password} onChange={setPassword} error={errors.password} />
-    <button type="submit" className={primary} disabled={busy || !amount || !details || !password}>{busy ? 'Sending request…' : 'Request withdrawal'}</button>
-  </form>
-  {data.withdrawals.length > 0 && <div className={card}><h3 className="text-lg font-semibold">Your withdrawal requests</h3><ul className="mt-3 divide-y divide-[var(--line)]">{data.withdrawals.map(w => <li key={w.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span>{w.reference} · {formatMoney(w.amount)} · {when(w.createdAt)}</span><span className="font-medium">{w.status === 'pending' || w.status === 'approved' ? 'Waiting' : w.status === 'paid' ? 'Paid' : 'Rejected'}{w.staffNote ? ` — ${w.staffNote}` : ''}</span></li>)}</ul></div>}</div>
 }
 
 export function Statements({ account }: { account: Account }) {

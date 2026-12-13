@@ -102,7 +102,7 @@ export async function POST(request: Request, context: { params: Promise<{ operat
       if (!found) return json({ error: 'No cash code with this reference.' }, 404)
       if (body.decision === 'cancel') { const doc = await cancelCashCode(payload, { id: found.id, staff }); return json({ ok: true, status: doc.status }) }
       if (body.decision !== 'collect') return json({ error: 'Pay out or cancel the code.' }, 400)
-      const doc = await collectCashCode(payload, { id: found.id, code: text(body.code, 12), staff })
+      const doc = await collectCashCode(payload, { id: found.id, code: text(body.code, 12), pin: text(body.pin, 4), staff })
       return json({ ok: true, status: doc.status })
     }
     return json({ error: 'Unknown action.' }, 404)

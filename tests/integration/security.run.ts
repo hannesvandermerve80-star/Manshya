@@ -2381,6 +2381,125 @@ await check('the general ledger cut-over runs once only', async () => {
   })
 }
 
+// ---- Cash Send, App PIN, beneficiaries and bank selection ----
+{
+  const { availableBalance } = await import('../../src/lib/ledger')
+  const { hashPin, checkPin } = await import('../../src/lib/pin-hash')
+  const { verifyAppPin, MAX_APP_PIN_FAILS } = await import('../../src/lib/app-pin')
+  const { transferTarget, savedBeneficiary, payoutInstruction } = await import('../../src/lib/beneficiaries')
+  const { checkBankDetails, banksIn } = await import('../../src/lib/banks')
+  const { randomUUID } = await import('node:crypto')
+  const sender = await mkUser('cashsend1'), other = await mkUser('cashsend2')
+  const sAcc = await mkAccount(sender.id as number, 961), oAcc = await mkAccount(other.id as number, 962)
+  await money.recordDeposit(payload, staffOf(teller), { accountId: sAcc.id, amountKwacha: 1000, method: 'cheque', externalReference: `CS-FUND-${run}` })
+  const send = (amount: number, pin = '4826', requestKey = randomUUID()) => money.createCashSend(payload, { ownerId: sender.id as number, accountId: sAcc.id as number, amount, pin, requestKey })
+  const codeDoc = async (reference: string) => (await payload.find({ collection: 'cash-out-codes', overrideAccess: true, showHiddenFields: true, depth: 0, limit: 1, where: { reference: { equals: reference } } } as never)).docs[0] as unknown as { id: number; status: string; pinHash: string; codeHash: string; hold: number; pinFails: number }
+  const opsS = staffOf(ops1)
+
+  await check('Cash Send reserves the amount at once with a 10-digit code; PIN and code are stored only as hashes; a repeat reserves nothing more', async () => {
+    const key = randomUUID()
+    const r = await send(20_000, '4826', key)
+    assert.ok(!r.repeated && /^\d{10}$/.test(r.code ?? ''), 'a 10-digit code is returned once')
+    assert.equal(await balance(sAcc.id as number), 100_000, 'the balance is unchanged until collected')
+    assert.equal(await availableBalance(payload, undefined, sAcc.id), 80_000, 'the available balance drops at once')
+    const d = await codeDoc(r.reference)
+    assert.match(d.pinHash, /^[0-9a-f]{32}:[0-9a-f]{64}$/, 'the PIN is a salted scrypt hash'); assert.ok(checkPin('4826', d.pinHash)); assert.notEqual(d.codeHash, r.code)
+    const hold = await payload.findByID({ collection: 'holds', id: d.hold, overrideAccess: true, depth: 0 })
+    assert.equal(hold.source, 'cash-send'); assert.equal(hold.amount, 20_000); assert.equal(hold.status, 'active')
+    const again = await send(20_000, '4826', key)
+    assert.ok(again.repeated && again.code === null && again.reference === r.reference)
+    assert.equal(await availableBalance(payload, undefined, sAcc.id), 80_000, 'a repeated request reserves nothing more')
+    await money.cancelCashCode(payload, { id: d.id, ownerId: sender.id as number })
+    assert.equal(await availableBalance(payload, undefined, sAcc.id), 100_000, 'cancelling releases the reservation')
+  })
+  await check('Cash Send refuses weak PINs, amounts outside the limits and more money than is available', async () => {
+    for (const pin of ['1234', '0000', '4321', '1212', '12345', 'abcd']) await denied(send(5_000, pin))
+    await denied(send(500)) // under K10
+    await denied(send(10_000_000)) // over the per-code limit
+    await denied(send(150_000)) // more than available
+    assert.equal(await availableBalance(payload, undefined, sAcc.id), 100_000)
+  })
+  await check('the right code and PIN pay out once and spend the reservation; a second collection is refused', async () => {
+    const r = await send(15_000)
+    const d = await codeDoc(r.reference)
+    await money.collectCashCode(payload, { id: d.id, code: r.code!, pin: '4826', staff: opsS })
+    assert.equal(await balance(sAcc.id as number), 85_000, 'debited once')
+    assert.equal(await availableBalance(payload, undefined, sAcc.id), 85_000, 'no reservation left behind')
+    assert.equal((await codeDoc(r.reference)).status, 'collected')
+    await denied(money.collectCashCode(payload, { id: d.id, code: r.code!, pin: '4826', staff: opsS }))
+    assert.equal(await balance(sAcc.id as number), 85_000)
+    assert.ok((await payload.count({ collection: 'notifications', overrideAccess: true, where: { and: [{ owner: { equals: sender.id } }, { title: { equals: 'Cash Send collected' } }] } })).totalDocs >= 1)
+  })
+  await check('three wrong withdrawal PINs block the code and return the money; a wrong code never pays', async () => {
+    const r = await send(10_000)
+    const d = await codeDoc(r.reference)
+    await denied(money.collectCashCode(payload, { id: d.id, code: '0000000000', pin: '4826', staff: opsS }))
+    assert.equal((await codeDoc(r.reference)).pinFails, 0, 'a wrong code is not counted against the PIN')
+    await assert.rejects(money.collectCashCode(payload, { id: d.id, code: r.code!, pin: '1111', staff: opsS }), /2 attempts left/)
+    await assert.rejects(money.collectCashCode(payload, { id: d.id, code: r.code!, pin: '2222', staff: opsS }), /1 attempt left/)
+    await assert.rejects(money.collectCashCode(payload, { id: d.id, code: r.code!, pin: '3333', staff: opsS }), /blocked/)
+    assert.equal((await codeDoc(r.reference)).status, 'blocked')
+    assert.equal(await availableBalance(payload, undefined, sAcc.id), 85_000, 'the reservation is released')
+    await denied(money.collectCashCode(payload, { id: d.id, code: r.code!, pin: '4826', staff: opsS }))
+    assert.equal(await balance(sAcc.id as number), 85_000, 'a blocked code never pays, even with the right PIN')
+  })
+  await check('an expired Cash Send is refused and only its owner or operations can cancel one', async () => {
+    const r = await send(5_000)
+    const d = await codeDoc(r.reference)
+    await denied(money.cancelCashCode(payload, { id: d.id, ownerId: other.id as number }))
+    await denied(money.cancelCashCode(payload, { id: d.id, staff: staffOf(teller) }))
+    await payload.update({ collection: 'cash-out-codes', id: d.id, overrideAccess: true, depth: 0, data: { expiresAt: new Date(Date.now() - 60_000).toISOString() } as never })
+    await denied(money.collectCashCode(payload, { id: d.id, code: r.code!, pin: '4826', staff: opsS }))
+    assert.equal(await balance(sAcc.id as number), 85_000)
+    await money.cancelCashCode(payload, { id: d.id, staff: opsS })
+    assert.equal(await availableBalance(payload, undefined, sAcc.id), 85_000)
+  })
+  await check('Cash Send codes cannot be created or redeemed outside the workflow', async () => {
+    await denied(payload.create({ collection: 'cash-out-codes', overrideAccess: true, data: { reference: `CS-RAW-${run}`, account: sAcc.id, owner: sender.id, amount: 1_000, codeHash: 'x', expiresAt: new Date(Date.now() + 3_600_000).toISOString(), status: 'collected' } as never }))
+    const r = await send(2_000)
+    const d = await codeDoc(r.reference)
+    await denied(payload.update({ collection: 'cash-out-codes', id: d.id, overrideAccess: true, data: { status: 'collected' } as never }))
+    const fetched = await payload.findByID({ collection: 'cash-out-codes', id: d.id, overrideAccess: false, user: { ...sender, collection: 'users' } as never, depth: 0 }) as unknown as Record<string, unknown>
+    assert.equal(fetched.pinHash, undefined, 'the PIN hash is never readable through the API'); assert.equal(fetched.codeHash, undefined)
+    await money.cancelCashCode(payload, { id: d.id, ownerId: sender.id as number })
+  })
+  await check('the App PIN authorises a transaction; wrong PINs count to the limit and then remove the PIN', async () => {
+    await denied(verifyAppPin(payload, sender.id as number, '482913')) // no App PIN set yet
+    await payload.update({ collection: 'users', id: sender.id, overrideAccess: true, depth: 0, data: { appPinHash: hashPin('482913'), appPinFails: 0 } as never })
+    assert.equal(await verifyAppPin(payload, sender.id as number, '482913'), 'ok')
+    for (let i = 1; i < MAX_APP_PIN_FAILS; i++) await assert.rejects(verifyAppPin(payload, sender.id as number, '000001'), /not correct/)
+    assert.equal(await verifyAppPin(payload, sender.id as number, '000001'), 'locked')
+    const u = await payload.findByID({ collection: 'users', id: sender.id, overrideAccess: true, showHiddenFields: true, depth: 0 } as never) as unknown as { appPinHash: string | null }
+    assert.equal(u.appPinHash, null, 'the PIN is removed at the limit')
+    await denied(verifyAppPin(payload, sender.id as number, '482913'))
+  })
+  await check('banks are offered only in their own country and each bank\'s account-number format is checked', async () => {
+    assert.ok(banksIn('ZM').every(b => b.country === 'ZM') && banksIn('ZA').every(b => b.country === 'ZA'))
+    assert.ok(banksIn('ZM').some(b => b.name === 'Zanaco') && banksIn('ZA').some(b => b.name === 'Capitec'))
+    assert.equal(checkBankDetails({ country: 'ZM', bankCode: 'za-capitec', accountNumber: '1234567890' }).ok, false, 'a South African bank cannot be chosen for Zambia')
+    assert.equal(checkBankDetails({ country: 'ZA', bankCode: 'za-capitec', accountNumber: '123456789' }).ok, false, 'Capitec account numbers have 10 digits')
+    assert.equal(checkBankDetails({ country: 'ZA', bankCode: 'za-capitec', accountNumber: '12345678AB' }).ok, false)
+    assert.equal(checkBankDetails({ country: 'NG', bankCode: 'zm-zanaco', accountNumber: '1234567890' }).ok, false)
+    const ok = checkBankDetails({ country: 'ZA', bankCode: 'za-capitec', accountNumber: '1234 567 890' })
+    assert.ok(ok.ok && ok.accountNumber === '1234567890')
+    assert.match(payoutInstruction({ kind: 'bank-account', name: 'Jane Banda', bankName: 'Capitec', country: 'ZA', bankCode: 'za-capitec', bankAccountNumber: '1234567890' }), /branch code 470010/)
+  })
+  await check('money goes to someone else only through a saved beneficiary; own accounts need none', async () => {
+    const asUser = { ...sender, collection: 'users' } as never
+    await assert.rejects(transferTarget(payload, asUser, { toAccountNumber: oAcc.accountNumber }), /beneficiary first/)
+    const own = await payload.create({ collection: 'accounts', overrideAccess: true, depth: 0, context: { ledger: true }, data: { accountNumber: mkAccountNumber(963), owner: sender.id, status: 'active', type: 'Savings' } as never })
+    assert.deepEqual((await transferTarget(payload, asUser, { toAccountNumber: own.accountNumber })).own, true)
+    const saved = await payload.create({ collection: 'beneficiaries', overrideAccess: true, depth: 0, data: { owner: sender.id, name: 'Other person', kind: 'manshya', accountNumber: oAcc.accountNumber } as never })
+    assert.equal((await transferTarget(payload, asUser, { beneficiaryId: saved.id })).accountNumber, oAcc.accountNumber)
+    // Someone else's beneficiary, a removed one, or the wrong kind for a payout is never accepted.
+    const theirs = await payload.create({ collection: 'beneficiaries', overrideAccess: true, depth: 0, data: { owner: other.id, name: 'Sender', kind: 'manshya', accountNumber: sAcc.accountNumber } as never })
+    await assert.rejects(transferTarget(payload, asUser, { beneficiaryId: theirs.id }))
+    assert.equal(await savedBeneficiary(payload, asUser, saved.id, ['bank-account', 'mobile-money']), null)
+    await payload.update({ collection: 'beneficiaries', id: saved.id, overrideAccess: true, depth: 0, data: { removedAt: new Date().toISOString() } })
+    await assert.rejects(transferTarget(payload, asUser, { beneficiaryId: saved.id }))
+  })
+}
+
 // Last: it fences the shared connection on purpose, then resets it.
 await check('a rollback that cannot be confirmed fences the database instead of letting work run inside it', async () => {
   const ok = { execute: async (q: unknown) => { if (q === 'BEGIN') return; return } }

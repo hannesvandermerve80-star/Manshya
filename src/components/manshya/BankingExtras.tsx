@@ -5,7 +5,6 @@ import { api, ApiError, Banner, card, Field, PasswordField, primary, secondary, 
 
 export type AccountLite = { accountNumber: string; type: string; nickname: string | null; status: string; balance: number; held?: number; savingsTarget: number | null; targetDate: string | null; lockedUntil?: string | null }
 export type Beneficiary = { id: number; name: string; kind: 'manshya' | 'bank-account' | 'mobile-money'; accountNumber: string | null; holderName: string | null; details: string | null }
-const kindLabel = { manshya: 'Manshya account', 'bank-account': 'Bank account', 'mobile-money': 'Mobile money' }
 const msg = (e: unknown) => e instanceof Error ? e.message : 'Something went wrong. Please try again.'
 const errs = (e: unknown) => e instanceof ApiError ? e.errors : {}
 const accountName = (a: AccountLite) => a.nickname || (a.type === 'Savings' ? 'Savings plan' : `${a.type} account`)
@@ -41,49 +40,6 @@ function SavingsCard({ account, onDone }: { account: AccountLite; onDone: (open?
     <div className="mt-4 flex gap-2"><button type="button" className={secondary} onClick={() => void onDone(account.accountNumber)}>View</button><button type="button" className={secondary} onClick={() => setEdit(!edit)}>{edit ? 'Cancel' : 'Edit goal'}</button></div>
     <LockForm account={account} onDone={onDone} />
     {edit && <form onSubmit={save} noValidate className="mt-4 space-y-3">{error && <Banner tone="error">{error}</Banner>}<Field id={`n-${account.accountNumber}`} label="Name" value={nickname} onChange={setNickname} maxLength={60} /><Field id={`t-${account.accountNumber}`} label="Goal (K)" value={target} onChange={setTarget} inputMode="decimal" /><Field id={`d-${account.accountNumber}`} type="date" label="Target date" value={date} onChange={setDate} /><button className={primary} disabled={busy}>Save</button></form>}</li>
-}
-
-export function Beneficiaries({ onChanged }: { onChanged?: () => void }) {
-  const { data, error, reload } = useLoad<{ beneficiaries: Beneficiary[] }>('beneficiaries')
-  const [editing, setEditing] = useState<Beneficiary | null>(null), [kind, setKind] = useState<Beneficiary['kind']>('manshya'), [name, setName] = useState(''), [value, setValue] = useState(''), [busy, setBusy] = useState(false), [err, setErr] = useState(''), [fe, setFe] = useState<Record<string, string>>({}), [done, setDone] = useState('')
-  function start(b: Beneficiary | null) { setEditing(b); setKind(b?.kind ?? 'manshya'); setName(b?.name ?? ''); setValue(b ? (b.accountNumber ?? b.details ?? '') : ''); setErr(''); setFe({}); setDone('') }
-  async function save(e: FormEvent) {
-    e.preventDefault(); setBusy(true); setErr(''); setFe({}); setDone('')
-    try { await api('beneficiary-save', { id: editing?.id, kind, name, ...(kind === 'manshya' ? { accountNumber: value } : { details: value }) }); setDone('Beneficiary saved.'); start(null); await reload(); onChanged?.() } catch (er) { setErr(msg(er)); setFe(errs(er)) } finally { setBusy(false) }
-  }
-  async function remove(b: Beneficiary) { if (!window.confirm(`Remove ${b.name}?`)) return; try { await api('beneficiary-delete', { id: b.id }); await reload(); onChanged?.() } catch (er) { setErr(msg(er)) } }
-  return <div className="space-y-6">
-    <div className={card}><h2 className="text-2xl font-semibold">Beneficiaries</h2><p className="mt-3 text-sm leading-6 text-[var(--muted)]">Save the people and businesses you pay often. Manshya accounts are paid instantly. Other banks and mobile money numbers are paid out by our staff as a withdrawal request.</p>
-      {error && <div className="mt-4"><Banner tone="error">{error}</Banner></div>}
-      {data && !data.beneficiaries.length && <p className="mt-5 text-sm text-[var(--muted)]">No beneficiaries saved yet.</p>}
-      {!!data?.beneficiaries.length && <ul className="mt-4 divide-y divide-[var(--line)]">{data.beneficiaries.map(b => <li key={b.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div className="min-w-0"><p className="font-medium break-words">{b.name}</p><p className="text-xs text-[var(--muted)]">{kindLabel[b.kind]} · <span className="font-mono">{b.accountNumber ?? b.details}</span>{b.holderName ? ` · ${b.holderName}` : ''}</p></div><div className="flex gap-2"><button className={secondary} onClick={() => start(b)}>Edit</button><button className={secondary} onClick={() => void remove(b)}>Remove</button></div></li>)}</ul>}</div>
-    <form onSubmit={save} noValidate className={`${card} space-y-5`}><h3 className="text-lg font-semibold">{editing ? `Edit ${editing.name}` : 'Add a beneficiary'}</h3>
-      {done && <Banner tone="ok">{done}</Banner>}{err && <Banner tone="error">{err}</Banner>}
-      <div className="grid gap-5 sm:grid-cols-2"><div><label htmlFor="b-kind" className="text-sm font-medium">Pay to</label><select id="b-kind" className="field mt-2" value={kind} onChange={e => { setKind(e.target.value as Beneficiary['kind']); setValue('') }}><option value="manshya">Manshya account</option><option value="bank-account">Account at another bank</option><option value="mobile-money">Mobile money number</option></select></div>
-        <Field id="b-name" label="Name" value={name} onChange={setName} error={fe.name} maxLength={80} /></div>
-      <Field id="b-value" label={kind === 'manshya' ? 'Account number' : kind === 'mobile-money' ? 'Mobile money number' : 'Bank name, account name and account number'} value={value} onChange={v => setValue(kind === 'manshya' ? v.replace(/\D/g, '') : v)} error={fe.accountNumber || fe.details} inputMode={kind === 'manshya' ? 'numeric' : 'text'} maxLength={kind === 'manshya' ? 12 : 200} />
-      <div className="flex gap-3"><button className={primary} disabled={busy || !name || !value}>{busy ? 'Saving…' : editing ? 'Save changes' : 'Add beneficiary'}</button>{editing && <button type="button" className={secondary} onClick={() => start(null)}>Cancel</button>}</div></form></div>
-}
-
-const categories: Record<string, string> = { electricity: 'Electricity', water: 'Water and municipal', internet: 'Internet, airtime and subscriptions', 'school-fees': 'School fees', retail: 'Retail payment', other: 'Other' }
-const suggestions: Record<string, string> = { electricity: 'ZESCO', water: 'Lusaka Water', internet: 'MTN Zambia', 'school-fees': '', retail: '', other: '' }
-const billStatus: Record<string, string> = { pending: 'Waiting for us to pay', paid: 'Paid', rejected: 'Rejected', refunded: 'Refunded' }
-export function Bills({ account, onDone }: { account: AccountLite; onDone: () => Promise<void> }) {
-  const { data, reload } = useLoad<{ payments: { id: number; reference: string; category: string; biller: string; customerReference: string; amount: number; status: string; staffNote: string | null; createdAt: string }[] }>('bills')
-  const [category, setCategory] = useState('electricity'), [biller, setBiller] = useState('ZESCO'), [customerReference, setRef] = useState(''), [amount, setAmount] = useState(''), [password, setPassword] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState(''), [fe, setFe] = useState<Record<string, string>>({}), [done, setDone] = useState('')
-  async function pay(e: FormEvent) {
-    e.preventDefault(); setBusy(true); setError(''); setFe({}); setDone('')
-    try { const r = await api<{ message: string }>('bill-pay', { category, biller, customerReference, amount, password, accountNumber: account.accountNumber }); setDone(r.message); setRef(''); setAmount(''); setPassword(''); await reload(); await onDone() } catch (er) { setError(msg(er)); setFe(errs(er)) } finally { setBusy(false) }
-  }
-  return <div className="space-y-6"><form onSubmit={pay} noValidate className={`${card} space-y-5`}><h2 className="text-2xl font-semibold">Pay a bill</h2>
-    <p className="text-sm leading-6 text-[var(--muted)]">Tell us who to pay. Our team pays the biller and your balance is reduced when the payment is made. If we cannot pay it, nothing is taken.</p>
-    {done && <Banner tone="ok">{done}</Banner>}{error && <Banner tone="error">{error}</Banner>}
-    <div className="grid gap-5 sm:grid-cols-2"><div><label htmlFor="bp-cat" className="text-sm font-medium">Category</label><select id="bp-cat" className="field mt-2" value={category} onChange={e => { setCategory(e.target.value); setBiller(suggestions[e.target.value] ?? '') }}>{Object.entries(categories).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
-      <Field id="bp-biller" label="Who are you paying?" value={biller} onChange={setBiller} error={fe.biller} maxLength={100} /></div>
-    <div className="grid gap-5 sm:grid-cols-2"><Field id="bp-ref" label="Meter, account or student number" value={customerReference} onChange={setRef} error={fe.customerReference} maxLength={80} /><Field id="bp-amount" label="Amount (K)" value={amount} onChange={setAmount} error={fe.amount} inputMode="decimal" /></div>
-    <PasswordField id="bp-password" value={password} onChange={setPassword} error={fe.password} />
-    <button className={primary} disabled={busy || !biller || !customerReference || !amount || !password}>{busy ? 'Sending…' : 'Pay bill'}</button></form>
-    {!!data?.payments.length && <div className={card}><h3 className="text-lg font-semibold">Your bill payments</h3><ul className="mt-3 divide-y divide-[var(--line)]">{data.payments.map(p => <li key={p.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span>{p.reference} · {p.biller} ({p.customerReference}) · {formatMoney(p.amount)} · {when(p.createdAt)}</span><span className="font-medium">{billStatus[p.status] ?? p.status}{p.staffNote ? ` — ${p.staffNote}` : ''}</span></li>)}</ul></div>}</div>
 }
 
 type Card = { network?: string; id: number; reference: string; status: string; last4: string | null; expiry: string | null; onlineEnabled: boolean; internationalEnabled: boolean; contactlessEnabled: boolean; dailyLimit: number | null; deliveryNote: string | null; accountNumber: string | null }
@@ -164,14 +120,18 @@ export function ForgotPassword({ onBack }: { onBack: () => void }) {
 
 type Schedule = { id: number; toAccountNumber: string; amount: number; narrative: string | null; frequency: string; nextRunAt: string; endsAt: string | null; status: string; lastRunAt: string | null; lastResult: string | null; fromAccountNumber: string | null }
 const freq: Record<string, string> = { once: 'One time', weekly: 'Every week', monthly: 'Every month' }
-export function Scheduled({ account }: { account: AccountLite }) {
+export function Scheduled({ account, ownAccounts = [] }: { account: AccountLite; ownAccounts?: { accountNumber: string; type: string; nickname: string | null; status: string }[] }) {
   const { data, error, reload } = useLoad<{ schedules: Schedule[] }>('schedules')
+  // Scheduled payments go to a saved Manshya beneficiary or one of your own accounts, like any transfer.
+  const bens = useLoad<{ beneficiaries: Beneficiary[] }>('beneficiaries')
+  const ownTargets = ownAccounts.filter(a => a.accountNumber !== account.accountNumber && a.status === 'active')
+  const manshyaBens = (bens.data?.beneficiaries ?? []).filter(b => b.kind === 'manshya')
   const [to, setTo] = useState(''), [amount, setAmount] = useState(''), [frequency, setFrequency] = useState('monthly'), [startDate, setStart] = useState(''), [endDate, setEnd] = useState(''), [narrative, setNarr] = useState(''), [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [fe, setFe] = useState<Record<string, string>>({}), [done, setDone] = useState('')
   async function create(e: FormEvent) {
     e.preventDefault(); setBusy(true); setErr(''); setFe({}); setDone('')
     try {
-      const r = await api<{ message: string }>('schedule-create', { fromAccountNumber: account.accountNumber, toAccountNumber: to, amount, frequency, startDate: new Date(startDate).toISOString(), endDate: endDate ? new Date(endDate).toISOString() : '', narrative, password })
+      const r = await api<{ message: string }>('schedule-create', { fromAccountNumber: account.accountNumber, ...(to.startsWith('b:') ? { beneficiaryId: Number(to.slice(2)) } : { toAccountNumber: to.slice(2) }), amount, frequency, startDate: new Date(startDate).toISOString(), endDate: endDate ? new Date(endDate).toISOString() : '', narrative, password })
       setDone(r.message); setTo(''); setAmount(''); setNarr(''); setPassword(''); await reload()
     } catch (er) { setErr(msg(er)); setFe(errs(er)) } finally { setBusy(false) }
   }
@@ -179,7 +139,7 @@ export function Scheduled({ account }: { account: AccountLite }) {
   return <div className="space-y-6"><form onSubmit={create} noValidate className={`${card} space-y-5`}><h2 className="text-2xl font-semibold">Schedule a transfer</h2>
     <p className="text-sm leading-6 text-[var(--muted)]">Send money from {accountName(account)} on a date you choose, once or on repeat. It goes through the same checks and limits as a normal transfer. If it cannot be sent, we tell you and stop after 3 tries.</p>
     {done && <Banner tone="ok">{done}</Banner>}{(err || error) && <Banner tone="error">{err || error}</Banner>}
-    <div className="grid gap-5 sm:grid-cols-2"><Field id="sc-to" label="To account number" value={to} onChange={setTo} error={fe.toAccountNumber} inputMode="numeric" maxLength={14} /><Field id="sc-amount" label="Amount (K)" value={amount} onChange={setAmount} error={fe.amount} inputMode="decimal" /></div>
+    <div className="grid gap-5 sm:grid-cols-2"><div><label htmlFor="sc-to" className="text-sm font-medium">Pay to</label><select id="sc-to" className="field mt-2" value={to} onChange={e => setTo(e.target.value)} aria-invalid={!!fe.toAccountNumber}><option value="">Choose a beneficiary or your account</option>{manshyaBens.length > 0 && <optgroup label="Saved Manshya beneficiaries">{manshyaBens.map(b => <option key={b.id} value={`b:${b.id}`}>{b.name} · {b.accountNumber}</option>)}</optgroup>}{ownTargets.length > 0 && <optgroup label="Your accounts">{ownTargets.map(a => <option key={a.accountNumber} value={`o:${a.accountNumber}`}>{a.nickname || `${a.type} account`} · {a.accountNumber}</option>)}</optgroup>}</select>{fe.toAccountNumber && <p className="mt-1 text-sm text-[var(--danger)]">{fe.toAccountNumber}</p>}{bens.data && !manshyaBens.length && !ownTargets.length && <p className="mt-1 text-xs text-[var(--muted)]">Save a Manshya beneficiary first to schedule payments to them.</p>}</div><Field id="sc-amount" label="Amount (K)" value={amount} onChange={setAmount} error={fe.amount} inputMode="decimal" /></div>
     <div className="grid gap-5 sm:grid-cols-3"><div><label htmlFor="sc-freq" className="text-sm font-medium">How often</label><select id="sc-freq" className="field mt-2" value={frequency} onChange={e => setFrequency(e.target.value)}>{Object.entries(freq).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
       <Field id="sc-start" type="datetime-local" label="First payment" value={startDate} onChange={setStart} error={fe.startDate} /><Field id="sc-end" type="datetime-local" label="Stop after (optional)" value={endDate} onChange={setEnd} error={fe.endDate} /></div>
     <Field id="sc-narr" label="Reference (optional)" value={narrative} onChange={setNarr} maxLength={80} />

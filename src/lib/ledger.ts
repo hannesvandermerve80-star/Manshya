@@ -883,7 +883,7 @@ export async function availableBalance(payload: Payload, req: Partial<PayloadReq
  * Reserve funds. Call only inside a ledger transaction (inLedgerTransaction), so the availability check and the hold
  * are atomic with every posting. Refuses when the account is not active or the funds are not available.
  */
-export async function placeHold(payload: Payload, req: Partial<PayloadRequest>, input: { accountId: number | string; amount: number; sourceReference: string; expiresAt: Date; source?: 'card' | 'withdrawal' | 'bill-payment' }) {
+export async function placeHold(payload: Payload, req: Partial<PayloadRequest>, input: { accountId: number | string; amount: number; sourceReference: string; expiresAt: Date; source?: 'card' | 'withdrawal' | 'bill-payment' | 'cash-send' }) {
   if (!Number.isSafeInteger(input.amount) || input.amount <= 0) throw new APIError('Enter a valid amount.', 400)
   const account = await payload.findByID({ collection: 'accounts', id: input.accountId, req: req as PayloadRequest, depth: 0, overrideAccess: true })
   if (account.status !== 'active') throw new APIError('This account is not active.', 409)

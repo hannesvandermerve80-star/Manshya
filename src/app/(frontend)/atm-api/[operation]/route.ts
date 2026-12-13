@@ -4,7 +4,7 @@ import config from '@payload-config'
 import { randomUUID } from 'node:crypto'
 import type { Atm, Account } from '@/payload-types'
 import { atmHash, atmLimits, newSecret, notesValue, planNotes, safeEqual, startOfLusakaDay } from '@/lib/atm'
-import { cashCodeMatches } from '@/lib/cash-code'
+import { cashCodeMatches, isCashCodeFormat } from '@/lib/cash-code'
 import { heldAmount, isBankingLive, maskName, postAdjustment, postDeposit, postTransfer, postWithdrawal, recordHeartbeat, requireBankingLive, cashAccountOfPosting } from '@/lib/ledger'
 import { formatMoney, isValidAccountNumber, parseKwacha } from '@/lib/money'
 import { rateLimit, readJsonObject } from '@/lib/request-security'
@@ -109,7 +109,8 @@ export async function POST(request: Request, context: { params: Promise<{ operat
       requireBankingLive()
       if (atm.codeLockedUntil && new Date(atm.codeLockedUntil) > new Date()) return bad('Cash codes are paused on this machine. Please use the app or try another ATM.', 429)
       const code = typeof body.code === 'string' ? body.code.replace(/\s/g, '') : ''
-      if (!/^\d{8}$/.test(code)) return bad('Enter the 8-digit cash code.')
+      if (!isCashCodeFormat(code)) return bad('Enter the 10-digit Cash Send code.')
+      const pin = typeof body.pin === 'string' ? body.pin.replace(/\s/g, '') : ''
       const ready = (await payload.find({ collection: 'cash-out-codes', overrideAccess: true, depth: 0, limit: 500, pagination: false, where: { and: [{ status: { equals: 'ready' } }, { expiresAt: { greater_than: new Date().toISOString() } }] } })).docs
       const hit = ready.find(r => r.codeHash && cashCodeMatches(payload, r.reference!, code, r.codeHash))
       if (!hit) {
@@ -125,7 +126,9 @@ export async function POST(request: Request, context: { params: Promise<{ operat
       const reference = ref()
       // The authorised record commits with the debit and the notes (same as a withdrawal), so the payout can always be settled.
       const atmRecord = (posted: { reference: string }, req: unknown) => payload.create({ collection: 'atm-transactions', req: req as PayloadRequest, overrideAccess: true, depth: 0, data: { reference, terminal: atm.id, type: 'cash-code', status: 'authorized', account: accountId, owner: ownerId, amount: hit.amount, notes: toNotes(plan), ledgerReference: posted.reference, note: `Cash code ${hit.reference}` } })
-      try { await collectCashCode(payload, { id: hit.id, code, atm: { location: `ATM ${atm.terminalId}`, cassette: { atmId: atm.id, notes: asNotes(plan), direction: 'remove', atMachine: true }, record: atmRecord } }) }
+      // A Cash Send code needs its withdrawal PIN (checked, and wrong PINs counted, by collectCashCode).
+      if (hit.pinHash && !/^\d{4}$/.test(pin)) return bad('Enter the 4-digit withdrawal PIN the sender gave you.', 400)
+      try { await collectCashCode(payload, { id: hit.id, code, pin, atm: { location: `ATM ${atm.terminalId}`, cassette: { atmId: atm.id, notes: asNotes(plan), direction: 'remove', atMachine: true }, record: atmRecord } }) }
       catch (e) { return bad(e instanceof Error ? e.message : 'We could not use this code.', e instanceof APIError ? e.status : 409) }
       return json({ reference, amount: hit.amount, notes: toNotes(plan) })
     }

@@ -74,7 +74,7 @@ export default async function StaffQueue() {
         <TellerAction base="/staff/queue" operation="adjustment-decision" label="Decide" extra={{ id: String(a.id) }} fields={[{ name: 'decision', label: 'Decision', type: 'select', options: [['approve', 'Approve and post'], ['reject', 'Reject']] }, { name: 'note', label: 'Note', placeholder: 'Required to reject' }]} />
       </div>)}
       <h2 className="mt-10 text-xl font-semibold">Pay out a cash code at the counter</h2>
-      <TellerAction base="/staff/queue" operation="cash-code" label="Submit" fields={[{ name: 'reference', label: 'Code reference' }, { name: 'code', label: 'Code the customer reads out', placeholder: '8 digits' }, { name: 'decision', label: 'Action', type: 'select', options: [['collect', 'Pay out from the vault'], ['cancel', 'Cancel the code']] }]} />
+      <TellerAction base="/staff/queue" operation="cash-code" label="Submit" fields={[{ name: 'reference', label: 'Code reference' }, { name: 'code', label: 'Code the customer reads out', placeholder: '10 digits' }, { name: 'pin', label: 'Withdrawal PIN', placeholder: '4 digits (Cash Send)' }, { name: 'decision', label: 'Action', type: 'select', options: [['collect', 'Pay out from the vault'], ['cancel', 'Cancel the code']] }]} />
     </section>}
 
     <section className="mt-10">
