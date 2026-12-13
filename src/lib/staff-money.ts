@@ -332,7 +332,8 @@ export async function collectCashCode(payload: Payload, input: { id: number | st
     if (new Date(doc.expiresAt).getTime() < Date.now()) throw new APIError('This cash code has expired. The money stays with the sender.', 409)
     const entry = await postWithdrawal(payload, req, { accountId: idOf(doc.account)!, amount: doc.amount, reference: doc.reference!, payout: input.atm ? input.atm.location : 'cash code', cassette: input.atm?.cassette, holdId: doc.hold ? idOf(doc.hold) : null, then: input.atm?.record })
     const done = await payload.update({ collection: 'cash-out-codes', id: doc.id, req: req as PayloadRequest, depth: 0, overrideAccess: true, context: decided, data: { status: 'collected', transaction: entry.id as number, collectedAt: new Date().toISOString() } })
-    await payload.create({ collection: 'notifications', req: req as PayloadRequest, depth: 0, overrideAccess: true, data: { owner: idOf(doc.owner) as number, title: 'Cash Send collected', body: `${formatMoney(doc.amount)} from Cash Send ${doc.reference} was collected${input.atm ? ` at ${input.atm.location}` : ' at a Manshya counter'}.`, kind: 'money' } })
+    // At a counter the cash is handed over now. At an ATM the sender hears once the machine confirms the dispense.
+    if (!input.atm) await payload.create({ collection: 'notifications', req: req as PayloadRequest, depth: 0, overrideAccess: true, data: { owner: idOf(doc.owner) as number, title: 'Cash Send collected', body: `${formatMoney(doc.amount)} from Cash Send ${doc.reference} was collected at a Manshya counter.`, kind: 'money' } })
     return done
   })
 }
@@ -347,4 +348,30 @@ export async function cancelCashCode(payload: Payload, input: { id: number | str
     if (doc.hold) await releaseHold(payload, req, idOf(doc.hold)!)
     return payload.update({ collection: 'cash-out-codes', id: doc.id, req: req as PayloadRequest, depth: 0, overrideAccess: true, context: decided, data: { status: 'cancelled' } })
   })
+}
+
+type AtmPayout = { type?: string | null; ledgerReference?: string | null; amount?: number | null }
+const cashSendOfAtmPayout = (tx: AtmPayout) => (tx.type === 'cash-code' && tx.ledgerReference?.startsWith('WDR-') ? tx.ledgerReference.slice(4) : null)
+
+/** The ATM confirmed it dispensed a Cash Send: tell the sender it was collected. */
+export async function cashSendDispensed(payload: Payload, tx: AtmPayout & { terminalLabel?: string }) {
+  const ref = cashSendOfAtmPayout(tx)
+  if (!ref) return
+  const doc = (await payload.find({ collection: 'cash-out-codes', depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: ref } } })).docs[0]
+  if (doc) await payload.create({ collection: 'notifications', depth: 0, overrideAccess: true, data: { owner: idOf(doc.owner) as number, title: 'Cash Send collected', body: `${formatMoney(doc.amount)} from Cash Send ${ref} was collected at ${tx.terminalLabel ?? 'a Manshya ATM'}.`, kind: 'money' } })
+}
+
+/**
+ * The ATM did not pay out a Cash Send and the money went back to the sender (machine report or staff settlement).
+ * Inside that refund's transaction: the code is recorded as cancelled (not collected) and the sender is told. The code
+ * stays unusable: the money is back in the sender's account and they can send again.
+ */
+export async function cashSendNotPaid(payload: Payload, req: Partial<PayloadRequest>, tx: AtmPayout) {
+  const ref = cashSendOfAtmPayout(tx)
+  if (!ref) return
+  const r = req as PayloadRequest
+  const doc = (await payload.find({ collection: 'cash-out-codes', req: r, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: ref } } })).docs[0]
+  if (!doc || doc.status !== 'collected') return
+  await payload.update({ collection: 'cash-out-codes', id: doc.id, req: r, depth: 0, overrideAccess: true, context: decided, data: { status: 'cancelled' } })
+  await payload.create({ collection: 'notifications', req: r, depth: 0, overrideAccess: true, data: { owner: idOf(doc.owner) as number, title: 'Cash Send not paid out', body: `The ATM did not pay out Cash Send ${ref}. ${formatMoney(doc.amount)} is back in your account.`, kind: 'money' } })
 }

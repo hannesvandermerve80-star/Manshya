@@ -2,7 +2,8 @@ import { APIError, getPayload } from 'payload'
 import config from '@payload-config'
 import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse, type AuthenticationResponseJSON, type RegistrationResponseJSON } from '@simplewebauthn/server'
 import { appAuth } from '@/lib/app-auth'
-import { checkPin, clearLocked, hashPin, isLocked, MAX_PIN_FAILS, pinProblem, setChallenge, setLocked, takeChallenge } from '@/lib/app-lock'
+import { verifyAppPin } from '@/lib/app-pin'
+import { clearLocked, hashPin, isLocked, pinProblem, setChallenge, setLocked, takeChallenge } from '@/lib/app-lock'
 import { pushPublicKey, pushReady } from '@/lib/push'
 import { checkOrigin, rateLimit, readJsonObject } from '@/lib/request-security'
 
@@ -62,15 +63,17 @@ export async function POST(request: Request, { params }: Context) {
     if (operation === 'unlock-pin') {
       const pin = typeof body.pin === 'string' ? body.pin : ''
       if (!u.appPinHash) return json({ error: 'No PIN is set. Sign in with your password.' }, 400)
-      if (/^\d{6}$/.test(pin) && checkPin(pin, u.appPinHash)) { await patch(payload, u.id, { appPinFails: 0 }); await clearLocked(); return json({ ok: true }) }
-      const fails = (u.appPinFails ?? 0) + 1
-      if (fails >= MAX_PIN_FAILS) {
-        // Too many guesses: the PIN is removed and the session ended. Only the password gets back in.
-        await patch(payload, u.id, { appPinHash: null, appPinFails: 0 }); await appAuth.logout()
-        return json({ error: 'Too many wrong PINs. For your safety you have been signed out. Sign in with your password.', signedOut: true }, 401)
+      // One serialised attempt budget for unlocking and for authorising Cash Send (src/lib/app-pin.ts).
+      try {
+        if ((await verifyAppPin(payload, u.id, pin)) === 'ok') { await clearLocked(); return json({ ok: true }) }
+      } catch (e) {
+        if (e instanceof APIError && e.status === 409) return json({ error: 'No PIN is set. Sign in with your password.' }, 400)
+        if (e instanceof APIError) return json({ error: e.message.replace('Your App PIN is not correct.', 'That PIN is not correct.') }, 400)
+        throw e
       }
-      await patch(payload, u.id, { appPinFails: fails })
-      return json({ error: `That PIN is not correct. ${MAX_PIN_FAILS - fails} ${MAX_PIN_FAILS - fails === 1 ? 'try' : 'tries'} left.` }, 400)
+      // Too many guesses: the PIN was removed. The session ends; only the password gets back in.
+      await appAuth.logout()
+      return json({ error: 'Too many wrong PINs. For your safety you have been signed out. Sign in with your password.', signedOut: true }, 401)
     }
 
     // ---- passkeys: the phone's own fingerprint or face check ----

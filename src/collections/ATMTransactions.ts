@@ -2,6 +2,7 @@ import { APIError, type CollectionConfig } from 'payload'
 import { hasRole, hasRoleField, noField } from './banking-access'
 import { notesFromJournal } from '../lib/atm'
 import { cashAccountOfPosting, postAdjustment } from '../lib/ledger'
+import { cashSendNotPaid } from '../lib/staff-money'
 import { addNotification, ownerId } from '../lib/alerts'
 import { formatMoney } from '../lib/money'
 
@@ -32,7 +33,7 @@ export const ATMTransactions: CollectionConfig = {
       const cassette = contra === '1020' ? { atmId: terminal, notes: { 20: plan[20] ?? 0, 50: plan[50] ?? 0, 100: plan[100] ?? 0 }, direction: 'add' as const } : undefined
       await postAdjustment(req.payload, req, { accountId: account, kind: 'reversal', direction: 'credit', contra, cassette, amount: originalDoc.amount, reason: `ATM cash was not paid out (${originalDoc.reference})`, relatedReference: originalDoc.ledgerReference ?? undefined,
         // The settlement commits with the refund; a refund that already committed is completed without a second credit.
-        then: (_refund, r) => req.payload.update({ collection: 'atm-transactions', id: originalDoc.id, req: r as typeof req, depth: 0, overrideAccess: true, context: { atmSettlement: true }, data: { status: 'reversed', resolvedBy: req.user?.id, resolvedAt: new Date().toISOString(), resolutionNote: note } as never }) })
+        then: async (_refund, r) => { await req.payload.update({ collection: 'atm-transactions', id: originalDoc.id, req: r as typeof req, depth: 0, overrideAccess: true, context: { atmSettlement: true }, data: { status: 'reversed', resolvedBy: req.user?.id, resolvedAt: new Date().toISOString(), resolutionNote: note } as never }); await cashSendNotPaid(req.payload, r, originalDoc) } })
       const acc = await req.payload.findByID({ collection: 'accounts', id: account, depth: 0, overrideAccess: true, req })
       await addNotification(req.payload, req, ownerId(acc.owner), 'ATM withdrawal returned', `${formatMoney(originalDoc.amount)} from ATM withdrawal ${originalDoc.reference} has been returned to account ${acc.accountNumber}, because the machine did not pay out the cash.`, 'money')
       data.status = 'reversed'

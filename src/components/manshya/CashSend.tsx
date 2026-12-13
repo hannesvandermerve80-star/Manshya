@@ -50,7 +50,7 @@ export default function CashSend({ accountNumber, onDone }: { accountNumber: str
   async function cancel(s: Send) {
     if (!window.confirm(`Cancel Cash Send ${s.reference}? ${formatMoney(s.amount)} goes back to your available balance.`)) return
     setErr('')
-    try { await api('cashout-cancel', { id: s.id }); if (created?.reference === s.reference) setCreated(null); await reload(); await onDone() } catch (er) { setErr(er instanceof Error ? er.message : 'Could not cancel.') }
+    try { await api('cashout-cancel', { id: s.id }); setCreated(current => (current?.reference === s.reference ? null : current)); await reload(); await onDone() } catch (er) { setErr(er instanceof Error ? er.message : 'Could not cancel.') }
   }
   async function share() {
     if (!created?.code) return
