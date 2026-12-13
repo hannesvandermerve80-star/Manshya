@@ -1,11 +1,11 @@
 import { getPayload, APIError, type Payload, type PayloadRequest } from 'payload'
-import { collectCashCode } from '@/lib/staff-money'
+import { cashSendDispensed, cashSendNotPaid, collectCashCode } from '@/lib/staff-money'
 import config from '@payload-config'
 import { randomUUID } from 'node:crypto'
 import type { Atm, Account } from '@/payload-types'
 import { atmHash, atmLimits, newSecret, notesValue, planNotes, safeEqual, startOfLusakaDay } from '@/lib/atm'
-import { cashCodeMatches } from '@/lib/cash-code'
-import { heldAmount, isBankingLive, maskName, postAdjustment, postDeposit, postTransfer, postWithdrawal, recordHeartbeat, requireBankingLive, cashAccountOfPosting } from '@/lib/ledger'
+import { cashCodeMatches, isCashCodeFormat } from '@/lib/cash-code'
+import { heldAmount, isBankingLive, maskName, postAdjustment, postDeposit, postTransfer, postWithdrawal, recordHeartbeat, requireBankingLive, cashAccountOfPosting, inLedgerTransaction } from '@/lib/ledger'
 import { formatMoney, isValidAccountNumber, parseKwacha } from '@/lib/money'
 import { rateLimit, readJsonObject } from '@/lib/request-security'
 
@@ -72,6 +72,9 @@ function amountFrom(value: unknown) {
   return n
 }
 
+/** A refund refused because the payout was already settled as paid. */
+class SettledAsPaid extends Error {}
+
 export async function POST(request: Request, context: { params: Promise<{ operation: string }> }) {
   try {
     const { operation } = await context.params
@@ -109,7 +112,8 @@ export async function POST(request: Request, context: { params: Promise<{ operat
       requireBankingLive()
       if (atm.codeLockedUntil && new Date(atm.codeLockedUntil) > new Date()) return bad('Cash codes are paused on this machine. Please use the app or try another ATM.', 429)
       const code = typeof body.code === 'string' ? body.code.replace(/\s/g, '') : ''
-      if (!/^\d{8}$/.test(code)) return bad('Enter the 8-digit cash code.')
+      if (!isCashCodeFormat(code)) return bad('Enter the 10-digit Cash Send code.')
+      const pin = typeof body.pin === 'string' ? body.pin.replace(/\s/g, '') : ''
       const ready = (await payload.find({ collection: 'cash-out-codes', overrideAccess: true, depth: 0, limit: 500, pagination: false, where: { and: [{ status: { equals: 'ready' } }, { expiresAt: { greater_than: new Date().toISOString() } }] } })).docs
       const hit = ready.find(r => r.codeHash && cashCodeMatches(payload, r.reference!, code, r.codeHash))
       if (!hit) {
@@ -125,7 +129,9 @@ export async function POST(request: Request, context: { params: Promise<{ operat
       const reference = ref()
       // The authorised record commits with the debit and the notes (same as a withdrawal), so the payout can always be settled.
       const atmRecord = (posted: { reference: string }, req: unknown) => payload.create({ collection: 'atm-transactions', req: req as PayloadRequest, overrideAccess: true, depth: 0, data: { reference, terminal: atm.id, type: 'cash-code', status: 'authorized', account: accountId, owner: ownerId, amount: hit.amount, notes: toNotes(plan), ledgerReference: posted.reference, note: `Cash code ${hit.reference}` } })
-      try { await collectCashCode(payload, { id: hit.id, code, atm: { location: `ATM ${atm.terminalId}`, cassette: { atmId: atm.id, notes: asNotes(plan), direction: 'remove', atMachine: true }, record: atmRecord } }) }
+      // A Cash Send code needs its withdrawal PIN (checked, and wrong PINs counted, by collectCashCode).
+      if (hit.pinHash && !/^\d{4}$/.test(pin)) return bad('Enter the 4-digit withdrawal PIN the sender gave you.', 400)
+      try { await collectCashCode(payload, { id: hit.id, code, pin, atm: { location: `ATM ${atm.terminalId}`, cassette: { atmId: atm.id, notes: asNotes(plan), direction: 'remove', atMachine: true }, record: atmRecord } }) }
       catch (e) { return bad(e instanceof Error ? e.message : 'We could not use this code.', e instanceof APIError ? e.status : 409) }
       return json({ reference, amount: hit.amount, notes: toNotes(plan) })
     }
@@ -136,7 +142,17 @@ export async function POST(request: Request, context: { params: Promise<{ operat
       if (!tx) return bad('Transaction not found.', 404)
       const plan = Object.fromEntries(Object.entries((tx.notes ?? {}) as Record<string, number>).map(([k, v]) => [Number(k), Number(v)]))
       if (body.dispensed === true) {
-        await payload.update({ collection: 'atm-transactions', id: tx.id, overrideAccess: true, depth: 0, data: { status: 'completed', note: tx.note ?? null } })
+        // Decided from a fresh read inside the transaction: a payout that staff (or an earlier report) already settled is
+        // left as it is, and the sender is told only when this report completes it.
+        const completed = await inLedgerTransaction(payload, undefined, async req => {
+          const fresh = await payload.findByID({ collection: 'atm-transactions', id: tx.id, req: req as PayloadRequest, overrideAccess: true, depth: 0 })
+          if (fresh.status !== 'authorized' && fresh.status !== 'unconfirmed') return false
+          await payload.update({ collection: 'atm-transactions', id: tx.id, req: req as PayloadRequest, overrideAccess: true, depth: 0, context: { atmSettlement: true }, data: { status: 'completed', note: fresh.note ?? null } })
+          return true
+        })
+        if (!completed) return bad('This payout was already settled.', 409)
+        // After the completion committed: a notice that cannot be saved never undoes the record of the cash paid out.
+        await cashSendDispensed(payload, { ...tx, terminalLabel: `ATM ${atm.terminalId}` })
         return json({ ok: true })
       }
       // The machine did not pay out: put the money back and return the notes to the cassette count.
@@ -149,10 +165,17 @@ export async function POST(request: Request, context: { params: Promise<{ operat
         // The settlement record ("reversed") commits with the refund. If the refund already committed on an earlier
         // attempt, this only completes the settlement: no second credit, no second note return.
         await postAdjustment(payload, undefined, { accountId, kind: 'reversal', direction: 'credit', contra, cassette, amount: tx.amount!, reason: `ATM ${atm.terminalId} did not pay out cash (${tx.reference})`, relatedReference: tx.ledgerReference ?? undefined,
-          then: (_refund, req) => payload.update({ collection: 'atm-transactions', id: tx.id, req: req as PayloadRequest, overrideAccess: true, depth: 0, data: { status: 'reversed', note: cassette ? 'Machine reported that no cash was paid out. Money returned.' : 'Machine reported that no cash was paid out. Money returned. This payout predates ATM cash on the ledger: count the cassettes to correct the notes.' } }) })
+          then: async (_refund, req) => { const fresh = await payload.findByID({ collection: 'atm-transactions', id: tx.id, req: req as PayloadRequest, overrideAccess: true, depth: 0 }); if (fresh.status === 'completed') throw new SettledAsPaid(); await payload.update({ collection: 'atm-transactions', id: tx.id, req: req as PayloadRequest, overrideAccess: true, depth: 0, data: { status: 'reversed', note: cassette ? 'Machine reported that no cash was paid out. Money returned.' : 'Machine reported that no cash was paid out. Money returned. This payout predates ATM cash on the ledger: count the cassettes to correct the notes.' } }) } })
+        await cashSendNotPaid(payload, tx) // after the refund committed; best effort
         return json({ ok: true, reversed: true })
-      } catch {
-        await payload.update({ collection: 'atm-transactions', id: tx.id, overrideAccess: true, depth: 0, data: { status: 'unconfirmed', note: 'Machine reported a failed payout and the automatic reversal did not post. Staff must reverse it.' } })
+      } catch (error) {
+        // Settled as paid meanwhile: leave it completed, refund nothing.
+        if (error instanceof SettledAsPaid) return bad('This payout was already settled as paid. Nothing was refunded.', 409)
+        // Otherwise flag it for staff, but only while it is still open (decided from a fresh read in one transaction).
+        await inLedgerTransaction(payload, undefined, async req => {
+          const fresh = await payload.findByID({ collection: 'atm-transactions', id: tx.id, req: req as PayloadRequest, overrideAccess: true, depth: 0 })
+          if (fresh.status === 'authorized' || fresh.status === 'unconfirmed') await payload.update({ collection: 'atm-transactions', id: tx.id, req: req as PayloadRequest, overrideAccess: true, depth: 0, context: { atmSettlement: true }, data: { status: 'unconfirmed', note: 'Machine reported a failed payout and the automatic reversal did not post. Staff must reverse it.' } })
+        })
         return bad('We could not return the money automatically. Staff have been alerted.', 409)
       }
     }

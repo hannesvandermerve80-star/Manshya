@@ -1,7 +1,8 @@
 import { APIError, type CollectionConfig } from 'payload'
 import { hasRole, hasRoleField, noField } from './banking-access'
 import { notesFromJournal } from '../lib/atm'
-import { cashAccountOfPosting, postAdjustment } from '../lib/ledger'
+import { cashAccountOfPosting, inLedgerTransaction, postAdjustment } from '../lib/ledger'
+import { cashSendDispensed, cashSendNotPaid } from '../lib/staff-money'
 import { addNotification, ownerId } from '../lib/alerts'
 import { formatMoney } from '../lib/money'
 
@@ -21,7 +22,16 @@ export const ATMTransactions: CollectionConfig = {
       if (decision !== 'cash-paid' && decision !== 'cash-not-paid') throw new APIError('Choose whether the cash was paid out or not.', 400)
       if (note.length < 10) throw new APIError('Write what you checked (for example the cash count or camera) so there is a record.', 400)
       data.resolvedBy = req.user?.id; data.resolvedAt = new Date().toISOString()
-      if (decision === 'cash-paid') { data.status = 'completed'; return data }
+      if (decision === 'cash-paid') {
+        // The completion is decided from a fresh read in one transaction; the sender's Cash Send notice follows it.
+        await inLedgerTransaction(req.payload, undefined, async r => {
+          const fresh = await req.payload.findByID({ collection: 'atm-transactions', id: originalDoc.id, req: r as typeof req, overrideAccess: true, depth: 0 })
+          if (fresh.status !== 'unconfirmed') throw new APIError('This payout was settled meanwhile. Reload it before deciding.', 409)
+          await req.payload.update({ collection: 'atm-transactions', id: originalDoc.id, req: r as typeof req, overrideAccess: true, depth: 0, context: { atmSettlement: true }, data: { status: 'completed', resolvedBy: req.user?.id, resolvedAt: data.resolvedAt, resolutionNote: note } as never })
+        })
+        await cashSendDispensed(req.payload, originalDoc) // after the completion committed; best effort
+        data.status = 'completed'; return data
+      }
       const account = typeof originalDoc.account === 'object' ? originalDoc.account.id : originalDoc.account
       const terminal = typeof originalDoc.terminal === 'object' ? originalDoc.terminal.id : originalDoc.terminal
       if (originalDoc.type === 'deposit' || originalDoc.type === 'transfer') throw new APIError('Only cash payouts can be reversed here.', 409)
@@ -32,9 +42,13 @@ export const ATMTransactions: CollectionConfig = {
       const cassette = contra === '1020' ? { atmId: terminal, notes: { 20: plan[20] ?? 0, 50: plan[50] ?? 0, 100: plan[100] ?? 0 }, direction: 'add' as const } : undefined
       await postAdjustment(req.payload, req, { accountId: account, kind: 'reversal', direction: 'credit', contra, cassette, amount: originalDoc.amount, reason: `ATM cash was not paid out (${originalDoc.reference})`, relatedReference: originalDoc.ledgerReference ?? undefined,
         // The settlement commits with the refund; a refund that already committed is completed without a second credit.
-        then: (_refund, r) => req.payload.update({ collection: 'atm-transactions', id: originalDoc.id, req: r as typeof req, depth: 0, overrideAccess: true, context: { atmSettlement: true }, data: { status: 'reversed', resolvedBy: req.user?.id, resolvedAt: new Date().toISOString(), resolutionNote: note } as never }) })
-      const acc = await req.payload.findByID({ collection: 'accounts', id: account, depth: 0, overrideAccess: true, req })
-      await addNotification(req.payload, req, ownerId(acc.owner), 'ATM withdrawal returned', `${formatMoney(originalDoc.amount)} from ATM withdrawal ${originalDoc.reference} has been returned to account ${acc.accountNumber}, because the machine did not pay out the cash.`, 'money')
+        then: async (_refund, r) => { const fresh = await req.payload.findByID({ collection: 'atm-transactions', id: originalDoc.id, req: r as typeof req, overrideAccess: true, depth: 0 }); if (fresh.status !== 'unconfirmed') throw new APIError('This payout was settled meanwhile. Reload it before deciding.', 409); await req.payload.update({ collection: 'atm-transactions', id: originalDoc.id, req: r as typeof req, depth: 0, overrideAccess: true, context: { atmSettlement: true }, data: { status: 'reversed', resolvedBy: req.user?.id, resolvedAt: new Date().toISOString(), resolutionNote: note } as never }) } })
+      // The refund and the settlement have committed: what follows is best effort and never undoes them.
+      await cashSendNotPaid(req.payload, originalDoc)
+      try {
+        const acc = await req.payload.findByID({ collection: 'accounts', id: account, depth: 0, overrideAccess: true })
+        await addNotification(req.payload, undefined, ownerId(acc.owner), 'ATM withdrawal returned', `${formatMoney(originalDoc.amount)} from ATM withdrawal ${originalDoc.reference} has been returned to account ${acc.accountNumber}, because the machine did not pay out the cash.`, 'money')
+      } catch (error) { req.payload.logger.warn(`[atm] return notice for ${originalDoc.reference} not saved: ${error instanceof Error ? error.message : 'unknown error'}`) }
       data.status = 'reversed'
       return data
     }],

@@ -1,7 +1,8 @@
 import 'server-only'
-import { cancelCashCode } from './staff-money'
+import { cancelCashCode, createCashSend, cashSendShown } from './staff-money'
 import { createHmac, randomUUID } from 'node:crypto'
-import { CASH_CODE_HOURS, cashOutLimitNgwee, hashCashCode, newCashCode } from './cash-code'
+import { cashOutLimitNgwee, cashSendHours, withdrawalPinProblem } from './cash-code'
+import { rateLimitSubject } from './rate-limit'
 import { cardNetworks, cardProgramme } from './card-processor'
 import { atmHash } from './atm'
 import { APIError, type Payload } from 'payload'
@@ -12,9 +13,12 @@ import { addNotification, emailAlert } from './alerts'
 import { checkOtp, otpRequired, sendOtp, verifyOtp } from './otp'
 import { createHeldRequest, generateAccountNumber, heldAmountFor, isBankingLive, limits, loanOutstanding, postLoanRepayment, raiseFlag, requireBankingLive, riskLimits } from './ledger'
 import { formatMoney, isValidAccountNumber, maskName, parseKwacha } from './money'
+import { checkBankDetails } from './banks'
+import { payoutInstruction, replaceBeneficiary, retireBeneficiary, savedBeneficiary, transferTarget, createSchedule } from './beneficiaries'
+import { verifyAppPin } from './app-pin'
+export { payoutInstruction, savedBeneficiary, transferTarget }
 import { COMMITMENT_PHRASE, COMMITMENT_TERMS_VERSION, commitmentFeeNgwee } from './commitment'
-import { billCategories } from '../collections/BillPayments'
-import { outflowRefusal } from './compliance'
+import { paymentCategories } from '../collections/BillPayments'
 
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'private, no-store' } })
 const text = (value: unknown, max: number) => (typeof value === 'string' ? value.trim().slice(0, max) : '')
@@ -25,6 +29,15 @@ async function confirm(user: User, body: Record<string, unknown>) {
   if (!password || password.length > 128) throw new APIError('Enter your password to confirm.', 400)
   try { await appAuth.confirmPassword(user.email, password) } catch { throw new APIError('Your password could not be verified.', 401) }
 }
+/** Authorise a transaction with the App PIN; at the wrong-PIN limit the PIN is removed and the customer signed out. */
+async function confirmAppPin(payload: Payload, user: User, pin: unknown) {
+  if ((await verifyAppPin(payload, user.id, pin)) === 'locked') {
+    // Every session already ended with the PIN removal; this only clears this browser's cookie.
+    await appAuth.logout().catch(() => {})
+    throw new APIError('Too many wrong App PINs. Your App PIN was removed and you were signed out. Sign in with your password and set a new App PIN.', 401)
+  }
+}
+
 async function activeAccounts(payload: Payload, user: User) {
   return (await payload.find({ collection: 'accounts', overrideAccess: false, user, depth: 0, limit: 20, sort: 'createdAt', where: { and: [{ owner: { equals: user.id } }, { status: { equals: 'active' } }] } })).docs
 }
@@ -37,13 +50,13 @@ export async function spendingAccount(payload: Payload, user: User, accountNumbe
 }
 
 export const readOperations = ['beneficiaries', 'cards', 'notifications', 'bills', 'schedules', 'loans', 'profile-info', 'confirmation-letter', 'cashouts']
-export const postOperations = ['reset-request', 'reset-confirm', 'open-savings', 'savings-update', 'savings-lock', 'beneficiary-save', 'beneficiary-delete', 'bill-pay', 'loan-apply', 'schedule-create', 'schedule-cancel', 'card-request', 'card-action', 'notifications-read', 'prefs-save', 'address-save', 'contact-change-send', 'contact-change-verify', 'commitment-accept', 'cashout-request', 'atm-lookup', 'atm-approve', 'cashout-cancel', 'loan-repay', 'proof-of-payment', 'account-open']
+export const postOperations = ['reset-request', 'reset-confirm', 'open-savings', 'savings-update', 'savings-lock', 'beneficiary-save', 'beneficiary-delete', 'bill-pay', 'loan-apply', 'schedule-create', 'schedule-cancel', 'card-request', 'card-action', 'notifications-read', 'prefs-save', 'address-save', 'contact-change-send', 'contact-change-verify', 'commitment-accept', 'cash-send', 'atm-lookup', 'atm-approve', 'cashout-cancel', 'loan-repay', 'proof-of-payment', 'account-open']
 
 export async function handleRead(operation: string, payload: Payload, user: User) {
   const own = { owner: { equals: user.id } }
   if (operation === 'beneficiaries') {
     const rows = await payload.find({ collection: 'beneficiaries', overrideAccess: false, user, depth: 0, limit: 100, sort: 'name', where: { and: [own, { removedAt: { exists: false } }] } })
-    return json({ beneficiaries: rows.docs.map(b => ({ id: b.id, name: b.name, kind: b.kind, accountNumber: b.accountNumber ?? null, holderName: b.holderName ?? null, details: b.details ?? null })) })
+    return json({ beneficiaries: rows.docs.map(b => ({ id: b.id, name: b.name, nickname: b.nickname ?? null, kind: b.kind, accountNumber: b.accountNumber ?? null, holderName: b.holderName ?? null, details: b.details ?? null, country: b.country ?? null, bankCode: b.bankCode ?? null, bankName: b.bankName ?? null, bankAccountNumber: b.bankAccountNumber ?? null, createdAt: b.createdAt })) })
   }
   if (operation === 'loans') {
     const rows = await payload.find({ collection: 'loan-applications', overrideAccess: false, user, depth: 0, limit: 20, sort: '-createdAt', where: own })
@@ -64,7 +77,8 @@ export async function handleRead(operation: string, payload: Payload, user: User
   }
   if (operation === 'cashouts') {
     const rows = await payload.find({ collection: 'cash-out-codes', overrideAccess: false, user, depth: 0, limit: 20, sort: '-createdAt', where: own })
-    return json({ limit: cashOutLimitNgwee(), hours: CASH_CODE_HOURS, codes: rows.docs.map(r => ({ id: r.id, reference: r.reference, amount: r.amount, status: r.status === 'ready' && new Date(r.expiresAt).getTime() < Date.now() ? 'expired' : r.status, expiresAt: r.expiresAt, createdAt: r.createdAt, collectedAt: r.collectedAt ?? null })) })
+    const shown = await cashSendShown(payload, rows.docs)
+    return json({ limit: cashOutLimitNgwee(), hours: cashSendHours(), codes: rows.docs.map((r, i) => ({ id: r.id, reference: r.reference, amount: r.amount, status: shown[i], expiresAt: r.expiresAt, createdAt: r.createdAt, collectedAt: r.collectedAt ?? null })) })
   }
   if (operation === 'confirmation-letter') {
     const issuedAt = new Date().toISOString()
@@ -199,40 +213,62 @@ export async function handlePost(operation: string, request: Request, payload: P
 
   if (operation === 'beneficiary-delete') {
     const id = Number(body.id)
-    const row = Number.isInteger(id) ? (await payload.find({ collection: 'beneficiaries', overrideAccess: false, user, depth: 0, limit: 1, where: { and: [owner, { id: { equals: id } }] } })).docs[0] : null
+    const row = Number.isInteger(id) ? (await payload.find({ collection: 'beneficiaries', overrideAccess: false, user, depth: 0, limit: 1, where: { and: [owner, { id: { equals: id } }, { removedAt: { exists: false } }] } })).docs[0] : null
     if (!row) return json({ error: 'Beneficiary not found.' }, 404)
-    await payload.update({ collection: 'beneficiaries', id: row.id, overrideAccess: true, depth: 0, data: { removedAt: new Date().toISOString() } })
-    return json({ ok: true })
+    // Removing a payee is a security change: it needs the password, like adding or editing one.
+    await confirm(user, body)
+    // Removing someone also cancels the scheduled payments to them (in the same transaction).
+    const cancelled = await retireBeneficiary(payload, user.id, row)
+    if (cancelled === null) return json({ error: 'Beneficiary not found.' }, 404)
+    await addNotification(payload, undefined, user.id, 'Beneficiary removed', `${row.name} was removed from your beneficiaries${cancelled ? ` and ${cancelled} scheduled payment${cancelled === 1 ? '' : 's'} to them ${cancelled === 1 ? 'was' : 'were'} cancelled` : ''}. If this was not you, call +260 955 548 500.`, 'security')
+    return json({ ok: true, cancelledSchedules: cancelled })
   }
   if (operation === 'beneficiary-save') {
-    const kind = body.kind, name = text(body.name, 80)
-    if (!['manshya', 'bank-account', 'mobile-money'].includes(String(kind))) return json({ error: 'Choose the kind of beneficiary.' }, 400)
-    if (name.length < 2) return json({ error: 'Enter a name for this beneficiary.', errors: { name: 'Required.' } }, 400)
-    const data: Record<string, unknown> = { owner: user.id, name, kind }
+    const kind = String(body.kind ?? ''), name = text(body.name, 80), nickname = text(body.nickname, 40)
+    if (!['manshya', 'bank-account', 'mobile-money'].includes(kind)) return json({ error: 'Choose the kind of beneficiary.' }, 400)
+    const errors: Record<string, string> = {}
+    if (name.length < 2) errors.name = 'Enter the beneficiary\'s full name.'
+    const data: Record<string, unknown> = { owner: user.id, name, kind, nickname: nickname || null }
     if (kind === 'manshya') {
       const number = text(body.accountNumber, 20).replace(/\s/g, '')
-      if (!isValidAccountNumber(number)) return json({ error: 'Check the account number. It does not look right.', errors: { accountNumber: 'Invalid account number.' } }, 400)
-      const account = (await payload.find({ collection: 'accounts', overrideAccess: true, depth: 1, limit: 1, where: { and: [{ accountNumber: { equals: number } }, { status: { equals: 'active' } }] } })).docs[0]
-      if (!account) return json({ error: 'No active Manshya account matches that number.', errors: { accountNumber: 'Not found.' } }, 404)
-      data.accountNumber = number; data.holderName = maskName(typeof account.owner === 'object' ? account.owner.name : null)
+      if (!isValidAccountNumber(number)) errors.accountNumber = 'Check the account number. It does not look right.'
+      else {
+        const account = (await payload.find({ collection: 'accounts', overrideAccess: true, depth: 1, limit: 1, where: { and: [{ accountNumber: { equals: number } }, { status: { equals: 'active' } }] } })).docs[0]
+        if (!account) errors.accountNumber = 'No active Manshya account matches that number.'
+        else if ((typeof account.owner === 'object' ? account.owner.id : account.owner) === user.id) errors.accountNumber = 'That is your own account. Move money between your accounts without saving a beneficiary.'
+        else { data.accountNumber = number; data.holderName = maskName(typeof account.owner === 'object' ? account.owner.name : null) }
+      }
+    } else if (kind === 'bank-account') {
+      const checked = checkBankDetails({ country: body.country, bankCode: body.bankCode, accountNumber: body.bankAccountNumber })
+      if (!checked.ok) Object.assign(errors, checked.errors.accountNumber ? { ...checked.errors, bankAccountNumber: checked.errors.accountNumber } : checked.errors)
+      else Object.assign(data, { country: checked.country, bankCode: checked.bank.code, bankName: checked.bank.name, bankAccountNumber: checked.accountNumber, details: null })
     } else {
-      const details = text(body.details, 200)
-      if (details.length < 6) return json({ error: 'Enter the bank account or mobile money number.', errors: { details: 'At least 6 characters.' } }, 400)
-      data.details = details
+      const phone = text(body.details, 20).replace(/[ ()-]/g, '')
+      if (!ZM_PHONE.test(phone)) errors.details = 'Enter a Zambian mobile money number, for example +260971234567.'
+      else data.details = phone
     }
+    if (Object.keys(errors).length) return json({ error: 'Check the highlighted fields.', errors }, 400)
+    // Adding or changing a payee is a security change: it needs the password.
+    await confirm(user, body)
+    const sameRecipient = (a: Record<string, unknown>, b: Record<string, unknown>) => a.kind === b.kind && (a.accountNumber ?? null) === (b.accountNumber ?? null) && (a.bankCode ?? null) === (b.bankCode ?? null) && (a.bankAccountNumber ?? null) === (b.bankAccountNumber ?? null) && (a.details ?? null) === (b.details ?? null)
     const id = Number(body.id)
     if (Number.isInteger(id) && id > 0) {
-      const existing = (await payload.find({ collection: 'beneficiaries', overrideAccess: false, user, depth: 0, limit: 1, where: { and: [owner, { id: { equals: id } }] } })).docs[0]
+      const existing = (await payload.find({ collection: 'beneficiaries', overrideAccess: false, user, depth: 0, limit: 1, where: { and: [owner, { id: { equals: id } }, { removedAt: { exists: false } }] } })).docs[0]
       if (!existing) return json({ error: 'Beneficiary not found.' }, 404)
-      if (kind === 'manshya' && existing.accountNumber !== data.accountNumber) {
-        // A different account is a new recipient: it starts its own cooling-off period.
-        await payload.update({ collection: 'beneficiaries', id, overrideAccess: true, depth: 0, data: { removedAt: new Date().toISOString() } })
-        await payload.create({ collection: 'beneficiaries', overrideAccess: true, depth: 0, data: data as never })
-      } else await payload.update({ collection: 'beneficiaries', id, overrideAccess: true, depth: 0, data })
+      if (!sameRecipient(existing as unknown as Record<string, unknown>, data)) {
+        // Different account details are a new recipient: the old entry is retired and the new one starts its own
+        // cooling-off period, so an edit can never redirect payments to an account that was not checked.
+        const replaced = await replaceBeneficiary(payload, id, data)
+        if (replaced.cancelledSchedules) await addNotification(payload, undefined, user.id, 'Scheduled payments cancelled', `${replaced.cancelledSchedules} scheduled payment${replaced.cancelledSchedules === 1 ? '' : 's'} to ${existing.name}'s previous account ${replaced.cancelledSchedules === 1 ? 'was' : 'were'} cancelled because the account details changed. Schedule them again if you still want them.`, 'security')
+      } else await payload.update({ collection: 'beneficiaries', id, overrideAccess: true, depth: 0, data: { name, nickname: nickname || null } })
+      await addNotification(payload, undefined, user.id, 'Beneficiary changed', `${name} was updated in your beneficiaries. If this was not you, call +260 955 548 500.`, 'security')
     } else {
-      const count = await payload.count({ collection: 'beneficiaries', overrideAccess: true, where: { and: [owner, { removedAt: { exists: false } }] } })
+      const count = await payload.count({ collection: 'beneficiaries', overrideAccess: false, user, where: { and: [owner, { removedAt: { exists: false } }] } })
       if (count.totalDocs >= 50) return json({ error: 'You can save up to 50 beneficiaries. Remove one first.' }, 409)
+      const saved = await payload.find({ collection: 'beneficiaries', overrideAccess: false, user, depth: 0, limit: 100, pagination: false, where: { and: [owner, { removedAt: { exists: false } }, { kind: { equals: kind } }] } })
+      if (saved.docs.some(b => sameRecipient(b as unknown as Record<string, unknown>, data))) return json({ error: 'This beneficiary is already saved.' }, 409)
       await payload.create({ collection: 'beneficiaries', overrideAccess: true, depth: 0, data: data as never })
+      await addNotification(payload, undefined, user.id, 'Beneficiary added', `${name} was added to your beneficiaries. If this was not you, call +260 955 548 500.`, 'security')
     }
     return json({ ok: true })
   }
@@ -278,7 +314,7 @@ export async function handlePost(operation: string, request: Request, payload: P
     const category = text(body.category, 30), biller = text(body.biller, 100), customerReference = text(body.customerReference, 80)
     const amount = parseKwacha(body.amount)
     const errors: Record<string, string> = {}
-    if (!(billCategories as readonly string[]).includes(category)) errors.category = 'Choose a category.'
+    if (!(paymentCategories as readonly string[]).includes(category)) errors.category = 'Choose a payment category.'
     if (biller.length < 2) errors.biller = 'Enter who you are paying.'
     if (customerReference.length < 2) errors.customerReference = 'Enter the meter, account or student number.'
     if (!amount) errors.amount = 'Enter a valid amount.'
@@ -363,10 +399,12 @@ export async function handlePost(operation: string, request: Request, payload: P
   }
   if (operation === 'schedule-create') {
     requireBankingLive()
-    const to = text(body.toAccountNumber, 20).replace(/\s/g, ''), amount = parseKwacha(body.amount), frequency = String(body.frequency)
+    const amount = parseKwacha(body.amount), frequency = String(body.frequency)
+    // Scheduled payments follow the same rule as transfers: a saved beneficiary, or one of your own accounts.
+    const target = await transferTarget(payload, user, { beneficiaryId: body.beneficiaryId, toAccountNumber: body.toAccountNumber })
+    const to = target.accountNumber
     const start = new Date(String(body.startDate)), end = body.endDate ? new Date(String(body.endDate)) : null
     const errors: Record<string, string> = {}
-    if (!isValidAccountNumber(to)) errors.toAccountNumber = 'Check the account number.'
     if (!amount || amount < 100) errors.amount = 'Enter a valid amount.'
     if (!['once', 'weekly', 'monthly'].includes(frequency)) errors.frequency = 'Choose how often.'
     if (Number.isNaN(start.getTime()) || start.getTime() < Date.now() - 60_000 || start.getTime() > Date.now() + 366 * 86_400_000) errors.startDate = 'Choose a date and time within the next year.'
@@ -375,12 +413,8 @@ export async function handlePost(operation: string, request: Request, payload: P
     await confirm(user, body)
     const account = await spendingAccount(payload, user, body.fromAccountNumber)
     if (to === account.accountNumber) return json({ error: 'You cannot send money to the same account.' }, 400)
-    const target = (await payload.find({ collection: 'accounts', overrideAccess: true, depth: 0, limit: 1, where: { and: [{ accountNumber: { equals: to } }, { status: { equals: 'active' } }] } })).docs[0]
-    if (!target) return json({ error: 'No active Manshya account matches that number.', errors: { toAccountNumber: 'Not found.' } }, 404)
-    if (account.type === 'Savings' && (typeof target.owner === 'object' ? target.owner.id : target.owner) !== user.id) return json({ error: 'Savings can only be moved to your own accounts.' }, 409)
-    const active = await payload.count({ collection: 'scheduled-transfers', overrideAccess: true, where: { and: [owner, { status: { equals: 'active' } }] } })
-    if (active.totalDocs >= 20) return json({ error: 'You can have up to 20 active scheduled transfers. Cancel one first.' }, 409)
-    await payload.create({ collection: 'scheduled-transfers', overrideAccess: true, depth: 0, data: { owner: user.id, account: account.id, toAccountNumber: to, amount: amount!, narrative: text(body.narrative, 80), frequency: frequency as 'once', nextRunAt: start.toISOString(), endsAt: end?.toISOString(), status: 'active' } })
+    if (account.type === 'Savings' && !target.own) return json({ error: 'Savings can only be moved to your own accounts.' }, 409)
+    await createSchedule(payload, { owner: user.id, account: account.id, toAccountNumber: to, amount: amount!, narrative: text(body.narrative, 80), frequency: frequency as 'once', nextRunAt: start.toISOString(), endsAt: end?.toISOString() }, target.beneficiary?.id)
     return json({ ok: true, message: 'Scheduled. We will send it automatically and tell you here and by email if it cannot be sent.' })
   }
   if (operation === 'schedule-cancel') {
@@ -408,26 +442,27 @@ export async function handlePost(operation: string, request: Request, payload: P
     await addNotification(payload, undefined, user.id, 'ATM session approved', `You approved a session on ${atm.displayName} (${atm.terminalId}) for account ${account.accountNumber}. If this was not you, block your account and call +260 955 548 500.`, 'security')
     return json({ ok: true, message: `Approved. Continue on ${atm.displayName}.`, terminal: where })
   }
-  if (operation === 'cashout-request') {
+  if (operation === 'cash-send') {
     requireBankingLive()
+    rateLimitSubject(`user:${user.id}`, 'cash-send', 10)
     const amount = parseKwacha(body.amount)
-    if (!amount || amount < 1000) return json({ error: 'Enter an amount of at least K 10.', errors: { amount: 'Enter at least K 10.' } }, 400)
-    if (amount > cashOutLimitNgwee()) return json({ error: `The most you can take out in one cash code is ${formatMoney(cashOutLimitNgwee())}.`, errors: { amount: 'Above the cash-out limit.' } }, 400)
-    await confirm(user, body)
+    const errors: Record<string, string> = {}
+    if (!amount || amount < 1000) errors.amount = 'Enter an amount of at least K 10.'
+    else if (amount > cashOutLimitNgwee()) errors.amount = `The most you can send in one Cash Send is ${formatMoney(cashOutLimitNgwee())}.`
+    const pinProblem = withdrawalPinProblem(body.withdrawalPin)
+    if (pinProblem) errors.withdrawalPin = pinProblem
+    if (typeof body.appPin !== 'string' || !/^\d{6}$/.test(body.appPin)) errors.appPin = 'Enter your 6-digit App PIN.'
+    if (Object.keys(errors).length) return json({ error: 'Check the highlighted fields.', errors }, 400)
     const account = await spendingAccount(payload, user, body.accountNumber)
-    if (account.type === 'Savings') return json({ error: 'Cash codes use your everyday account. Move money out of savings first.' }, 409)
-    // Funds reserved for pending payments cannot back a cash code: the code must be payable when presented.
-    if (amount > (account.balance ?? 0) - await heldAmountFor(payload, user, account.id)) return json({ error: 'Insufficient funds.', errors: { amount: 'More than your available balance.' } }, 409)
-    const refusal = await outflowRefusal(payload, undefined, user.id, amount)
-    if (refusal) return json({ error: refusal.message, errors: { amount: refusal.message } }, 403)
-    const now = new Date().toISOString()
-    const open = await payload.count({ collection: 'cash-out-codes', overrideAccess: true, where: { and: [{ account: { equals: account.id } }, { status: { equals: 'ready' } }, { expiresAt: { greater_than: now } }] } })
-    if (open.totalDocs >= 2) return json({ error: 'You already have 2 cash codes waiting. Use or cancel one first.' }, 409)
-    const reference = `CASH-${randomUUID().slice(0, 8).toUpperCase()}`, code = newCashCode()
-    await payload.create({ collection: 'cash-out-codes', overrideAccess: true, depth: 0, data: { reference, account: account.id, owner: user.id, amount, codeHash: hashCashCode(payload, reference, code), expiresAt: new Date(Date.now() + CASH_CODE_HOURS * 3600_000).toISOString(), status: 'ready', channel: 'counter' } })
-    await addNotification(payload, undefined, user.id, 'Cash code created', `Cash code ${reference} for ${formatMoney(amount)} is ready. It expires in ${CASH_CODE_HOURS} hours. Keep the code private.`, 'security')
-    if (amount >= riskLimits().largeAmount) await raiseFlag(payload, {}, account.id, 'large-withdrawal', `${formatMoney(amount)} cash code created (${reference})`, reference)
-    return json({ ok: true, reference, code, amount, expiresHours: CASH_CODE_HOURS, message: `Your cash code is ${code}. It is shown only once.` })
+    if (account.type === 'Savings') return json({ error: 'Cash Send uses your everyday account. Move money out of savings first.' }, 409)
+    // The App PIN authorises the transaction (wrong PINs count toward the same limit as unlocking the app).
+    await confirmAppPin(payload, user, body.appPin)
+    // Limits and compliance are checked inside createCashSend, after a repeated request is recognised, so a retry
+    // returns the first send instead of being counted again.
+    const result = await createCashSend(payload, { ownerId: user.id, accountId: account.id, amount: amount!, pin: body.withdrawalPin as string, requestKey: typeof body.requestKey === 'string' ? body.requestKey : '' })
+    if (result.repeated) return json({ ok: true, repeated: true, reference: result.reference, amount: result.amount, expiresAt: result.expiresAt, message: `Cash Send ${result.reference} was already created. Its code was shown once; if you did not keep it, cancel it and send again.` })
+    await addNotification(payload, undefined, user.id, 'Cash Send created', `Cash Send ${result.reference} for ${formatMoney(result.amount)} is reserved from account ${account.accountNumber}. It can be collected until ${new Date(result.expiresAt).toLocaleString('en-GB', { timeZone: 'Africa/Lusaka', dateStyle: 'medium', timeStyle: 'short' })}. Share the code and PIN only with the person collecting it.`, 'money')
+    return json({ ok: true, repeated: false, reference: result.reference, code: result.code, amount: result.amount, expiresAt: result.expiresAt, message: `Cash Send ${result.reference} is ready.` })
   }
   if (operation === 'cashout-cancel') {
     const row = (await payload.find({ collection: 'cash-out-codes', overrideAccess: false, user, depth: 0, limit: 1, where: { and: [owner, { id: { equals: Number(body.id) } }] } })).docs[0]

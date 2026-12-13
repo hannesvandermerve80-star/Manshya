@@ -1,5 +1,5 @@
 import 'server-only'
-import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
+import { createHmac, timingSafeEqual } from 'node:crypto'
 import { cookies } from 'next/headers'
 import { getPayload } from 'payload'
 import config from '@payload-config'
@@ -10,7 +10,7 @@ import config from '@payload-config'
  * The lock is a cookie signed by the server: while it is present, the server treats this device as signed out of everything.
  */
 const LOCK_COOKIE = 'app-lock', CHALLENGE_COOKIE = 'app-wa'
-export const MAX_PIN_FAILS = 5
+export { MAX_APP_PIN_FAILS as MAX_PIN_FAILS } from './app-pin' // one limit for unlocking and for authorising transactions
 
 const secret = async () => (await getPayload({ config })).secret
 const mac = async (value: string) => createHmac('sha256', await secret()).update(value).digest('base64url')
@@ -19,17 +19,8 @@ const cookieOptions = (maxAge: number) => {
   return { httpOnly: true, secure, sameSite: process.env.FIGMA_PUBLIC_URL && secure ? ('none' as const) : ('lax' as const), path: '/', maxAge }
 }
 
-export function hashPin(pin: string) {
-  const salt = randomBytes(16)
-  return `${salt.toString('hex')}:${scryptSync(pin, salt, 32).toString('hex')}`
-}
-export function checkPin(pin: string, stored: string | null | undefined) {
-  if (!stored) return false
-  const [salt, hash] = stored.split(':')
-  if (!salt || !hash) return false
-  const a = scryptSync(pin, Buffer.from(salt, 'hex'), 32), b = Buffer.from(hash, 'hex')
-  return a.length === b.length && timingSafeEqual(a, b)
-}
+export { checkPin, hashPin } from './pin-hash'
+
 /** Six digits, and not an obvious one (000000, 123456, 654321, 121212...). */
 export function pinProblem(pin: unknown): string | null {
   if (typeof pin !== 'string' || !/^\d{6}$/.test(pin)) return 'Your PIN must be exactly 6 digits.'

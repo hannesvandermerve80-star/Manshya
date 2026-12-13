@@ -88,7 +88,7 @@ function Keypad({ value, onChange, max, allowZero = true }: { value: string; onC
 export default function AtmKiosk() {
   const [key, setKey] = useState(''), [cfg, setCfg] = useState<Cfg | null>(null), [screen, setScreen] = useState<Screen>('booting'), [large, setLarge] = useState(false), [contrast, setContrast] = useState(false), [showBal, setShowBal] = useState(true)
   const [session, setSession] = useState<Session | null>(null), [bal, setBal] = useState<number | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false)
-  const [qr, setQr] = useState<{ code: string; img: string } | null>(null), [typed, setTyped] = useState(''), [amount, setAmount] = useState(''), [to, setTo] = useState(''), [toName, setToName] = useState('')
+  const [qr, setQr] = useState<{ code: string; img: string } | null>(null), [typed, setTyped] = useState(''), [codePin, setCodePin] = useState(''), [askPin, setAskPin] = useState(false), [amount, setAmount] = useState(''), [to, setTo] = useState(''), [toName, setToName] = useState('')
   const [notes, setNotes] = useState<Notes | null>(null), [payRef, setPayRef] = useState(''), [receipt, setReceipt] = useState<Receipt | null>(null), [entries, setEntries] = useState<{ date: string; text: string; direction: string; amount: number }[]>([])
   const [dep, setDep] = useState<Notes>({ '20': 0, '50': 0, '100': 0 }), [idle, setIdle] = useState(0), [tKey, setTKey] = useState(() => crypto.randomUUID()), [pairKey, setPairKey] = useState('')
   const last = useRef(Date.now()), device = useRef(getDevice())
@@ -154,8 +154,14 @@ export default function AtmKiosk() {
   async function payOut(reference: string, n: Record<string, number>, title: string, rows: [string, string][], total: number) {
     setScreen('working'); const notesOut: Notes = { '20': n['20'] ?? 0, '50': n['50'] ?? 0, '100': n['100'] ?? 0 }; setNotes(notesOut)
     let ok = false; try { ok = await device.current.dispense(notesOut) } catch { ok = false }
-    try { await call(key, 'withdraw-result', { reference, dispensed: ok }) } catch { /* flagged for staff */ }
-    if (!ok) { setError('We could not pay out your cash. Any money taken from your account has been returned.'); setScreen(session ? 'menu' : 'welcome'); return }
+    // Report the outcome, retrying a short while. A payout the bank never hears about is flagged for staff to settle.
+    // The customer is told the money is back only when the bank confirms the refund (reversed: true).
+    let refunded = false
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try { const r = await call<{ reversed?: boolean }>(key, 'withdraw-result', { reference, dispensed: ok }); refunded = r.reversed === true; break }
+      catch (e) { if (e instanceof CallError && e.status < 500) break; await new Promise(r => setTimeout(r, 1500 * (attempt + 1))) }
+    }
+    if (!ok) { setError(refunded ? 'We could not pay out your cash. The money taken from your account has been returned.' : `We could not pay out your cash. Our team will check this payout and return any money taken. Keep this reference: ${reference}.`); setScreen(session ? 'menu' : 'welcome'); return }
     setReceipt({ title, rows: [...rows, ['Amount', kw(total)], ['Reference', reference]] }); setScreen('take')
   }
   async function withdraw(kwacha: number) {
@@ -165,10 +171,12 @@ export default function AtmKiosk() {
       setBal(r.balanceAfter); await payOut(r.reference, r.notes, 'Cash withdrawal', [['Account', session?.account.number ?? ''], ['Balance after', kw(r.balanceAfter)]], r.amount)
     } catch (e) { fail(e); setScreen('w-pick') } finally { setBusy(false) }
   }
+  // Cash Send: the 10-digit code, then the 4-digit withdrawal PIN from the sender. An older 8-digit code has no PIN.
   async function redeem() {
+    if (typed.length === 10 && !askPin) { setError(''); setCodePin(''); setAskPin(true); return }
     setBusy(true); setError('')
-    try { const r = await call<{ reference: string; amount: number; notes: Record<string, number> }>(key, 'cashcode-redeem', { code: typed }); setTyped(''); await payOut(r.reference, r.notes, 'Cash code withdrawal', [], r.amount) }
-    catch (e) { setError(e instanceof Error ? e.message : 'Something went wrong.'); setTyped('') } finally { setBusy(false) }
+    try { const r = await call<{ reference: string; amount: number; notes: Record<string, number> }>(key, 'cashcode-redeem', { code: typed, pin: codePin }); setTyped(''); setCodePin(''); setAskPin(false); await payOut(r.reference, r.notes, 'Cash Send withdrawal', [], r.amount) }
+    catch (e) { setError(e instanceof Error ? e.message : 'Something went wrong.'); setCodePin(''); if (!(e instanceof Error && /PIN is not correct/.test(e.message))) { setTyped(''); setAskPin(false) } } finally { setBusy(false) }
   }
   async function deposit() {
     setBusy(true); setError('')
@@ -219,7 +227,7 @@ export default function AtmKiosk() {
           <div className="atm-qr-visual" aria-label="Login code">{qr ? <><img src={qr.img} alt="QR code to start an ATM session from the Manshya app" width={190} height={190} /><span>SCAN WITH THE MANSHYA APP</span></> : <div className="atm-spin" />}</div>
           <div className="atm-start-copy"><span>SECURE SELF-SERVICE BANKING</span><h2>Ready when you are.</h2><p>Open the app, go to Transact, then Use an ATM. Scan this code and approve with your password. No card or PIN needed.</p></div>
           {err}
-          <button className="atm-primary" onClick={() => { setError(''); setTyped(''); setScreen('code') }}>I have a cash code <Icon name="arrow" /></button>
+          <button className="atm-primary" onClick={() => { setError(''); setTyped(''); setCodePin(''); setAskPin(false); setScreen('code') }}>I have a Cash Send code <Icon name="arrow" /></button>
           <div className="atm-alt-actions">
             <a href="tel:+260955548500"><Icon name="help" /><span><b>Need help?</b><small>Call 0955 548 500</small></span><Icon name="chevron" size={18} /></a>
             <div><Icon name="phone" /><span><b>Cardless banking</b><small>Use the Manshya app</small></span></div></div>
@@ -229,11 +237,15 @@ export default function AtmKiosk() {
     </div>}
 
     {screen === 'code' && shell(<main className="atm-two-col">
-      <section><div className="atm-phone-visual"><div className="atm-phone-frame"><Logo compact /><div className="atm-fake-qr"><i /><i /><i /><i /></div><small>CASH CODE</small></div></div><span className="atm-label">MANSHYA MOBILE</span><h1>Withdraw without a card.</h1><p>Enter the 8-digit cash code you made in the Manshya app.</p></section>
-      <section className="atm-panel"><label>8-DIGIT CASH CODE</label><div className="atm-code-boxes" aria-label="Code entered">{Array.from({ length: 8 }, (_, i) => <i key={i} className={typed.length > i ? 'filled' : ''}>{typed[i] ? '•' : ''}</i>)}</div>{err}
-        <Keypad value={typed} onChange={setTyped} max={8} />
-        <button className="atm-primary" disabled={busy || typed.length !== 8} onClick={() => void redeem()}>{busy ? 'Checking…' : 'Get cash'} <Icon name="arrow" /></button>
-        <div className="atm-info"><Icon name="shield" size={19} /><p>Codes expire and can only be used once.</p></div></section></main>, { back: goBack('welcome'), title: 'Cash code' })}
+      <section><div className="atm-phone-visual"><div className="atm-phone-frame"><Logo compact /><div className="atm-fake-qr"><i /><i /><i /><i /></div><small>CASH SEND</small></div></div><span className="atm-label">MANSHYA CASH SEND</span><h1>Collect cash without a card.</h1><p>Enter the 10-digit Cash Send code, then the 4-digit withdrawal PIN. The sender gives you both.</p></section>
+      {askPin ? <section className="atm-panel"><label>4-DIGIT WITHDRAWAL PIN</label><div className="atm-code-boxes" aria-label="PIN entered">{Array.from({ length: 4 }, (_, i) => <i key={i} className={codePin.length > i ? 'filled' : ''}>{codePin[i] ? '•' : ''}</i>)}</div>{err}
+        <Keypad value={codePin} onChange={setCodePin} max={4} />
+        <button className="atm-primary" disabled={busy || codePin.length !== 4} onClick={() => void redeem()}>{busy ? 'Checking…' : 'Get cash'} <Icon name="arrow" /></button>
+        <div className="atm-info"><Icon name="shield" size={19} /><p>After 3 wrong PINs the code is blocked and the money goes back to the sender.</p></div></section>
+      : <section className="atm-panel"><label>10-DIGIT CASH SEND CODE</label><div className="atm-code-boxes" aria-label="Code entered">{Array.from({ length: 10 }, (_, i) => <i key={i} className={typed.length > i ? 'filled' : ''}>{typed[i] ? '•' : ''}</i>)}</div>{err}
+        <Keypad value={typed} onChange={setTyped} max={10} />
+        <button className="atm-primary" disabled={busy || (typed.length !== 10 && typed.length !== 8)} onClick={() => void redeem()}>{busy ? 'Checking…' : typed.length === 8 ? 'Get cash (older 8-digit code)' : 'Next: withdrawal PIN'} <Icon name="arrow" /></button>
+        <div className="atm-info"><Icon name="shield" size={19} /><p>Codes expire and can only be used once.</p></div></section>}</main>, { back: askPin ? () => { setAskPin(false); setCodePin('') } : goBack('welcome'), title: 'Cash Send' })}
 
     {screen === 'menu' && session && shell(<main className="atm-menu-wrap">
       <div className="atm-menu-intro"><div><span className="atm-label">WELCOME BACK</span><h1>What would you like to do, {session.name}?</h1><p>{session.account.label} · {session.account.number}</p></div>

@@ -33,4 +33,4 @@ The screen talks to hardware through `window.manshyaAtmDevice` (`dispense`, `acc
 - Receipts print through the browser, or `device.print` if the runtime provides it.
 
 ## Test it
-Fresh database, then: `npx payload run tests/integration/seed-demo.run.ts`, `BANKING_LIVE=true npx payload run tests/integration/seed-atm.run.ts` (loads the test ATM's cash through the ledger), start the server, run `node tests/integration/atm.http.mjs` (21 checks against the real API and ledger).
+Fresh database, then: `BANKING_LIVE=true npx payload run tests/integration/seed-demo.run.ts`, `BANKING_LIVE=true npx payload run tests/integration/seed-atm.run.ts` (loads the test ATM's cash through the ledger), start the server, run `node tests/integration/atm.http.mjs` (21 checks against the real API and ledger).

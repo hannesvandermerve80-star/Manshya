@@ -2381,6 +2381,400 @@ await check('the general ledger cut-over runs once only', async () => {
   })
 }
 
+// ---- Cash Send, App PIN, beneficiaries and bank selection ----
+{
+  const { availableBalance } = await import('../../src/lib/ledger')
+  const { hashPin, checkPin } = await import('../../src/lib/pin-hash')
+  const { verifyAppPin, MAX_APP_PIN_FAILS } = await import('../../src/lib/app-pin')
+  const { transferTarget, savedBeneficiary, payoutInstruction } = await import('../../src/lib/beneficiaries')
+  const { checkBankDetails, banksIn } = await import('../../src/lib/banks')
+  const { randomUUID } = await import('node:crypto')
+  const sender = await mkUser('cashsend1'), other = await mkUser('cashsend2'), otherUser = other
+  const sAcc = await mkAccount(sender.id as number, 961), oAcc = await mkAccount(other.id as number, 962)
+  await money.recordDeposit(payload, staffOf(teller), { accountId: sAcc.id, amountKwacha: 1000, method: 'cheque', externalReference: `CS-FUND-${run}` })
+  const send = (amount: number, pin = '4826', requestKey = randomUUID()) => money.createCashSend(payload, { ownerId: sender.id as number, accountId: sAcc.id as number, amount, pin, requestKey })
+  const codeDoc = async (reference: string) => (await payload.find({ collection: 'cash-out-codes', overrideAccess: true, showHiddenFields: true, depth: 0, limit: 1, where: { reference: { equals: reference } } } as never)).docs[0] as unknown as { id: number; status: string; pinHash: string; codeHash: string; hold: number; pinFails: number }
+  const opsS = staffOf(ops1)
+
+  await check('Cash Send reserves the amount at once with a 10-digit code; PIN and code are stored only as hashes; a repeat reserves nothing more', async () => {
+    const key = randomUUID()
+    const r = await send(20_000, '4826', key)
+    assert.ok(!r.repeated && /^\d{10}$/.test(r.code ?? ''), 'a 10-digit code is returned once')
+    assert.equal(await balance(sAcc.id as number), 100_000, 'the balance is unchanged until collected')
+    assert.equal(await availableBalance(payload, undefined, sAcc.id), 80_000, 'the available balance drops at once')
+    const d = await codeDoc(r.reference)
+    assert.match(d.pinHash, /^[0-9a-f]{32}:[0-9a-f]{64}$/, 'the PIN is a salted scrypt hash'); assert.ok(checkPin('4826', d.pinHash)); assert.notEqual(d.codeHash, r.code)
+    const hold = await payload.findByID({ collection: 'holds', id: d.hold, overrideAccess: true, depth: 0 })
+    assert.equal(hold.source, 'cash-send'); assert.equal(hold.amount, 20_000); assert.equal(hold.status, 'active')
+    const again = await send(20_000, '4826', key)
+    assert.ok(again.repeated && again.code === null && again.reference === r.reference)
+    assert.equal(await availableBalance(payload, undefined, sAcc.id), 80_000, 'a repeated request reserves nothing more')
+    await money.cancelCashCode(payload, { id: d.id, ownerId: sender.id as number })
+    assert.equal(await availableBalance(payload, undefined, sAcc.id), 100_000, 'cancelling releases the reservation')
+  })
+  await check('Cash Send refuses weak PINs, amounts outside the limits and more money than is available', async () => {
+    for (const pin of ['1234', '0000', '4321', '1212', '12345', 'abcd']) await denied(send(5_000, pin))
+    await denied(send(500)) // under K10
+    await denied(send(10_000_000)) // over the per-code limit
+    await denied(send(150_000)) // more than available
+    assert.equal(await availableBalance(payload, undefined, sAcc.id), 100_000)
+  })
+  await check('the right code and PIN pay out once and spend the reservation; a second collection is refused', async () => {
+    const r = await send(15_000)
+    const d = await codeDoc(r.reference)
+    await money.collectCashCode(payload, { id: d.id, code: r.code!, pin: '4826', staff: opsS })
+    assert.equal(await balance(sAcc.id as number), 85_000, 'debited once')
+    assert.equal(await availableBalance(payload, undefined, sAcc.id), 85_000, 'no reservation left behind')
+    assert.equal((await codeDoc(r.reference)).status, 'collected')
+    await denied(money.collectCashCode(payload, { id: d.id, code: r.code!, pin: '4826', staff: opsS }))
+    assert.equal(await balance(sAcc.id as number), 85_000)
+    assert.ok((await payload.count({ collection: 'notifications', overrideAccess: true, where: { and: [{ owner: { equals: sender.id } }, { title: { equals: 'Cash Send collected' } }] } })).totalDocs >= 1)
+  })
+  await check('three wrong withdrawal PINs block the code and return the money; a wrong code never pays', async () => {
+    const r = await send(10_000)
+    const d = await codeDoc(r.reference)
+    await denied(money.collectCashCode(payload, { id: d.id, code: '0000000000', pin: '4826', staff: opsS }))
+    assert.equal((await codeDoc(r.reference)).pinFails, 0, 'a wrong code is not counted against the PIN')
+    await assert.rejects(money.collectCashCode(payload, { id: d.id, code: r.code!, pin: '1111', staff: opsS }), /2 attempts left/)
+    await assert.rejects(money.collectCashCode(payload, { id: d.id, code: r.code!, pin: '2222', staff: opsS }), /1 attempt left/)
+    await assert.rejects(money.collectCashCode(payload, { id: d.id, code: r.code!, pin: '3333', staff: opsS }), /blocked/)
+    assert.equal((await codeDoc(r.reference)).status, 'blocked')
+    assert.equal(await availableBalance(payload, undefined, sAcc.id), 85_000, 'the reservation is released')
+    await denied(money.collectCashCode(payload, { id: d.id, code: r.code!, pin: '4826', staff: opsS }))
+    assert.equal(await balance(sAcc.id as number), 85_000, 'a blocked code never pays, even with the right PIN')
+  })
+  await check('an expired Cash Send is refused and only its owner or operations can cancel one', async () => {
+    const r = await send(5_000)
+    const d = await codeDoc(r.reference)
+    await denied(money.cancelCashCode(payload, { id: d.id, ownerId: other.id as number }))
+    await denied(money.cancelCashCode(payload, { id: d.id, staff: staffOf(teller) }))
+    await payload.update({ collection: 'cash-out-codes', id: d.id, overrideAccess: true, depth: 0, data: { expiresAt: new Date(Date.now() - 60_000).toISOString() } as never })
+    await denied(money.collectCashCode(payload, { id: d.id, code: r.code!, pin: '4826', staff: opsS }))
+    assert.equal(await balance(sAcc.id as number), 85_000)
+    await money.cancelCashCode(payload, { id: d.id, staff: opsS })
+    assert.equal(await availableBalance(payload, undefined, sAcc.id), 85_000)
+  })
+  await check('Cash Send codes cannot be created or redeemed outside the workflow', async () => {
+    await denied(payload.create({ collection: 'cash-out-codes', overrideAccess: true, data: { reference: `CS-RAW-${run}`, account: sAcc.id, owner: sender.id, amount: 1_000, codeHash: 'x', expiresAt: new Date(Date.now() + 3_600_000).toISOString(), status: 'collected' } as never }))
+    const r = await send(2_000)
+    const d = await codeDoc(r.reference)
+    await denied(payload.update({ collection: 'cash-out-codes', id: d.id, overrideAccess: true, data: { status: 'collected' } as never }))
+    const fetched = await payload.findByID({ collection: 'cash-out-codes', id: d.id, overrideAccess: false, user: { ...sender, collection: 'users' } as never, depth: 0 }) as unknown as Record<string, unknown>
+    assert.equal(fetched.pinHash, undefined, 'the PIN hash is never readable through the API'); assert.equal(fetched.codeHash, undefined)
+    await money.cancelCashCode(payload, { id: d.id, ownerId: sender.id as number })
+  })
+  await check('the App PIN authorises a transaction; wrong PINs count to the limit and then remove the PIN', async () => {
+    await denied(verifyAppPin(payload, sender.id as number, '482913')) // no App PIN set yet
+    await payload.update({ collection: 'users', id: sender.id, overrideAccess: true, depth: 0, data: { appPinHash: hashPin('482913'), appPinFails: 0 } as never })
+    assert.equal(await verifyAppPin(payload, sender.id as number, '482913'), 'ok')
+    for (let i = 1; i < MAX_APP_PIN_FAILS; i++) await assert.rejects(verifyAppPin(payload, sender.id as number, '000001'), /not correct/)
+    await payload.update({ collection: 'users', id: sender.id, overrideAccess: true, depth: 0, data: { sessions: [{ id: `s-${run}`, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 3_600_000).toISOString() }] } as never })
+    assert.equal(await verifyAppPin(payload, sender.id as number, '000001'), 'locked')
+    const u = await payload.findByID({ collection: 'users', id: sender.id, overrideAccess: true, showHiddenFields: true, depth: 0 } as never) as unknown as { appPinHash: string | null; sessions?: unknown[] | null }
+    assert.equal(u.appPinHash, null, 'the PIN is removed at the limit')
+    assert.equal((u.sessions ?? []).length, 0, 'every signed-in session ends in the same transaction')
+    await denied(verifyAppPin(payload, sender.id as number, '482913'))
+  })
+  await check('banks are offered only in their own country and each bank\'s account-number format is checked', async () => {
+    assert.ok(banksIn('ZM').every(b => b.country === 'ZM') && banksIn('ZA').every(b => b.country === 'ZA'))
+    assert.ok(banksIn('ZM').some(b => b.name === 'Zanaco') && banksIn('ZA').some(b => b.name === 'Capitec'))
+    assert.equal(checkBankDetails({ country: 'ZM', bankCode: 'za-capitec', accountNumber: '1234567890' }).ok, false, 'a South African bank cannot be chosen for Zambia')
+    assert.equal(checkBankDetails({ country: 'ZA', bankCode: 'za-capitec', accountNumber: '123456789' }).ok, false, 'Capitec account numbers have 10 digits')
+    assert.equal(checkBankDetails({ country: 'ZA', bankCode: 'za-capitec', accountNumber: '12345678AB' }).ok, false)
+    assert.equal(checkBankDetails({ country: 'NG', bankCode: 'zm-zanaco', accountNumber: '1234567890' }).ok, false)
+    const ok = checkBankDetails({ country: 'ZA', bankCode: 'za-capitec', accountNumber: '1234 567 890' })
+    assert.ok(ok.ok && ok.accountNumber === '1234567890')
+    assert.match(payoutInstruction({ kind: 'bank-account', name: 'Jane Banda', bankName: 'Capitec', country: 'ZA', bankCode: 'za-capitec', bankAccountNumber: '1234567890' }), /branch code 470010/)
+  })
+  await check('concurrent wrong withdrawal PINs each count once: three at once block the code and return the money', async () => {
+    const r = await send(3_000)
+    const d = await codeDoc(r.reference)
+    const before = await availableBalance(payload, undefined, sAcc.id)
+    const tries = await Promise.allSettled(['1111', '2222', '3333'].map(pin => money.collectCashCode(payload, { id: d.id, code: r.code!, pin, staff: opsS })))
+    assert.ok(tries.every(t => t.status === 'rejected'))
+    const after = await codeDoc(r.reference)
+    assert.equal(after.status, 'blocked', 'three concurrent wrong PINs must block the code'); assert.equal(after.pinFails, 3)
+    assert.equal(await availableBalance(payload, undefined, sAcc.id), before + 3_000)
+  })
+  await check('concurrent wrong App PINs each count once and remove the PIN at the limit', async () => {
+    await payload.update({ collection: 'users', id: other.id, overrideAccess: true, depth: 0, data: { appPinHash: hashPin('573920'), appPinFails: 0 } as never })
+    const tries = await Promise.allSettled(Array.from({ length: MAX_APP_PIN_FAILS }, () => verifyAppPin(payload, other.id as number, '000002')))
+    assert.equal(tries.filter(t => t.status === 'fulfilled' && t.value === 'locked').length, 1, 'exactly one attempt reaches the limit')
+    const u = await payload.findByID({ collection: 'users', id: other.id, overrideAccess: true, showHiddenFields: true, depth: 0 } as never) as unknown as { appPinHash: string | null }
+    assert.equal(u.appPinHash, null)
+    await denied(verifyAppPin(payload, other.id as number, '573920')) // the right PIN no longer works once removed
+  })
+  await check('a repeated Cash Send request returns the first send even at the daily limit; expired reservations stop counting', async () => {
+    const { outflowToday } = await import('../../src/lib/compliance')
+    const u3 = await mkUser('cashsend3'), a3 = await mkAccount(u3.id as number, 964)
+    // The basic level: K1,000 per payment, K2,000 a day (the default for new customers is standard).
+    await payload.update({ collection: 'users', id: u3.id, overrideAccess: true, depth: 0, context: { staffDecision: true }, data: { kycLevel: 'basic' } as never })
+    await money.recordDeposit(payload, staffOf(teller), { accountId: a3.id, amountKwacha: 2100, method: 'cheque', externalReference: `CS-FUND3-${run}` })
+    const mk = (amount: number, requestKey = randomUUID()) => money.createCashSend(payload, { ownerId: u3.id as number, accountId: a3.id as number, amount, pin: '4826', requestKey })
+    const first = await mk(100_000)
+    const key = randomUUID()
+    const second = await mk(100_000, key) // K2,000 out today: the basic daily limit
+    // A valid K10 send now goes over the basic K2,000 daily limit (the funds are there): it is the limit that refuses it.
+    await assert.rejects(mk(1_000), /daily/i)
+    const retry = await mk(100_000, key)
+    assert.ok(retry.repeated && retry.reference === second.reference, 'the retry is recognised before the daily limit is applied')
+    assert.equal(await outflowToday(payload, undefined, u3.id as number), 200_000)
+    const d = await codeDoc(first.reference)
+    await payload.update({ collection: 'holds', id: d.hold, overrideAccess: true, depth: 0, data: { expiresAt: new Date(Date.now() - 1_000).toISOString() } as never })
+    await payload.update({ collection: 'cash-out-codes', id: d.id, overrideAccess: true, depth: 0, data: { expiresAt: new Date(Date.now() - 1_000).toISOString() } as never })
+    assert.equal(await outflowToday(payload, undefined, u3.id as number), 100_000, 'an expired reservation no longer counts as outflow')
+    assert.equal(await availableBalance(payload, undefined, a3.id), 110_000)
+  })
+  await check('payouts to a new or changed beneficiary follow the cooling-off limit; removing one cancels its schedules; a failed replacement keeps the original', async () => {
+    const { payoutCoolingRefusal, retireBeneficiary, replaceBeneficiary } = await import('../../src/lib/beneficiaries')
+    const now = new Date().toISOString(), old = new Date(Date.now() - 25 * 3_600_000).toISOString()
+    assert.match(payoutCoolingRefusal({ createdAt: now }, 300_000) ?? '', /limited to/)
+    assert.equal(payoutCoolingRefusal({ createdAt: now }, 100_000), null, 'small payments are not held back')
+    assert.equal(payoutCoolingRefusal({ createdAt: old }, 300_000), null, 'after the cooling-off period the limit no longer applies')
+    const b = await payload.create({ collection: 'beneficiaries', overrideAccess: true, depth: 0, data: { owner: sender.id, name: 'Scheduled person', kind: 'manshya', accountNumber: oAcc.accountNumber } as never })
+    const sched = await payload.create({ collection: 'scheduled-transfers', overrideAccess: true, depth: 0, data: { owner: sender.id, account: sAcc.id, toAccountNumber: oAcc.accountNumber, amount: 1_000, frequency: 'monthly', nextRunAt: new Date(Date.now() + 86_400_000).toISOString(), status: 'active' } as never })
+    assert.equal(await retireBeneficiary(payload, sender.id as number, b), 1)
+    assert.equal((await payload.findByID({ collection: 'scheduled-transfers', id: sched.id, overrideAccess: true, depth: 0 })).status, 'cancelled')
+    const keep = await payload.create({ collection: 'beneficiaries', overrideAccess: true, depth: 0, data: { owner: sender.id, name: 'Bank person', kind: 'bank-account', country: 'ZA', bankCode: 'za-capitec', bankName: 'Capitec', bankAccountNumber: '1234567890' } as never })
+    await assert.rejects(replaceBeneficiary(payload, keep.id, { owner: sender.id, name: 'x'.repeat(200), kind: 'bank-account', country: 'ZA', bankCode: 'za-fnb', bankName: 'FNB', bankAccountNumber: '12345678' }))
+    const still = await payload.findByID({ collection: 'beneficiaries', id: keep.id, overrideAccess: true, depth: 0 })
+    assert.ok(!still.removedAt, 'a failed replacement leaves the original active')
+    // Changing a Manshya beneficiary's account cancels the schedules to the old account, in the same transaction.
+    const m = await payload.create({ collection: 'beneficiaries', overrideAccess: true, depth: 0, data: { owner: sender.id, name: 'Moved person', kind: 'manshya', accountNumber: oAcc.accountNumber } as never })
+    const toOld = await payload.create({ collection: 'scheduled-transfers', overrideAccess: true, depth: 0, data: { owner: sender.id, account: sAcc.id, toAccountNumber: oAcc.accountNumber, amount: 1_000, frequency: 'monthly', nextRunAt: new Date(Date.now() + 86_400_000).toISOString(), status: 'active' } as never })
+    const moved = await replaceBeneficiary(payload, m.id, { owner: sender.id, name: 'Moved person', kind: 'manshya', accountNumber: sAcc.accountNumber })
+    assert.equal(moved.cancelledSchedules, 1)
+    assert.equal((await payload.findByID({ collection: 'scheduled-transfers', id: toOld.id, overrideAccess: true, depth: 0 })).status, 'cancelled')
+  })
+  await check('a scheduled payment cancelled after the runner picked it up never runs and stays cancelled', async () => {
+    const { runDueSchedules } = await import('../../src/lib/scheduled-transfers')
+    const { retireBeneficiary } = await import('../../src/lib/beneficiaries')
+    const b = await payload.create({ collection: 'beneficiaries', overrideAccess: true, depth: 0, data: { owner: sender.id, name: 'Due person', kind: 'manshya', accountNumber: oAcc.accountNumber } as never })
+    const sched = await payload.create({ collection: 'scheduled-transfers', overrideAccess: true, depth: 0, data: { owner: sender.id, account: sAcc.id, toAccountNumber: oAcc.accountNumber, amount: 1_000, frequency: 'monthly', nextRunAt: new Date(Date.now() - 60_000).toISOString(), status: 'active' } as never })
+    const before = await balance(sAcc.id as number)
+    // The beneficiary is removed right after the runner has listed the due schedules.
+    const find = payload.find.bind(payload); let paused = false
+    payload.find = (async (args: Parameters<typeof find>[0]) => { const r = await find(args); if (!paused && args.collection === 'scheduled-transfers') { paused = true; await retireBeneficiary(payload, sender.id as number, b) } return r }) as typeof payload.find
+    let result: Awaited<ReturnType<typeof runDueSchedules>>
+    try { result = await runDueSchedules(payload) } finally { payload.find = find }
+    assert.ok(paused && result!.skipped >= 1)
+    assert.equal(await balance(sAcc.id as number), before, 'no money moved')
+    assert.equal((await payload.findByID({ collection: 'scheduled-transfers', id: sched.id, overrideAccess: true, depth: 0 })).status, 'cancelled')
+  })
+  await check('a Cash Send that was not paid out is refunded through the reversal: balance restored, code cancelled, sender told', async () => {
+    const { postAdjustment, cashAccountOfPosting } = await import('../../src/lib/ledger')
+    const r = await send(1_000)
+    const d = await codeDoc(r.reference)
+    const before = await balance(sAcc.id as number)
+    await money.collectCashCode(payload, { id: d.id, code: r.code!, pin: '4826', staff: opsS })
+    assert.equal(await balance(sAcc.id as number), before - 1_000)
+    // The production refund path: a full reversal of the payout; the Cash Send record and notice follow it.
+    const ledgerReference = `WDR-${r.reference}`
+    const contra = await cashAccountOfPosting(payload, undefined, ledgerReference)
+    await postAdjustment(payload, undefined, { accountId: sAcc.id, kind: 'reversal', direction: 'credit', contra, amount: 1_000, reason: `Cash was not paid out (${r.reference})`, relatedReference: ledgerReference })
+    await money.cashSendNotPaid(payload, { type: 'cash-code', ledgerReference, amount: 1_000 })
+    assert.equal(await balance(sAcc.id as number), before, 'the sender is reimbursed')
+    assert.equal((await codeDoc(r.reference)).status, 'cancelled')
+    assert.ok((await payload.count({ collection: 'notifications', overrideAccess: true, where: { and: [{ owner: { equals: sender.id } }, { title: { equals: 'Cash Send not paid out' } }] } })).totalDocs >= 1)
+  })
+  await check('a Cash Send whose reservation ended never pays as an ordinary debit, even with the right code and PIN', async () => {
+    const r = await send(1_000)
+    const d = await codeDoc(r.reference)
+    await payload.update({ collection: 'holds', id: d.hold, overrideAccess: true, depth: 0, data: { expiresAt: new Date(Date.now() - 1_000).toISOString() } as never })
+    const before = await balance(sAcc.id as number)
+    await assert.rejects(money.collectCashCode(payload, { id: d.id, code: r.code!, pin: '4826', staff: opsS }), /expired/)
+    assert.equal(await balance(sAcc.id as number), before)
+    assert.equal((await codeDoc(r.reference)).status, 'ready')
+    await money.cancelCashCode(payload, { id: d.id, ownerId: sender.id as number })
+  })
+  await check('a duplicate beneficiary removal acts on nothing: it cannot cancel a schedule made after the first removal', async () => {
+    const { retireBeneficiary } = await import('../../src/lib/beneficiaries')
+    const b = await payload.create({ collection: 'beneficiaries', overrideAccess: true, depth: 0, data: { owner: sender.id, name: 'Twice removed', kind: 'manshya', accountNumber: oAcc.accountNumber } as never })
+    const stale = { ...b }
+    assert.equal(await retireBeneficiary(payload, sender.id as number, b), 0)
+    await payload.create({ collection: 'beneficiaries', overrideAccess: true, depth: 0, data: { owner: sender.id, name: 'Saved again', kind: 'manshya', accountNumber: oAcc.accountNumber } as never })
+    const fresh = await payload.create({ collection: 'scheduled-transfers', overrideAccess: true, depth: 0, data: { owner: sender.id, account: sAcc.id, toAccountNumber: oAcc.accountNumber, amount: 1_000, frequency: 'monthly', nextRunAt: new Date(Date.now() + 86_400_000).toISOString(), status: 'active' } as never })
+    assert.equal(await retireBeneficiary(payload, sender.id as number, stale), null)
+    assert.equal((await payload.findByID({ collection: 'scheduled-transfers', id: fresh.id, overrideAccess: true, depth: 0 })).status, 'active')
+  })
+  await check('a scheduled payment whose schedule update fails after posting rolls back entirely; the next run pays once', async () => {
+    const { runDueSchedules } = await import('../../src/lib/scheduled-transfers')
+    // The receiving account becomes active with its first deposit.
+    await money.recordDeposit(payload, staffOf(teller), { accountId: oAcc.id, amountKwacha: 10, method: 'cheque', externalReference: `CS-FUND-O-${run}` })
+    const runAt = new Date(Date.now() - 60_000).toISOString()
+    const sched = await payload.create({ collection: 'scheduled-transfers', overrideAccess: true, depth: 0, data: { owner: sender.id, account: sAcc.id, toAccountNumber: oAcc.accountNumber, amount: 1_500, frequency: 'monthly', nextRunAt: runAt, status: 'active' } as never })
+    const [s0, o0] = [await balance(sAcc.id as number), await balance(oAcc.id as number)]
+    const tx0 = (await payload.count({ collection: 'transactions', overrideAccess: true, where: { narrative: { like: 'Transfer to' } } })).totalDocs
+    const update = payload.update.bind(payload); let failed = false
+    payload.update = (async (args: Parameters<typeof update>[0]) => {
+      if (!failed && args.collection === 'scheduled-transfers' && (args.data as { lastResult?: string }).lastResult === 'Sent') { failed = true; throw new Error('simulated failure after posting') }
+      return update(args)
+    }) as typeof payload.update
+    let res: unknown
+    try { res = await runDueSchedules(payload) } finally { payload.update = update }
+    assert.ok(failed, `run ${JSON.stringify(res)}; schedule ${JSON.stringify((await payload.findByID({ collection: 'scheduled-transfers', id: sched.id, overrideAccess: true, depth: 0 })).lastResult)}`)
+    assert.equal(await balance(sAcc.id as number), s0, 'the debit rolled back with the failed schedule update')
+    assert.equal(await balance(oAcc.id as number), o0, 'the credit rolled back too')
+    assert.equal((await payload.count({ collection: 'transactions', overrideAccess: true, where: { narrative: { like: 'Transfer to' } } })).totalDocs, tx0, 'no postings remain')
+    await payload.update({ collection: 'scheduled-transfers', id: sched.id, overrideAccess: true, depth: 0, data: { nextRunAt: runAt, status: 'active', failures: 0 } as never })
+    await runDueSchedules(payload)
+    assert.equal(await balance(sAcc.id as number), s0 - 1_500, 'paid exactly once on the next run')
+    await runDueSchedules(payload)
+    assert.equal(await balance(sAcc.id as number), s0 - 1_500)
+  })
+  await check('a scheduled payment whose notice cannot be saved is still paid, once, and advances', async () => {
+    const { runDueSchedules } = await import('../../src/lib/scheduled-transfers')
+    const runAt = new Date(Date.now() - 60_000).toISOString()
+    const sched = await payload.create({ collection: 'scheduled-transfers', overrideAccess: true, depth: 0, data: { owner: sender.id, account: sAcc.id, toAccountNumber: oAcc.accountNumber, amount: 1_200, frequency: 'weekly', nextRunAt: runAt, status: 'active' } as never })
+    const s0 = await balance(sAcc.id as number)
+    const create = payload.create.bind(payload); let failed = false
+    payload.create = (async (args: Parameters<typeof create>[0]) => {
+      if (!failed && args.collection === 'notifications' && (args.data as { title?: string }).title === 'Scheduled transfer sent') { failed = true; throw new Error('simulated notice failure') }
+      return create(args)
+    }) as typeof payload.create
+    try { await runDueSchedules(payload) } finally { payload.create = create }
+    assert.ok(failed)
+    assert.equal(await balance(sAcc.id as number), s0 - 1_200, 'a notice outage never holds back the payment')
+    const done = await payload.findByID({ collection: 'scheduled-transfers', id: sched.id, overrideAccess: true, depth: 0 })
+    assert.equal(done.status, 'active'); assert.ok(!done.failures, 'not a failed payment'); assert.ok(new Date(done.nextRunAt).getTime() > Date.now(), 'advanced to next week')
+    await runDueSchedules(payload)
+    assert.equal(await balance(sAcc.id as number), s0 - 1_200, 'paid exactly once')
+    await payload.update({ collection: 'scheduled-transfers', id: sched.id, overrideAccess: true, depth: 0, data: { status: 'cancelled' } as never })
+  })
+  await check('Cash Send notices are best effort: a notice that cannot be saved never undoes a PIN block, a payout or a refund', async () => {
+    const { postAdjustment, cashAccountOfPosting } = await import('../../src/lib/ledger')
+    const create = payload.create.bind(payload)
+    const failNotices = () => { payload.create = (async (args: Parameters<typeof create>[0]) => { if (args.collection === 'notifications') throw new Error('simulated notice failure'); return create(args) }) as typeof payload.create }
+    try {
+      // Third wrong PIN while notices fail: the block and the released reservation still commit.
+      const r = await send(1_000)
+      const d = await codeDoc(r.reference)
+      const avail = await availableBalance(payload, undefined, sAcc.id)
+      failNotices()
+      for (const pin of ['1111', '2222']) await assert.rejects(money.collectCashCode(payload, { id: d.id, code: r.code!, pin, staff: opsS }), /attempt/)
+      await assert.rejects(money.collectCashCode(payload, { id: d.id, code: r.code!, pin: '3333', staff: opsS }), /blocked/)
+      payload.create = create
+      const blocked = await codeDoc(r.reference)
+      assert.equal(blocked.status, 'blocked', 'the block persists although its notice failed'); assert.equal(blocked.pinFails, 3)
+      assert.equal(await availableBalance(payload, undefined, sAcc.id), avail + 1_000, 'the reservation is released')
+      await denied(money.collectCashCode(payload, { id: d.id, code: r.code!, pin: '4826', staff: opsS }))
+      // A payout confirmed while notices fail: the helper returns normally and changes nothing.
+      const p = await send(1_000)
+      const pd = await codeDoc(p.reference)
+      await money.collectCashCode(payload, { id: pd.id, code: p.code!, pin: '4826', staff: opsS })
+      const paid = await balance(sAcc.id as number)
+      failNotices()
+      await money.cashSendDispensed(payload, { type: 'cash-code', ledgerReference: `WDR-${p.reference}`, amount: 1_000 })
+      // The refund commits while notices fail; the code is still recorded as cancelled.
+      const ledgerReference = `WDR-${p.reference}`
+      const contra = await cashAccountOfPosting(payload, undefined, ledgerReference)
+      await postAdjustment(payload, undefined, { accountId: sAcc.id, kind: 'reversal', direction: 'credit', contra, amount: 1_000, reason: `Cash was not paid out (${p.reference})`, relatedReference: ledgerReference })
+      await money.cashSendNotPaid(payload, { type: 'cash-code', ledgerReference, amount: 1_000 })
+      payload.create = create
+      assert.equal(await balance(sAcc.id as number), paid + 1_000, 'the refund stands although its notice failed')
+      assert.equal((await codeDoc(p.reference)).status, 'cancelled')
+      // Even when the code record itself cannot be updated, the refund is already committed and the helper does not throw.
+      const q = await send(1_000)
+      const qd = await codeDoc(q.reference)
+      await money.collectCashCode(payload, { id: qd.id, code: q.code!, pin: '4826', staff: opsS })
+      const qPaid = await balance(sAcc.id as number)
+      const qRef = `WDR-${q.reference}`
+      await postAdjustment(payload, undefined, { accountId: sAcc.id, kind: 'reversal', direction: 'credit', contra: await cashAccountOfPosting(payload, undefined, qRef), amount: 1_000, reason: `Cash was not paid out (${q.reference})`, relatedReference: qRef })
+      const update = payload.update.bind(payload)
+      payload.update = (async (args: Parameters<typeof update>[0]) => { if (args.collection === 'cash-out-codes') throw new Error('simulated code failure'); return update(args) }) as typeof payload.update
+      try { await money.cashSendNotPaid(payload, { type: 'cash-code', ledgerReference: qRef, amount: 1_000 }) } finally { payload.update = update }
+      assert.equal(await balance(sAcc.id as number), qPaid + 1_000, 'the refund never depends on the code record')
+      // The code still says collected, but the customer sees it as cancelled because its ATM payout was reversed.
+      const term = await mkAtm(`CS${run}`.slice(0, 12))
+      await payload.create({ collection: 'atm-transactions', overrideAccess: true, data: { reference: `ATM-${q.reference}`, terminal: term.id, type: 'cash-code', status: 'reversed', account: sAcc.id, owner: sender.id, amount: 1_000, ledgerReference: qRef } as never })
+      const stuck = await codeDoc(q.reference)
+      assert.equal(stuck.status, 'collected')
+      assert.deepEqual(await money.cashSendShown(payload, [{ status: stuck.status, reference: q.reference, expiresAt: new Date(Date.now() + 3_600_000).toISOString() }]), ['cancelled'])
+      // A second not-paid call never tells the sender twice.
+      const notices = async () => (await payload.count({ collection: 'notifications', overrideAccess: true, where: { and: [{ owner: { equals: sender.id } }, { title: { equals: 'Cash Send not paid out' } }] } })).totalDocs
+      const n0 = await notices()
+      await money.cashSendNotPaid(payload, { type: 'cash-code', ledgerReference, amount: 1_000 })
+      assert.equal(await notices(), n0, 'the notice is sent only by the call that recorded the cancellation')
+    } finally { payload.create = create }
+  })
+  await check('a scheduled payment cannot be created for a beneficiary removed or changed meanwhile', async () => {
+    const { createSchedule } = await import('../../src/lib/beneficiaries')
+    const b = await payload.create({ collection: 'beneficiaries', overrideAccess: true, depth: 0, data: { owner: sender.id, name: 'Racing person', kind: 'manshya', accountNumber: oAcc.accountNumber } as never })
+    const data = { owner: sender.id as number, account: sAcc.id as number, toAccountNumber: oAcc.accountNumber!, amount: 1_000, frequency: 'monthly' as const, nextRunAt: new Date(Date.now() + 86_400_000).toISOString() }
+    const count = async () => (await payload.count({ collection: 'scheduled-transfers', overrideAccess: true, where: { and: [{ owner: { equals: sender.id } }, { status: { equals: 'active' } }] } })).totalDocs
+    const before = await count()
+    // The beneficiary is removed after the request's own check, just before the schedule transaction re-reads it.
+    await payload.update({ collection: 'beneficiaries', id: b.id, overrideAccess: true, depth: 0, data: { removedAt: new Date().toISOString() } as never })
+    await assert.rejects(createSchedule(payload, data, b.id), /changed or removed/)
+    const foreign = await payload.create({ collection: 'beneficiaries', overrideAccess: true, depth: 0, data: { owner: otherUser.id, name: 'Not yours', kind: 'manshya', accountNumber: oAcc.accountNumber } as never })
+    await assert.rejects(createSchedule(payload, data, foreign.id), /changed or removed/, "another customer's beneficiary is refused")
+    assert.equal(await count(), before, 'no schedule was created')
+    // Own-account schedules need no beneficiary.
+    const own = await createSchedule(payload, { ...data, toAccountNumber: oAcc.accountNumber! }, null)
+    assert.equal(own.status, 'active')
+    await payload.update({ collection: 'scheduled-transfers', id: own.id, overrideAccess: true, depth: 0, data: { status: 'cancelled' } as never })
+  })
+  await check('a failing failure notice never stops the scheduled run: the failure is recorded and later schedules still pay', async () => {
+    const { runDueSchedules } = await import('../../src/lib/scheduled-transfers')
+    const runAt = new Date(Date.now() - 60_000).toISOString()
+    const poor = await mkUser('schedpoor'), poorAcc = await mkAccount(poor.id as number, 83)
+    await postDeposit(payload, undefined, { accountId: poorAcc.id, amount: 100, method: 'cash', externalReference: `sched-poor-${run}` })
+    const unfunded = await payload.create({ collection: 'scheduled-transfers', overrideAccess: true, depth: 0, data: { owner: poor.id, account: poorAcc.id, toAccountNumber: oAcc.accountNumber, amount: 900_000, frequency: 'monthly', nextRunAt: new Date(Date.now() - 120_000).toISOString(), status: 'active' } as never })
+    const payable = await payload.create({ collection: 'scheduled-transfers', overrideAccess: true, depth: 0, data: { owner: sender.id, account: sAcc.id, toAccountNumber: oAcc.accountNumber, amount: 1_100, frequency: 'once', nextRunAt: runAt, status: 'active' } as never })
+    const s0 = await balance(sAcc.id as number)
+    const create = payload.create.bind(payload); let failed = false
+    payload.create = (async (args: Parameters<typeof create>[0]) => { if (args.collection === 'notifications' && (args.data as { title?: string }).title === 'Scheduled transfer not sent') { failed = true; throw new Error('simulated notice failure') } return create(args) }) as typeof payload.create
+    // The runner's due list is ordered so the unfunded schedule comes first: the payable one must run after its failure.
+    const find = payload.find.bind(payload); let ordered = false
+    payload.find = (async (args: Parameters<typeof find>[0]) => {
+      const res = await find(args)
+      if (!ordered && args.collection === 'scheduled-transfers' && !args.req) { ordered = true; const rank = (d: { id: unknown }) => String(d.id) === String(unfunded.id) ? 0 : String(d.id) === String(payable.id) ? 1 : 2; res.docs.sort((x, y) => rank(x) - rank(y)) }
+      return res
+    }) as typeof payload.find
+    try { await runDueSchedules(payload) } finally { payload.create = create; payload.find = find }
+    assert.ok(ordered, 'the due list was ordered')
+    assert.ok(failed, 'the failure notice was attempted')
+    const u = await payload.findByID({ collection: 'scheduled-transfers', id: unfunded.id, overrideAccess: true, depth: 0 })
+    assert.equal(u.failures, 1, 'the failure is recorded although its notice failed'); assert.ok(u.lastResult && u.lastResult !== 'Sent')
+    assert.equal(await balance(sAcc.id as number), s0 - 1_100, 'the next schedule still paid')
+    assert.equal((await payload.findByID({ collection: 'scheduled-transfers', id: payable.id, overrideAccess: true, depth: 0 })).status, 'completed')
+    await payload.update({ collection: 'scheduled-transfers', id: unfunded.id, overrideAccess: true, depth: 0, data: { status: 'cancelled' } as never })
+  })
+  await check("removing a beneficiary keeps schedules still authorised another way: the customer's own account, or a duplicate entry", async () => {
+    const { retireBeneficiary } = await import('../../src/lib/beneficiaries')
+    const me = await mkUser('benkeep'), them = await mkUser('benkeep2')
+    const from = await mkAccount(me.id as number, 84), theirs = await mkAccount(them.id as number, 85)
+    const mine = await payload.create({ collection: 'accounts', overrideAccess: true, data: { accountNumber: mkAccountNumber(86), owner: me.id, status: 'approved', type: 'Savings' } as never })
+    const sched = (to: string) => payload.create({ collection: 'scheduled-transfers', overrideAccess: true, depth: 0, data: { owner: me.id, account: from.id, toAccountNumber: to, amount: 1_000, frequency: 'monthly', nextRunAt: new Date(Date.now() + 86_400_000).toISOString(), status: 'active' } as never })
+    const status = async (id: number | string) => (await payload.findByID({ collection: 'scheduled-transfers', id, overrideAccess: true, depth: 0 })).status
+    const legacy = await payload.create({ collection: 'beneficiaries', overrideAccess: true, depth: 0, data: { owner: me.id, name: 'Me (old release)', kind: 'manshya', accountNumber: mine.accountNumber } as never })
+    const ownSched = await sched(mine.accountNumber!)
+    assert.equal(await retireBeneficiary(payload, me.id as number, legacy), 0)
+    assert.equal(await status(ownSched.id), 'active', 'an own-account schedule is kept')
+    const d1 = await payload.create({ collection: 'beneficiaries', overrideAccess: true, depth: 0, data: { owner: me.id, name: 'Dup one', kind: 'manshya', accountNumber: theirs.accountNumber } as never })
+    const d2 = await payload.create({ collection: 'beneficiaries', overrideAccess: true, depth: 0, data: { owner: me.id, name: 'Dup two', kind: 'manshya', accountNumber: theirs.accountNumber } as never })
+    const dupSched = await sched(theirs.accountNumber!)
+    assert.equal(await retireBeneficiary(payload, me.id as number, d1), 0, 'another entry still authorises the account')
+    assert.equal(await status(dupSched.id), 'active')
+    assert.equal(await retireBeneficiary(payload, me.id as number, d2), 1, 'removing the last entry cancels it')
+    assert.equal(await status(dupSched.id), 'cancelled')
+  })
+  await check('money goes to someone else only through a saved beneficiary; own accounts need none', async () => {
+    const asUser = { ...sender, collection: 'users' } as never
+    await assert.rejects(transferTarget(payload, asUser, { toAccountNumber: oAcc.accountNumber }), /beneficiary first/)
+    const own = await payload.create({ collection: 'accounts', overrideAccess: true, depth: 0, context: { ledger: true }, data: { accountNumber: mkAccountNumber(963), owner: sender.id, status: 'active', type: 'Savings' } as never })
+    assert.deepEqual((await transferTarget(payload, asUser, { toAccountNumber: own.accountNumber })).own, true)
+    const saved = await payload.create({ collection: 'beneficiaries', overrideAccess: true, depth: 0, data: { owner: sender.id, name: 'Other person', kind: 'manshya', accountNumber: oAcc.accountNumber } as never })
+    assert.equal((await transferTarget(payload, asUser, { beneficiaryId: saved.id })).accountNumber, oAcc.accountNumber)
+    // Someone else's beneficiary, a removed one, or the wrong kind for a payout is never accepted.
+    const theirs = await payload.create({ collection: 'beneficiaries', overrideAccess: true, depth: 0, data: { owner: other.id, name: 'Sender', kind: 'manshya', accountNumber: sAcc.accountNumber } as never })
+    await assert.rejects(transferTarget(payload, asUser, { beneficiaryId: theirs.id }))
+    assert.equal(await savedBeneficiary(payload, asUser, saved.id, ['bank-account', 'mobile-money']), null)
+    await payload.update({ collection: 'beneficiaries', id: saved.id, overrideAccess: true, depth: 0, data: { removedAt: new Date().toISOString() } })
+    await assert.rejects(transferTarget(payload, asUser, { beneficiaryId: saved.id }))
+  })
+}
+
 // Last: it fences the shared connection on purpose, then resets it.
 await check('a rollback that cannot be confirmed fences the database instead of letting work run inside it', async () => {
   const ok = { execute: async (q: unknown) => { if (q === 'BEGIN') return; return } }

@@ -1,8 +1,11 @@
 import { APIError, type Payload, type PayloadRequest } from 'payload'
-import { inLedgerTransaction, payoutRecovery, postAdjustment, postDeposit, postLoanDisbursement, postWithdrawal, type CassetteChange } from './ledger'
+import { randomUUID } from 'node:crypto'
+import { inLedgerTransaction, payoutRecovery, placeHold, postAdjustment, postDeposit, postLoanDisbursement, postWithdrawal, raiseFlag, releaseHold, riskLimits, type CassetteChange } from './ledger'
+import { looksLikeStructuring, requireOutflowAllowed } from './compliance'
+import { checkPin, hashPin } from './pin-hash'
 import { emailAlert } from './alerts'
 import { sendPush } from './push'
-import { cashCodeMatches } from './cash-code'
+import { cashCodeMatches, cashOutLimitNgwee, cashSendHours, hashCashCode, isCashCodeFormat, MAX_CASH_PIN_FAILS, newCashCode, withdrawalPinProblem } from './cash-code'
 import { formatMoney } from './money'
 import { notifyEmail } from './notify'
 import type { Staff } from './staff-decisions'
@@ -228,37 +231,177 @@ async function loanNotice(payload: Payload, req: Partial<PayloadRequest>, queue:
   await noticeInTransaction(payload, req, queue, idOf(doc.owner) as number, title, body, 'account')
 }
 
-// ---- Cash codes ----
+// ---- Cash codes (Cash Send) ----
 
 export type AtmRedemption = { location: string; cassette: CassetteChange; record: (posted: { reference: string }, req: Partial<PayloadRequest>) => Promise<unknown> }
 
 /**
- * Pay out a cash code: at the counter (a teller or operations user, from the vault) or at an ATM (the machine, from its
- * cassettes, with its payout record written in the same transaction). The code the customer reads out must match and
- * not have expired; the debit, the notes and the code's collected state commit together.
+ * Create a Cash Send code, in one ledger transaction: the customer's limits and compliance checks, the reservation of
+ * the amount (a hold, so the available balance drops at once and the money cannot be spent twice) and the code record
+ * commit together. The code is 10 random digits, unique among codes that can still be redeemed; only keyed hashes of the
+ * code and of the withdrawal PIN are stored. A repeated request (same request key) returns the first code's reference
+ * and reserves nothing again; the code itself is shown only once.
  */
-export async function collectCashCode(payload: Payload, input: { id: number | string; code: string; staff?: Staff; atm?: AtmRedemption }) {
-  if (!input.atm && !(input.staff && is(input.staff, 'operations'))) throw new APIError('Only operations staff pay out cash codes at the counter.', 403)
-  if (input.atm && (!input.atm.cassette || input.atm.cassette.direction !== 'remove')) throw new APIError('The ATM did not say which notes it is paying out.', 500)
-  if (input.atm && typeof input.atm.record !== 'function') throw new APIError('The ATM did not provide its payout record.', 500)
+export async function createCashSend(payload: Payload, input: { ownerId: number | string; accountId: number | string; amount: number; pin: string; requestKey: string }) {
+  if (!/^[0-9a-f-]{36}$/i.test(input.requestKey)) throw new APIError('Refresh the page and try again.', 400)
+  const pinProblem = withdrawalPinProblem(input.pin)
+  if (pinProblem) throw new APIError(pinProblem, 400)
+  if (!Number.isSafeInteger(input.amount) || input.amount < 1000) throw new APIError('Enter an amount of at least K 10.', 400)
+  if (input.amount > cashOutLimitNgwee()) throw new APIError(`The most you can send in one Cash Send is ${formatMoney(cashOutLimitNgwee())}.`, 400)
+  const pinHash = hashPin(input.pin) // slow by design: done before the ledger lock is taken
   return inLedgerTransaction(payload, undefined, async req => {
-    const doc = await payload.findByID({ collection: 'cash-out-codes', id: input.id, req: req as PayloadRequest, depth: 0, overrideAccess: true })
-    if (doc.status !== 'ready') throw new APIError('This cash code is already closed. It cannot be collected again.', 409)
-    if (new Date(doc.expiresAt).getTime() < Date.now()) throw new APIError('This cash code has expired. Cancel it and ask the customer for a new one.', 409)
-    const presented = String(input.code ?? '').replace(/\s/g, '')
-    if (!/^\d{8}$/.test(presented) || !cashCodeMatches(payload, doc.reference!, presented, doc.codeHash)) throw new APIError('Enter the 8-digit code the customer reads out. It does not match.', 400)
-    const entry = await postWithdrawal(payload, req, { accountId: idOf(doc.account)!, amount: doc.amount, reference: doc.reference!, payout: input.atm ? input.atm.location : 'cash code', cassette: input.atm?.cassette, then: input.atm?.record })
-    return payload.update({ collection: 'cash-out-codes', id: doc.id, req: req as PayloadRequest, depth: 0, overrideAccess: true, context: decided, data: { status: 'collected', transaction: entry.id as number, collectedAt: new Date().toISOString() } })
+    const r = req as PayloadRequest
+    const repeat = (await payload.find({ collection: 'cash-out-codes', req: r, depth: 0, limit: 1, overrideAccess: true, where: { requestKey: { equals: input.requestKey } } })).docs[0]
+    if (repeat) {
+      if (String(idOf(repeat.owner)) !== String(input.ownerId)) throw new APIError('Refresh the page and try again.', 409)
+      return { repeated: true as const, reference: repeat.reference!, amount: repeat.amount, expiresAt: repeat.expiresAt, code: null }
+    }
+    const now = new Date()
+    const open = await payload.count({ collection: 'cash-out-codes', req: r, overrideAccess: true, where: { and: [{ account: { equals: input.accountId } }, { status: { equals: 'ready' } }, { expiresAt: { greater_than: now.toISOString() } }] } })
+    if (open.totalDocs >= 3) throw new APIError('You already have 3 Cash Sends waiting to be collected. Cancel one or wait for it to be collected.', 409)
+    await requireOutflowAllowed(payload, req, input.ownerId, input.amount)
+    if (await looksLikeStructuring(payload, req, input.ownerId, input.amount, riskLimits().largeAmount)) await raiseFlag(payload, req, input.accountId, 'structuring', `Several payments out today just under ${formatMoney(riskLimits().largeAmount)}; latest a ${formatMoney(input.amount)} Cash Send`)
+    const reference = `CS-${randomUUID().slice(0, 8).toUpperCase()}`
+    const expiresAt = new Date(now.getTime() + cashSendHours() * 3_600_000)
+    // The reservation ends exactly when the code expires: from then on the money is the sender's again (and an expired
+    // code cannot be collected).
+    const hold = await placeHold(payload, req, { accountId: input.accountId, amount: input.amount, sourceReference: reference, expiresAt, source: 'cash-send' })
+    // Unique among codes that can still be redeemed (a collision is about 1 in 10^10 per live code; retry if one happens).
+    const live = (await payload.find({ collection: 'cash-out-codes', req: r, depth: 0, limit: 0, pagination: false, overrideAccess: true, where: { and: [{ status: { equals: 'ready' } }, { expiresAt: { greater_than: now.toISOString() } }] } })).docs
+    let code = ''
+    for (let i = 0; i < 5 && !code; i++) { const c = newCashCode(); if (!live.some(d => d.codeHash && cashCodeMatches(payload, d.reference!, c, d.codeHash))) code = c }
+    if (!code) throw new APIError('We could not create a code just now. Please try again.', 503)
+    await payload.create({ collection: 'cash-out-codes', req: r, depth: 0, overrideAccess: true, data: {
+      reference, account: input.accountId as number, owner: input.ownerId as number, amount: input.amount, codeHash: hashCashCode(payload, reference, code),
+      pinHash, pinFails: 0, hold: hold.id as number, requestKey: input.requestKey, expiresAt: expiresAt.toISOString(), status: 'ready', channel: 'counter',
+    } })
+    if (input.amount >= riskLimits().largeAmount) await raiseFlag(payload, req, input.accountId, 'large-withdrawal', `${formatMoney(input.amount)} Cash Send created (${reference})`, reference)
+    return { repeated: false as const, reference, amount: input.amount, expiresAt: expiresAt.toISOString(), code }
   })
 }
 
-/** Cancel a ready cash code: by its owner, or by staff. No money moves. */
+/**
+ * Count a wrong withdrawal PIN on the code. The count and the blocking decision come from one fresh read inside a ledger
+ * transaction, so concurrent attempts are serialised and each counts exactly once; the refusal is raised only after
+ * the count commits. The third wrong PIN blocks the code: the release of its reservation, the blocked status and the
+ * sender's notice commit together.
+ */
+async function wrongCashPin(payload: Payload, id: number | string): Promise<never> {
+  const outcome = await inLedgerTransaction(payload, undefined, async req => {
+    const r = req as PayloadRequest
+    const fresh = await payload.findByID({ collection: 'cash-out-codes', id, req: r, depth: 0, overrideAccess: true })
+    if (fresh.status !== 'ready') return { closed: true as const }
+    const fails = (fresh.pinFails ?? 0) + 1
+    if (fails < MAX_CASH_PIN_FAILS) {
+      await payload.update({ collection: 'cash-out-codes', id, req: r, depth: 0, overrideAccess: true, data: { pinFails: fails } as never })
+      return { left: MAX_CASH_PIN_FAILS - fails }
+    }
+    if (fresh.hold) await releaseHold(payload, req, idOf(fresh.hold)!)
+    await payload.update({ collection: 'cash-out-codes', id, req: r, depth: 0, overrideAccess: true, context: decided, data: { status: 'blocked', pinFails: fails } as never })
+    return { blocked: { owner: idOf(fresh.owner) as number, reference: fresh.reference, amount: fresh.amount } }
+  })
+  // The block and the released reservation have committed; the sender's notice follows, best effort, so a notice that
+  // cannot be saved never leaves the code open to more PIN attempts.
+  if ('blocked' in outcome && outcome.blocked) {
+    const b = outcome.blocked
+    try { await payload.create({ collection: 'notifications', depth: 0, overrideAccess: true, data: { owner: b.owner, title: 'Cash Send blocked', body: `Cash Send ${b.reference} was blocked after ${MAX_CASH_PIN_FAILS} wrong withdrawal PINs. ${formatMoney(b.amount)} is available in your account again.`, kind: 'security' } }) }
+    catch (error) { payload.logger.warn(`[cash-send] block notice for ${b.reference} not saved: ${error instanceof Error ? error.message : 'unknown error'}`) }
+  }
+  if ('closed' in outcome) throw new APIError('This cash code is already closed. It cannot be collected again.', 409)
+  if ('blocked' in outcome) throw new APIError(`The withdrawal PIN was wrong ${MAX_CASH_PIN_FAILS} times. This code is now blocked and the money has gone back to the sender.`, 403)
+  throw new APIError(`The withdrawal PIN is not correct. ${outcome.left} attempt${outcome.left === 1 ? '' : 's'} left before this code is blocked.`, 403)
+}
+
+/**
+ * Pay out a cash code: at the counter (operations staff, from the vault) or at an ATM (the machine, from its cassettes,
+ * with its payout record written in the same transaction). The code must match, must not have expired, and a Cash Send
+ * code also needs its withdrawal PIN. The debit (spending the code's reservation), the notes and the collected state
+ * commit together.
+ */
+export async function collectCashCode(payload: Payload, input: { id: number | string; code: string; pin?: string; staff?: Staff; atm?: AtmRedemption }) {
+  if (!input.atm && !(input.staff && is(input.staff, 'operations'))) throw new APIError('Only operations staff pay out cash codes at the counter.', 403)
+  if (input.atm && (!input.atm.cassette || input.atm.cassette.direction !== 'remove')) throw new APIError('The ATM did not say which notes it is paying out.', 500)
+  if (input.atm && typeof input.atm.record !== 'function') throw new APIError('The ATM did not provide its payout record.', 500)
+  const presented = String(input.code ?? '').replace(/\s/g, '')
+  // The PIN is checked before the payout transaction: a wrong PIN must be counted even though the payout is refused.
+  const before = await payload.findByID({ collection: 'cash-out-codes', id: input.id, depth: 0, overrideAccess: true, showHiddenFields: true } as never) as unknown as { id: number; status: string; expiresAt: string; reference: string; codeHash: string; pinHash?: string | null; pinFails?: number | null; owner: unknown; amount: number }
+  if (before.status !== 'ready') throw new APIError('This cash code is already closed. It cannot be collected again.', 409)
+  if (new Date(before.expiresAt).getTime() < Date.now()) throw new APIError('This cash code has expired. The money stays with the sender.', 409)
+  if (!isCashCodeFormat(presented) || !cashCodeMatches(payload, before.reference, presented, before.codeHash)) throw new APIError('Enter the code exactly as the sender shared it. It does not match.', 400)
+  if (before.pinHash) {
+    const pin = String(input.pin ?? '')
+    if (!/^\d{4}$/.test(pin) || !checkPin(pin, before.pinHash)) await wrongCashPin(payload, before.id)
+  }
+  return inLedgerTransaction(payload, undefined, async req => {
+    const doc = await payload.findByID({ collection: 'cash-out-codes', id: input.id, req: req as PayloadRequest, depth: 0, overrideAccess: true })
+    if (doc.status !== 'ready') throw new APIError('This cash code is already closed. It cannot be collected again.', 409)
+    if (new Date(doc.expiresAt).getTime() < Date.now()) throw new APIError('This cash code has expired. The money stays with the sender.', 409)
+    const entry = await postWithdrawal(payload, req, { accountId: idOf(doc.account)!, amount: doc.amount, reference: doc.reference!, payout: input.atm ? input.atm.location : 'cash code', cassette: input.atm?.cassette, holdId: doc.hold ? idOf(doc.hold) : null, requireHold: Boolean(doc.hold), then: input.atm?.record })
+    const done = await payload.update({ collection: 'cash-out-codes', id: doc.id, req: req as PayloadRequest, depth: 0, overrideAccess: true, context: decided, data: { status: 'collected', transaction: entry.id as number, collectedAt: new Date().toISOString() } })
+    // At a counter the cash is handed over now. At an ATM the sender hears once the machine confirms the dispense.
+    if (!input.atm) await payload.create({ collection: 'notifications', req: req as PayloadRequest, depth: 0, overrideAccess: true, data: { owner: idOf(doc.owner) as number, title: 'Cash Send collected', body: `${formatMoney(doc.amount)} from Cash Send ${doc.reference} was collected at a Manshya counter.`, kind: 'money' } })
+    return done
+  })
+}
+
+/** Cancel a ready cash code: by its owner, or by operations staff. Its reservation is released; no money moves. */
 export async function cancelCashCode(payload: Payload, input: { id: number | string; ownerId?: number | string; staff?: Staff }) {
   if (!input.ownerId && !(input.staff && is(input.staff, 'operations'))) throw new APIError('Only the customer or operations staff can cancel a cash code.', 403)
   return inLedgerTransaction(payload, undefined, async req => {
     const doc = await payload.findByID({ collection: 'cash-out-codes', id: input.id, req: req as PayloadRequest, depth: 0, overrideAccess: true })
     if (input.ownerId && String(idOf(doc.owner)) !== String(input.ownerId)) throw new APIError('Cash code not found.', 404)
     if (doc.status !== 'ready') throw new APIError('This cash code is already closed.', 409)
+    if (doc.hold) await releaseHold(payload, req, idOf(doc.hold)!)
     return payload.update({ collection: 'cash-out-codes', id: doc.id, req: req as PayloadRequest, depth: 0, overrideAccess: true, context: decided, data: { status: 'cancelled' } })
   })
+}
+
+type AtmPayout = { type?: string | null; ledgerReference?: string | null; amount?: number | null }
+const cashSendOfAtmPayout = (tx: AtmPayout) => (tx.type === 'cash-code' && tx.ledgerReference?.startsWith('WDR-') ? tx.ledgerReference.slice(4) : null)
+
+/**
+ * A Cash Send was paid out at an ATM (the machine confirmed it, or staff settled it as paid): tell the sender it was
+ * collected. Called after the payout's completion committed, and best effort: a notice that cannot be saved never undoes
+ * the record of cash that was paid out.
+ */
+export async function cashSendDispensed(payload: Payload, tx: AtmPayout & { terminalLabel?: string }) {
+  const ref = cashSendOfAtmPayout(tx)
+  if (!ref) return
+  try {
+    const doc = (await payload.find({ collection: 'cash-out-codes', depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: ref } } })).docs[0]
+    if (doc) await payload.create({ collection: 'notifications', depth: 0, overrideAccess: true, data: { owner: idOf(doc.owner) as number, title: 'Cash Send collected', body: `${formatMoney(doc.amount)} from Cash Send ${ref} was collected at ${tx.terminalLabel ?? 'a Manshya ATM'}.`, kind: 'money' } })
+  } catch (error) { payload.logger.warn(`[cash-send] collection notice for ${ref} not saved: ${error instanceof Error ? error.message : 'unknown error'}`) }
+}
+
+/**
+ * An ATM did not pay out a Cash Send (machine report or staff settlement) and the refund has committed: record the code
+ * as cancelled rather than collected, and tell the sender the money is back. Runs after the refund, best effort: the
+ * refund, the settlement and any cassette correction never depend on it. If the record cannot be saved it is logged,
+ * and the customer still sees the send as cancelled: the list derives that from the reversed payout (cashSendShown).
+ */
+export async function cashSendNotPaid(payload: Payload, tx: AtmPayout) {
+  const ref = cashSendOfAtmPayout(tx)
+  if (!ref) return
+  try {
+    const doc = (await payload.find({ collection: 'cash-out-codes', depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: ref } } })).docs[0]
+    if (!doc || doc.status !== 'collected') return
+    const changed = await inLedgerTransaction(payload, undefined, async req => {
+      const fresh = await payload.findByID({ collection: 'cash-out-codes', id: doc.id, req: req as PayloadRequest, depth: 0, overrideAccess: true })
+      if (fresh.status !== 'collected') return false
+      await payload.update({ collection: 'cash-out-codes', id: doc.id, req: req as PayloadRequest, depth: 0, overrideAccess: true, context: decided, data: { status: 'cancelled' } })
+      return true
+    })
+    // Told once: only the call that recorded the cancellation sends the notice.
+    if (changed) await payload.create({ collection: 'notifications', depth: 0, overrideAccess: true, data: { owner: idOf(doc.owner) as number, title: 'Cash Send not paid out', body: `The ATM did not pay out Cash Send ${ref}. ${formatMoney(doc.amount)} is back in your account.`, kind: 'money' } })
+  } catch (error) { payload.logger.warn(`[cash-send] not-paid record for ${ref} not completed: ${error instanceof Error ? error.message : 'unknown error'}`) }
+}
+
+/**
+ * The status a customer sees for their Cash Send. A code recorded as collected whose ATM payout was reversed (the
+ * machine did not pay out and the money came back) shows as cancelled, even if recording that on the code failed.
+ */
+export async function cashSendShown(payload: Payload, codes: { reference?: string | null; status?: string | null; expiresAt: string }[]) {
+  const collected = codes.filter(c => c.status === 'collected' && c.reference).map(c => `WDR-${c.reference}`)
+  const reversed = collected.length ? new Set((await payload.find({ collection: 'atm-transactions', depth: 0, limit: collected.length, pagination: false, overrideAccess: true, where: { and: [{ ledgerReference: { in: collected } }, { status: { equals: 'reversed' } }] } })).docs.map(t => t.ledgerReference)) : new Set<string | null | undefined>()
+  return codes.map(c => c.status === 'ready' && new Date(c.expiresAt).getTime() < Date.now() ? 'expired' : c.status === 'collected' && reversed.has(`WDR-${c.reference}`) ? 'cancelled' : c.status)
 }

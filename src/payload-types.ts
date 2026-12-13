@@ -795,7 +795,7 @@ export interface Hold {
    * In ngwee.
    */
   amount: number;
-  source: 'card' | 'withdrawal' | 'bill-payment';
+  source: 'card' | 'withdrawal' | 'bill-payment' | 'cash-send';
   /**
    * The card transaction, withdrawal request or bill payment that placed this hold.
    */
@@ -836,7 +836,8 @@ export interface BillPayment {
   reference?: string | null;
   account: number | Account;
   owner: number | User;
-  category: 'electricity' | 'water' | 'internet' | 'school-fees' | 'retail' | 'other';
+  category:
+    'electricity' | 'water' | 'airtime' | 'data' | 'tv' | 'municipal' | 'other' | 'internet' | 'school-fees' | 'retail';
   biller: string;
   /**
    * Meter number, account number, student number, phone number...
@@ -954,8 +955,12 @@ export interface CashOutCode {
   amountKwacha?: string | null;
   channel?: ('counter' | 'atm') | null;
   codeHash: string;
+  pinHash?: string | null;
+  pinFails?: number | null;
+  hold?: (number | null) | Hold;
+  requestKey?: string | null;
   expiresAt: string;
-  status?: ('ready' | 'collected' | 'cancelled') | null;
+  status?: ('ready' | 'collected' | 'cancelled' | 'blocked') | null;
   collectedAt?: string | null;
   transaction?: (number | null) | Transaction;
   createdBy?:
@@ -1912,7 +1917,24 @@ export interface Beneficiary {
    */
   holderName?: string | null;
   /**
-   * Bank name and account number, or mobile money number, for external beneficiaries.
+   * Optional short name the customer chose.
+   */
+  nickname?: string | null;
+  /**
+   * Country of the beneficiary bank.
+   */
+  country?: ('ZM' | 'ZA') | null;
+  /**
+   * Bank code from the supported bank list.
+   */
+  bankCode?: string | null;
+  bankName?: string | null;
+  /**
+   * Account number at the beneficiary bank (digits only).
+   */
+  bankAccountNumber?: string | null;
+  /**
+   * Mobile money number, or (for older bank beneficiaries) the details as typed.
    */
   details?: string | null;
   removedAt?: string | null;
@@ -3158,6 +3180,10 @@ export interface CashOutCodesSelect<T extends boolean = true> {
   amountKwacha?: T;
   channel?: T;
   codeHash?: T;
+  pinHash?: T;
+  pinFails?: T;
+  hold?: T;
+  requestKey?: T;
   expiresAt?: T;
   status?: T;
   collectedAt?: T;
@@ -3705,6 +3731,11 @@ export interface BeneficiariesSelect<T extends boolean = true> {
   kind?: T;
   accountNumber?: T;
   holderName?: T;
+  nickname?: T;
+  country?: T;
+  bankCode?: T;
+  bankName?: T;
+  bankAccountNumber?: T;
   details?: T;
   removedAt?: T;
   createdBy?: T;
