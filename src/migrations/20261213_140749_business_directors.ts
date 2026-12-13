@@ -8,7 +8,8 @@ import { MigrateUpArgs, MigrateDownArgs, sql } from '@payloadcms/db-sqlite'
  *
  * Additive only: no existing column or row changes, no money moves, nothing touches the ledger. Atomic and safe to retry
  * (each table and index is created only if missing). Rolling back is refused while any director is recorded: they are
- * identity details staff need to approve the account, so roll forward with a fix instead.
+ * identity details staff need to approve the account, so roll forward with a fix instead. Running an older release on
+ * the upgraded database: see docs/release-business-directors.md (hold Business intake and approvals until rolled forward).
  */
 type Db = MigrateUpArgs['db']
 async function atomically(db: Db, statements: () => Promise<void>) {
