@@ -2767,6 +2767,22 @@ await check('the general ledger cut-over runs once only', async () => {
     assert.equal(l!.accountNumber, a.accountNumber, "the loan's own linked account")
     assert.ok(!(await customerLoans(payload, { ...bob, collection: 'users' } as never)).some(x => x.reference === `LNP-${run}`), "another customer's loan is never listed")
   })
+  await check('app amounts follow the server rule: malformed refused, limits inclusive, thousands commas accepted', async () => {
+    const { amountProblem, parseKwacha } = await import('../../src/lib/money')
+    for (const bad of ['-10', '10.999', '1.2.3', 'K10', '', ' ']) assert.equal(amountProblem(bad, 100), 'Invalid amount', bad)
+    assert.equal(amountProblem('10', 1_000, 500_000), undefined, 'the minimum itself is accepted')
+    assert.equal(amountProblem('5000', 1_000, 500_000), undefined, 'the maximum itself is accepted')
+    assert.match(amountProblem('9.99', 1_000, 500_000)!, /^Minimum K 10\.00$/)
+    assert.match(amountProblem('5000.01', 1_000, 500_000)!, /^Maximum K 5,000\.00$/)
+    assert.equal(amountProblem('1,250.50', 100), undefined); assert.equal(parseKwacha('1,250.50'), 125_050, 'what the server will debit')
+  })
+  await check('the App PIN lockout error is 401 and tells the customer how to restore the protection', async () => {
+    const { appPinLockedError, APP_PIN_LOCKED_MESSAGE } = await import('../../src/lib/app-pin')
+    const e = appPinLockedError()
+    assert.equal(e.status, 401)
+    assert.equal(e.message, APP_PIN_LOCKED_MESSAGE)
+    assert.match(e.message, /Sign in with your password/); assert.match(e.message, /set a new App PIN under Security/)
+  })
   await check('money goes to someone else only through a saved beneficiary; own accounts need none', async () => {
     const asUser = { ...sender, collection: 'users' } as never
     await assert.rejects(transferTarget(payload, asUser, { toAccountNumber: oAcc.accountNumber }), /beneficiary first/)

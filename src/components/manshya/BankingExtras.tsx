@@ -183,7 +183,7 @@ export function Loans({ account }: { account: AccountLite }) {
     e.preventDefault(); setErr(''); setDone('')
     const term = Number(f.termMonths), p: Record<string, string> = {}
     const ap = amountProblem(f.amount, 50_000, 50_000_000); if (ap) p.amount = ap
-    if (!Number.isInteger(term) || term < 3 || term > 60) p.termMonths = '3 to 60 months'
+    if (!/^\d+$/.test(f.termMonths.trim()) || !Number.isInteger(term) || term < 3 || term > 60) p.termMonths = '3 to 60 months'
     if (Object.keys(p).length) { setFe(p); return }
     setBusy(true); setFe({})
     try { const r = await api<{ message: string }>('loan-apply', { ...f, accountNumber: account.accountNumber }); setDone(r.message); setF(p => ({ ...p, amount: '', employment: '', monthlyIncome: '', details: '', password: '' })); await reload() } catch (er) { setErr(msg(er)); setFe(errs(er)) } finally { setBusy(false) }
@@ -193,7 +193,7 @@ export function Loans({ account }: { account: AccountLite }) {
     {data?.loans.filter(l => l.status === 'disbursed').map(l => <RepayLoan key={l.id} loan={l} onDone={reload} />)}<form onSubmit={apply} noValidate className={`${card} space-y-5`}><h2 className="text-2xl font-semibold">Apply for a loan</h2>
     <p className="text-sm text-[var(--muted)]">Subject to approval.</p>
     {done && <Banner tone="ok">{done}</Banner>}{(err || error) && <Banner tone="error">{err || error}</Banner>}
-    <AmountField id="ln-amount" value={f.amount} onChange={set('amount')} error={fe.amount} /><Field id="ln-term" label="Months to repay" value={f.termMonths} onChange={v => set('termMonths')(v.replace(/\D/g, '').slice(0, 2))} error={fe.termMonths} inputMode="numeric" />
+    <AmountField id="ln-amount" value={f.amount} onChange={set('amount')} error={fe.amount} /><Field id="ln-term" label="Months to repay" value={f.termMonths} onChange={set('termMonths')} error={fe.termMonths} inputMode="numeric" />
     <div className="grid gap-5 sm:grid-cols-2"><SelectField id="ln-purpose" label="Purpose" value={f.purpose} onChange={set('purpose')}>{purposes.map(p => <option key={p} value={p}>{p[0].toUpperCase() + p.slice(1)}</option>)}</SelectField><Field id="ln-income" label="Monthly income in K" value={f.monthlyIncome} onChange={set('monthlyIncome')} error={fe.monthlyIncome} inputMode="decimal" /></div>
     <Field id="ln-emp" label="Employer and role" value={f.employment} onChange={set('employment')} error={fe.employment} maxLength={120} />
     <div><label htmlFor="ln-details" className="sr-only">Notes (optional)</label><textarea id="ln-details" placeholder="Notes (optional)" className="field min-h-24" maxLength={1000} value={f.details} onChange={e => set('details')(e.target.value)} /></div>

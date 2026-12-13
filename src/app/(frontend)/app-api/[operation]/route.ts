@@ -2,7 +2,7 @@ import { APIError, getPayload } from 'payload'
 import config from '@payload-config'
 import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse, type AuthenticationResponseJSON, type RegistrationResponseJSON } from '@simplewebauthn/server'
 import { appAuth } from '@/lib/app-auth'
-import { verifyAppPin } from '@/lib/app-pin'
+import { verifyAppPin, APP_PIN_LOCKED_MESSAGE } from '@/lib/app-pin'
 import { clearLocked, hashPin, isLocked, pinProblem, setChallenge, setLocked, takeChallenge } from '@/lib/app-lock'
 import { pushPublicKey, pushReady } from '@/lib/push'
 import { checkOrigin, rateLimit, readJsonObject } from '@/lib/request-security'
@@ -73,7 +73,7 @@ export async function POST(request: Request, { params }: Context) {
       }
       // Too many guesses: the PIN was removed. The session ends; only the password gets back in.
       await appAuth.logout()
-      return json({ error: 'Too many wrong PINs. You were signed out and your App PIN was removed. Sign in with your password, then set a new App PIN under Security.', signedOut: true }, 401)
+      return json({ error: APP_PIN_LOCKED_MESSAGE, signedOut: true }, 401)
     }
 
     // ---- passkeys: the phone's own fingerprint or face check ----

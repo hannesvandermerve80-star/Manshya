@@ -160,7 +160,7 @@ export function PayBeneficiary({ accountNumber, onDone, onAddBeneficiary, onProo
       <dl className="divide-y divide-[var(--line)] rounded-xl border border-[var(--line)] px-5">{([
         ['Pay', display(chosen)], ['Amount', formatMoney(ngwee)],
         ...(chosen.kind === 'bank-account' && chosen.bankAccountNumber ? [['Bank', `${chosen.bankName} (${countryName(chosen.country ?? '')})`], ['Account number', chosen.bankAccountNumber]] : chosen.kind === 'manshya' ? [['Manshya account', chosen.accountNumber ?? ''], ['Account holder', chosen.holderName ?? '']] : [['Details', beneficiaryDetail(chosen)]]),
-        ['From', accountNumber], ['Arrives', chosen.kind === 'manshya' ? 'Instantly' : 'Same working day'],
+        ['From', accountNumber], ['Arrives', chosen.kind === 'manshya' ? 'Instantly' : 'Once our team pays it out'],
         ...(narrative ? [['Reference', narrative]] : []),
       ] as [string, string][]).map(([k, v]) => <div key={k} className="flex flex-wrap justify-between gap-x-6 gap-y-1 py-3 text-sm"><dt className="text-[var(--muted)]">{k}</dt><dd className="font-medium break-words">{v}</dd></div>)}</dl>
       <PasswordField id="pb-password" value={password} onChange={setPassword} error={fe.password} />

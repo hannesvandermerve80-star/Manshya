@@ -16,7 +16,7 @@ import { createHeldRequest, generateAccountNumber, heldAmountFor, isBankingLive,
 import { formatMoney, isValidAccountNumber, maskName, parseKwacha } from './money'
 import { checkBankDetails } from './banks'
 import { payoutInstruction, replaceBeneficiary, retireBeneficiary, savedBeneficiary, transferTarget, createSchedule } from './beneficiaries'
-import { verifyAppPin } from './app-pin'
+import { verifyAppPin, appPinLockedError } from './app-pin'
 export { payoutInstruction, savedBeneficiary, transferTarget }
 import { COMMITMENT_PHRASE, COMMITMENT_TERMS_VERSION, commitmentFeeNgwee } from './commitment'
 import { paymentCategories } from '../collections/BillPayments'
@@ -35,7 +35,7 @@ async function confirmAppPin(payload: Payload, user: User, pin: unknown) {
   if ((await verifyAppPin(payload, user.id, pin)) === 'locked') {
     // Every session already ended with the PIN removal; this only clears this browser's cookie.
     await appAuth.logout().catch(() => {})
-    throw new APIError('Too many wrong App PINs. You were signed out and your App PIN was removed. Sign in with your password, then set a new App PIN under Security.', 401)
+    throw appPinLockedError()
   }
 }
 
