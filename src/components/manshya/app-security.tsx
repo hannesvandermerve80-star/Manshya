@@ -69,7 +69,7 @@ export function AppSecurity({ onChanged }: { onChanged: () => void }) {
   const needsPassword = <Field id="sec-pw" type="password" label="Password" value={password} onChange={setPassword} autoComplete="current-password" />
   const subscribe = async () => {
     const reg = await navigator.serviceWorker.ready
-    if ((await Notification.requestPermission()) !== 'granted') throw new Error('Alerts are blocked for this app. Allow notifications in your phone settings, then try again.')
+    if ((await Notification.requestPermission()) !== 'granted') throw new Error('Allow notifications in your phone settings.')
     const { publicKey } = await (await fetch('/app-api/push-key', { cache: 'no-store' })).json()
     const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(publicKey) })
     await call('push-subscribe', sub.toJSON())

@@ -178,7 +178,7 @@ export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: str
     else if (sub === 'savings') body = subPage(gate(<Savings accounts={data.accounts} onDone={refresh} />))
     else if (sub === 'loans') body = subPage(savings ? <Banner>Switch to your everyday account.</Banner> : gate(<Loans account={account} />))
     else if (sub === 'commitment' && cm && commitShown) body = <div className="page"><Back label="Accounts" onClick={() => setSub(null)} />
-      <div className="content-card one-balance commit-balance"><small>COMMITMENT ACCOUNT · ZMW</small><strong>{cm.paidAt ? money(cm.feeNgwee) : 'Not paid yet'}</strong><span>{cm.paidAt ? 'Founding commitment received' : `Founding commitment fee: ${money(cm.feeNgwee)}`} · linked to account <b>{account.accountNumber}</b></span></div>
+      <div className="content-card one-balance commit-balance"><small>COMMITMENT ACCOUNT · ZMW</small><strong>{cm.paidAt ? money(cm.feeNgwee) : 'Not paid yet'}</strong><span>{cm.paidAt ? 'Received' : `Fee ${money(cm.feeNgwee)}`} · ••••{account.accountNumber.slice(-4)}</span></div>
       <CommitmentPanel c={cm} accountNumber={account.accountNumber} onDone={refresh} /></div>
     else if (sub?.startsWith('open-')) body = <div className="page"><Back label="Accounts" onClick={() => setSub(null)} /><OpenAccountForm type={sub === 'open-Business' ? 'Business' : 'Everyday'} onDone={refresh} /></div>
     else if (!picked) body = <div className="page"><PageHead title="Your accounts" />
@@ -245,7 +245,7 @@ function Receive({ data, account }: { data: Data; account: Account }) {
   return <div className="content-card"><h2>Receive money</h2>
     <PayQr accountNumber={account.accountNumber} />
     <dl className="one-dl">{([['Bank', 'Manshya Bank'], ['Account number', account.accountNumber], ['Account type', account.type]] as const).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
-    <p className="one-muted">To add money from another bank or mobile money, pay using your account number as the reference. {data.depositInstructions ?? 'Call +260 955 548 500 for our deposit details.'}</p>
+    <p className="one-muted">To add money from another bank or mobile money, pay using your account number as the reference. {data.depositInstructions ?? 'Call +260 955 548 500 for deposit details.'}</p>
     <button className={secondary} onClick={() => void navigator.clipboard?.writeText(account.accountNumber)}>Copy account number</button></div>
 }
 
@@ -271,7 +271,6 @@ function OpenAccountForm({ type, onDone }: { type: 'Everyday' | 'Business'; onDo
   if (done) return <Banner tone="ok">{done}</Banner>
   return <form onSubmit={submit} noValidate className="content-card one-form-stack">
     <h2>{type === 'Business' ? 'Open a Business account' : 'Open an Everyday account'}</h2>
-    <p className="one-muted">{type === 'Business' ? 'For your business money. We check your business details before the account is approved, then you make a first deposit to activate it.' : 'For daily spending and payments. Our team approves it, then you make a first deposit to activate it.'}</p>
     {err && <Banner tone="error">{err}</Banner>}
     {type === 'Business' && <><Field id="oa-name" label="Business name" value={businessName} onChange={setBusinessName} error={fe.businessName} /><Field id="oa-reg" label="Registration number" value={registrationNumber} onChange={setRegistrationNumber} error={fe.registrationNumber} /></>}
     <PasswordField id="oa-pw" value={password} onChange={setPassword} error={fe.password} />

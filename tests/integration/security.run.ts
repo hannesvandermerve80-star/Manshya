@@ -2783,6 +2783,18 @@ await check('the general ledger cut-over runs once only', async () => {
     assert.equal(e.message, APP_PIN_LOCKED_MESSAGE)
     assert.match(e.message, /Sign in with your password/); assert.match(e.message, /set a new App PIN under Security/)
   })
+  await check('customer confirmations are short and reveal nothing beyond the request', async () => {
+    const { messages } = await import('../../src/lib/customer-messages')
+    assert.equal(messages.resetCodeSent, 'If the email is registered, a code was sent.', 'never says whether the email exists')
+    assert.equal(messages.billPending('BIL-1', 'ZESCO'), 'Payment BIL-1 to ZESCO pending.')
+    assert.equal(messages.loanReceived('LN-1'), 'Application LN-1 received.')
+    assert.equal(messages.accountRequested('Business'), 'Business account requested.')
+    assert.equal(messages.scheduled, 'Scheduled.')
+    assert.equal(messages.cashSendExists('CS-1'), 'Cash Send CS-1 already exists. Lost the code? Cancel it and send again.')
+    assert.equal(messages.withdrawalPending('WD-1'), 'Withdrawal WD-1 pending.')
+    // The code-repeat path that uses the Cash Send message never carries the code itself.
+    for (const m of [messages.cashSendExists('CS-1'), messages.withdrawalPending('WD-1')]) assert.ok(!/\d{10}/.test(m))
+  })
   await check('money goes to someone else only through a saved beneficiary; own accounts need none', async () => {
     const asUser = { ...sender, collection: 'users' } as never
     await assert.rejects(transferTarget(payload, asUser, { toAccountNumber: oAcc.accountNumber }), /beneficiary first/)
