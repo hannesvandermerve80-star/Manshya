@@ -31,7 +31,7 @@ export function QrScanner({ onResult, onClose, parse = parsePayPayload, hint = '
   useEffect(() => {
     let stream: MediaStream | null = null, raf = 0, stopped = false
     async function start() {
-      if (!navigator.mediaDevices?.getUserMedia) { setError('This device has no camera for scanning.'); return }
+      if (!navigator.mediaDevices?.getUserMedia) { setError('This browser cannot open the camera. Open the site over HTTPS, or try another browser.'); return }
       try {
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false })
         if (stopped) { stream.getTracks().forEach(t => t.stop()); return }
