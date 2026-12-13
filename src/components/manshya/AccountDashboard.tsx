@@ -53,18 +53,18 @@ export default function AccountDashboard() {
       <p className="text-xs font-semibold tracking-[2px] text-[#6ce0b9]">MANSHYA {account.type.toUpperCase()} ACCOUNT · {account.currency}{account.nickname ? ` · ${account.nickname.toUpperCase()}` : ''}</p>
       <p className="mt-4 text-sm text-[#c3d2de]">Available balance</p>
       <p className="mt-1 text-[40px] leading-tight font-semibold tracking-[-1px]" aria-live="polite">{active || account.balance ? formatMoney(account.balance - (account.held ?? 0)) : 'K 0.00'}</p>
-      {(account.held ?? 0) > 0 && <p className="mt-1 text-sm text-[#c3d2de]">{formatMoney(account.held ?? 0)} reserved for pending payments. Balance {formatMoney(account.balance)}.</p>}
+      {(account.held ?? 0) > 0 && <p className="mt-1 text-sm text-[#c3d2de]">{formatMoney(account.held ?? 0)} reserved · Balance {formatMoney(account.balance)}</p>}
       <div className="mt-5 flex flex-wrap items-center gap-x-8 gap-y-2 text-sm"><span>Account number <b className="font-mono tracking-wide">{account.accountNumber}</b></span><span className="rounded-full border border-[#40566c] px-3 py-1 text-xs">{statusText[account.status] ?? account.status}</span>
         <button type="button" className="min-h-11 underline" onClick={() => void navigator.clipboard?.writeText(account.accountNumber)}>Copy number</button></div>
     </div>
     {account.status === 'pending-approval' && <Banner>Awaiting approval.</Banner>}
     {data.commitment && (account.status === 'approved' || data.commitment.paidAt) && (data.live ? !!data.commitment.paidAt : true) && <CommitmentPanel c={data.commitment} accountNumber={account.accountNumber} onDone={refresh} />}
-    {account.status === 'approved' && data.live && <div className={card}><h2 className="text-2xl font-semibold">Make your first deposit to activate</h2>
+    {account.status === 'approved' && data.live && <div className={card}><h2 className="text-2xl font-semibold">First deposit</h2>
       <p className="mt-3 text-sm leading-6 text-[var(--muted)]">Payment reference: <b className="text-[var(--text)]">{account.accountNumber}</b></p>
-      <p className="mt-3 text-sm leading-6">{data.depositInstructions ?? 'Call +260 955 548 500 for our deposit details and we will confirm them with you.'}</p></div>}
+      <p className="mt-3 text-sm leading-6">{data.depositInstructions ?? 'Call +260 955 548 500 for deposit details.'}</p></div>}
     {['frozen', 'closed', 'declined'].includes(account.status) && <Banner tone="error">This account is {account.status}. Call +260 955 548 500 for help.</Banner>}
     {opened && <>
-      <div className={`${card} flex flex-wrap items-center justify-between gap-4`}><div><h2 className="text-xl font-semibold">Send, pay and Cash Send in the app</h2></div><Link href="/app" className={primary}>Open the Manshya app</Link></div>
+      <div className={`${card} flex flex-wrap items-center justify-between gap-4`}><div><h2 className="text-xl font-semibold">Manshya app</h2></div><Link href="/app" className={primary}>Open</Link></div>
       <div className="flex flex-wrap gap-2" role="tablist" aria-label="Account actions">{tabs.map(x => <button key={x} role="tab" aria-selected={view === x} onClick={() => setView(x)} className={`min-h-11 rounded-xl px-4 text-sm font-semibold ${view === x ? 'bg-[#14C38E] text-[#0B1F3A]' : 'border border-[var(--line)] bg-[var(--surface)]'}`}>{x}{x === 'Notifications' && unread > 0 ? <span className="ml-2 rounded-full bg-[#0B1F3A] px-2 py-0.5 text-xs text-white" aria-label={`${unread} unread`}>{unread}</span> : null}</button>)}</div>
       {view === 'Transactions' && <Transactions data={data} filters={filters} setFilters={f => { setFilters(f); setPage(1) }} page={page} setPage={setPage} />}
       {view === 'Receive money' && <Locked locked={!data.live}><div className={card}><h2 className="text-2xl font-semibold">Receive money</h2>

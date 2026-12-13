@@ -25,7 +25,7 @@ export function Savings({ accounts, onDone }: { accounts: AccountLite[]; onDone:
   }
   return <div className="space-y-6">
     <div className={card}><h2 className="text-2xl font-semibold">Savings accounts</h2>
-      {!savings.length ? <p className="mt-5 text-sm text-[var(--muted)]">You have no savings accounts yet.</p> : <ul className="mt-5 grid gap-4 sm:grid-cols-2">{savings.map(a => <SavingsCard key={a.accountNumber} account={a} onDone={onDone} />)}</ul>}</div>
+      {!savings.length ? <p className="mt-5 text-sm text-[var(--muted)]">No savings accounts.</p> : <ul className="mt-5 grid gap-4 sm:grid-cols-2">{savings.map(a => <SavingsCard key={a.accountNumber} account={a} onDone={onDone} />)}</ul>}</div>
     <form onSubmit={open} noValidate className={`${card} space-y-5`}><h3 className="text-lg font-semibold">Open a savings account</h3>
       {done && <Banner tone="ok">{done}</Banner>}{error && <Banner tone="error">{error}</Banner>}
       <div className="grid gap-5 sm:grid-cols-3"><Field id="sv-name" label="Name" value={nickname} onChange={setNickname} error={fe.nickname} maxLength={60} /><Field id="sv-target" label="Goal in K (optional)" value={target} onChange={setTarget} error={fe.target} inputMode="decimal" /><Field id="sv-date" type="date" label="Target date (optional)" value={date} onChange={setDate} /></div>
@@ -49,7 +49,7 @@ export function Cards({ account }: { account: AccountLite }) {
   const [network, setNetwork] = useState<'visa' | 'mastercard'>('visa')
   const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [done, setDone] = useState(''), [last4, setLast4] = useState(''), [fe, setFe] = useState<Record<string, string>>({}), [password, setPassword] = useState(''), [limit, setLimit] = useState('')
   async function run(body: object, ok: string) { setBusy(true); setErr(''); setFe({}); setDone(''); try { await api('card-action', body); setDone(ok); await reload() } catch (e) { setErr(msg(e)); setFe(errs(e)) } finally { setBusy(false) } }
-  async function request() { setBusy(true); setErr(''); setDone(''); try { await api('card-request', { accountNumber: account.accountNumber, network }); setDone('Card requested. We will tell you here and by email when it is ready.'); await reload() } catch (e) { setErr(msg(e)) } finally { setBusy(false) } }
+  async function request() { setBusy(true); setErr(''); setDone(''); try { await api('card-request', { accountNumber: account.accountNumber, network }); setDone('Card requested.'); await reload() } catch (e) { setErr(msg(e)) } finally { setBusy(false) } }
   const hasOpen = data?.cards.some(c => ['requested', 'issued', 'active', 'blocked'].includes(c.status))
   return <div className="space-y-6"><div className={card}><h2 className="text-2xl font-semibold">Debit card</h2>
     {(error || err) && <div className="mt-4"><Banner tone="error">{error || err}</Banner></div>}{done && <div className="mt-4"><Banner tone="ok">{done}</Banner></div>}
@@ -111,7 +111,7 @@ function Alerts({ p, onSaved }: { p: Profile; onSaved: () => Promise<void> }) {
 export function ForgotPassword({ onBack }: { onBack: () => void }) {
   const [email, setEmail] = useState(''), [code, setCode] = useState(''), [next, setNext] = useState(''), [sent, setSent] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState(''), [done, setDone] = useState('')
   async function send(e: FormEvent) { e.preventDefault(); setBusy(true); setError(''); try { await api('reset-request', { email }); setSent(true) } catch (er) { setError(msg(er)) } finally { setBusy(false) } }
-  async function reset(e: FormEvent) { e.preventDefault(); setBusy(true); setError(''); try { await api('reset-confirm', { email, code, newPassword: next }); setDone('Your password was changed. You can log in now.') } catch (er) { setError(msg(er)) } finally { setBusy(false) } }
+  async function reset(e: FormEvent) { e.preventDefault(); setBusy(true); setError(''); try { await api('reset-confirm', { email, code, newPassword: next }); setDone('Password changed.') } catch (er) { setError(msg(er)) } finally { setBusy(false) } }
   if (done) return <div className="mt-7 space-y-4"><Banner tone="ok">{done}</Banner><button className={primary} onClick={onBack}>Back to log in</button></div>
   return <div className="mt-7 space-y-4"><h2 className="text-2xl font-semibold">Reset your password</h2>{error && <Banner tone="error">{error}</Banner>}
     {!sent ? <form onSubmit={send} noValidate className="space-y-4"><Field id="fp-email" type="email" label="Email address" value={email} onChange={setEmail} autoComplete="email" /><div className="flex gap-3"><button className={primary} disabled={busy || !email}>{busy ? 'Sending…' : 'Send code'}</button><button type="button" className={secondary} onClick={onBack}>Back</button></div></form>
