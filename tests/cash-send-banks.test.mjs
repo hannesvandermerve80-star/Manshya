@@ -47,3 +47,10 @@ test('the Cash Send expiry is configurable within 1 to 168 hours', () => {
     process.env.CASH_SEND_EXPIRY_HOURS = 'x'; assert.equal(cashSendHours(), 24)
   } finally { if (before === undefined) delete process.env.CASH_SEND_EXPIRY_HOURS; else process.env.CASH_SEND_EXPIRY_HOURS = before }
 })
+
+test('saved home shortcuts keep working: renamed labels move, unknown ones are dropped before the limit', async () => {
+  const { migrateFavourites } = await import('../src/components/mobile/shortcuts.ts')
+  assert.deepEqual(migrateFavourites(['Transact', 'Scan to pay', 'Spending', 'Airtime and power', 'Cards']), ['Transfers', 'Accounts', 'Payments', 'Cards'])
+  assert.deepEqual(migrateFavourites(['Gone', 'Old', 'Missing', 'Nope', 'Cash code']), ['Cash Send'])
+  assert.deepEqual(migrateFavourites('not a list'), [])
+})

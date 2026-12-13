@@ -1,4 +1,6 @@
-import { APIError, type Payload } from 'payload'
+import { APIError, type Payload, type PayloadRequest } from 'payload'
+import { coolingOff, inLedgerTransaction } from './ledger'
+import { formatMoney } from './money'
 import type { User } from '@/payload-types'
 import { bankByCode, countryName } from './banks'
 
@@ -41,3 +43,42 @@ export function payoutInstruction(b: { kind: string; name: string; bankName?: st
   return `${b.details ?? ''} · ${b.name}` // a bank beneficiary saved before structured details
 }
 
+
+/**
+ * Replace a beneficiary whose account details changed, in one transaction: the old entry is retired and the new one
+ * created together, so a failed save leaves the original active. The new entry starts its own cooling-off period.
+ */
+export async function replaceBeneficiary(payload: Payload, id: number | string, data: Record<string, unknown>) {
+  return inLedgerTransaction(payload, undefined, async req => {
+    await payload.update({ collection: 'beneficiaries', id, req: req as PayloadRequest, overrideAccess: true, depth: 0, data: { removedAt: new Date().toISOString() } })
+    return payload.create({ collection: 'beneficiaries', req: req as PayloadRequest, overrideAccess: true, depth: 0, data: data as never })
+  })
+}
+
+/**
+ * Remove a beneficiary and, in the same transaction, cancel the customer's active scheduled payments to that account,
+ * so removing someone really stops paying them. Returns how many scheduled payments were cancelled.
+ */
+export async function retireBeneficiary(payload: Payload, ownerId: number | string, row: { id: number | string; kind: string; accountNumber?: string | null }) {
+  return inLedgerTransaction(payload, undefined, async req => {
+    const r = req as PayloadRequest
+    await payload.update({ collection: 'beneficiaries', id: row.id, req: r, overrideAccess: true, depth: 0, data: { removedAt: new Date().toISOString() } })
+    if (row.kind !== 'manshya' || !row.accountNumber) return 0
+    const schedules = await payload.find({ collection: 'scheduled-transfers', req: r, depth: 0, limit: 0, pagination: false, overrideAccess: true, where: { and: [{ owner: { equals: ownerId } }, { status: { equals: 'active' } }, { toAccountNumber: { equals: row.accountNumber } }] } })
+    for (const s of schedules.docs) await payload.update({ collection: 'scheduled-transfers', id: s.id, req: r, overrideAccess: true, depth: 0, data: { status: 'cancelled' } })
+    return schedules.docs.length
+  })
+}
+
+/**
+ * The cooling-off rule for payouts to another bank or mobile money, the same as for transfers: a payment above the
+ * new-recipient limit waits until the beneficiary has been saved for the cooling-off period. Changed details are a new
+ * beneficiary, so they wait too. Returns a refusal message, or null.
+ */
+export function payoutCoolingRefusal(b: { createdAt: string }, amount: number, now = Date.now()) {
+  const cool = coolingOff()
+  if (amount <= cool.newRecipientLimit) return null
+  const age = now - new Date(b.createdAt).getTime()
+  if (age >= cool.hours * 3_600_000) return null
+  return `For your protection, payments to a new beneficiary are limited to ${formatMoney(cool.newRecipientLimit)} for the first ${cool.hours} hours after you save them. Send a smaller amount now, or wait until the cooling-off period ends.`
+}

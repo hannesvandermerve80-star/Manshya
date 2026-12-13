@@ -33,7 +33,7 @@ export function BeneficiaryManager({ onChanged }: { onChanged?: () => void }) {
   async function remove(e: FormEvent) {
     e.preventDefault(); if (!removing) return
     setBusy(true); setErr('')
-    try { await api('beneficiary-delete', { id: removing.id, password }); setDone(`${removing.name} was removed.`); setRemoving(null); setPassword(''); await reload(); onChanged?.() }
+    try { const r = await api<{ cancelledSchedules?: number }>('beneficiary-delete', { id: removing.id, password }); const n = r.cancelledSchedules ?? 0; setDone(`${removing.name} was removed.${n ? ` ${n} scheduled payment${n === 1 ? ' was' : 's were'} cancelled.` : ''}`); setRemoving(null); setPassword(''); await reload(); onChanged?.() }
     catch (er) { setErr(msg(er)) } finally { setBusy(false) }
   }
   if (editing) return <BeneficiaryForm existing={editing === 'new' ? null : editing} onCancel={() => setEditing(null)} onSaved={async m => { setDone(m); setEditing(null); await reload(); onChanged?.() }} />
@@ -52,7 +52,7 @@ export function BeneficiaryManager({ onChanged }: { onChanged?: () => void }) {
     </div>
     {removing && <form onSubmit={remove} noValidate className={`${card} space-y-4`}>
       <h3 className="text-lg font-semibold">Remove {display(removing)}?</h3>
-      <p className="text-sm text-[var(--muted)]">{beneficiaryDetail(removing)}. Scheduled payments to them stop working. Confirm with your password.</p>
+      <p className="text-sm text-[var(--muted)]">{beneficiaryDetail(removing)}. Any scheduled payments to them are cancelled too. Confirm with your password.</p>
       {err && <Banner tone="error">{err}</Banner>}
       <PasswordField id="bd-password" value={password} onChange={setPassword} />
       <div className="flex gap-3"><button className={primary} disabled={busy || !password}>{busy ? 'Removing…' : 'Remove beneficiary'}</button><button type="button" className={secondary} onClick={() => setRemoving(null)}>Keep</button></div>

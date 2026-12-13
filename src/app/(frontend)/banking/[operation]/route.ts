@@ -10,6 +10,7 @@ import { otpRequired, sendOtp, verifyOtp, type Channel } from '@/lib/otp'
 import { createHeldRequest, heldAmountFor, isBankingLive, limits, postTransfer, maskName, requireBankingLive } from '@/lib/ledger'
 import { formatMoney, isValidAccountNumber, parseKwacha } from '@/lib/money'
 import { handlePost, handlePublic, handleRead, payoutInstruction, postOperations, readOperations, savedBeneficiary, spendingAccount, transferTarget } from '@/lib/banking-ops'
+import { payoutCoolingRefusal } from '@/lib/beneficiaries'
 import { emailAlert } from '@/lib/alerts'
 import { statementHtml } from '@/lib/statement-html'
 import { COMMITMENT_PHRASE, COMMITMENT_TERMS_VERSION, commitmentFeeNgwee, commitmentPoints } from '@/lib/commitment'
@@ -210,7 +211,11 @@ export async function POST(request: Request, context: Context) {
       // Payouts to another bank or mobile money go only to a saved beneficiary; the instruction is built from it.
       const beneficiary = await savedBeneficiary(payload, user, body.beneficiaryId, ['bank-account', 'mobile-money'])
       if (!beneficiary) return json({ error: 'Choose a saved bank or mobile money beneficiary. Add them under Transfers first.', errors: { beneficiaryId: 'Choose a saved beneficiary.' } }, 400)
-      const method = beneficiary.kind as 'bank-account' | 'mobile-money', details = payoutInstruction(beneficiary).slice(0, 200)
+      const method = beneficiary.kind as 'bank-account' | 'mobile-money', details = payoutInstruction(beneficiary)
+      // The complete instruction must reach staff: never shortened. (Only a beneficiary saved before the detail checks can be this long.)
+      if (details.length > 200) return json({ error: 'This beneficiary\'s details are too long to pay out. Edit the beneficiary with the current form, then pay again.', errors: { beneficiaryId: 'Update this beneficiary first.' } }, 409)
+      const cooling = payoutCoolingRefusal(beneficiary, amount)
+      if (cooling) return json({ error: cooling, errors: { amount: cooling } }, 409)
       if (amount > (mine.balance ?? 0) - await heldAmountFor(payload, user, mine.id)) return json({ error: 'Insufficient funds.', errors: { amount: 'More than your available balance.' } }, 409)
       const open = await payload.count({ collection: 'withdrawal-requests', overrideAccess: true, where: { and: [{ account: { equals: mine.id } }, { status: { in: ['pending', 'approved'] } }] } })
       if (open.totalDocs >= 3) return json({ error: 'You already have 3 withdrawal requests waiting. Please wait for them to be processed.' }, 409)

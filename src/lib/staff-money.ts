@@ -263,8 +263,9 @@ export async function createCashSend(payload: Payload, input: { ownerId: number 
     if (await looksLikeStructuring(payload, req, input.ownerId, input.amount, riskLimits().largeAmount)) await raiseFlag(payload, req, input.accountId, 'structuring', `Several payments out today just under ${formatMoney(riskLimits().largeAmount)}; latest a ${formatMoney(input.amount)} Cash Send`)
     const reference = `CS-${randomUUID().slice(0, 8).toUpperCase()}`
     const expiresAt = new Date(now.getTime() + cashSendHours() * 3_600_000)
-    // The hold outlives the code by a few minutes, so a redemption that starts just before expiry can still spend it.
-    const hold = await placeHold(payload, req, { accountId: input.accountId, amount: input.amount, sourceReference: reference, expiresAt: new Date(expiresAt.getTime() + 5 * 60_000), source: 'cash-send' })
+    // The reservation ends exactly when the code expires: from then on the money is the sender's again (and an expired
+    // code cannot be collected).
+    const hold = await placeHold(payload, req, { accountId: input.accountId, amount: input.amount, sourceReference: reference, expiresAt, source: 'cash-send' })
     // Unique among codes that can still be redeemed (a collision is about 1 in 10^10 per live code; retry if one happens).
     const live = (await payload.find({ collection: 'cash-out-codes', req: r, depth: 0, limit: 0, pagination: false, overrideAccess: true, where: { and: [{ status: { equals: 'ready' } }, { expiresAt: { greater_than: now.toISOString() } }] } })).docs
     let code = ''
@@ -280,24 +281,29 @@ export async function createCashSend(payload: Payload, input: { ownerId: number 
 }
 
 /**
- * A wrong withdrawal PIN is counted on the code, outside any payout transaction (so the count survives the refusal).
- * The third wrong PIN blocks the code and releases the reservation: the money is available to the sender again.
+ * Count a wrong withdrawal PIN on the code. The count and the blocking decision come from one fresh read inside a ledger
+ * transaction, so concurrent attempts are serialised and each counts exactly once; the refusal is raised only after
+ * the count commits. The third wrong PIN blocks the code: the release of its reservation, the blocked status and the
+ * sender's notice commit together.
  */
-async function wrongCashPin(payload: Payload, doc: { id: number | string; pinFails?: number | null; owner: unknown; reference?: string | null; amount: number }) {
-  const fails = (doc.pinFails ?? 0) + 1
-  if (fails < MAX_CASH_PIN_FAILS) {
-    await payload.update({ collection: 'cash-out-codes', id: doc.id, depth: 0, overrideAccess: true, data: { pinFails: fails } as never })
-    const left = MAX_CASH_PIN_FAILS - fails
-    throw new APIError(`The withdrawal PIN is not correct. ${left} attempt${left === 1 ? '' : 's'} left before this code is blocked.`, 403)
-  }
-  await inLedgerTransaction(payload, undefined, async req => {
-    const fresh = await payload.findByID({ collection: 'cash-out-codes', id: doc.id, req: req as PayloadRequest, depth: 0, overrideAccess: true })
-    if (fresh.status !== 'ready') return
+async function wrongCashPin(payload: Payload, id: number | string): Promise<never> {
+  const outcome = await inLedgerTransaction(payload, undefined, async req => {
+    const r = req as PayloadRequest
+    const fresh = await payload.findByID({ collection: 'cash-out-codes', id, req: r, depth: 0, overrideAccess: true })
+    if (fresh.status !== 'ready') return { closed: true as const }
+    const fails = (fresh.pinFails ?? 0) + 1
+    if (fails < MAX_CASH_PIN_FAILS) {
+      await payload.update({ collection: 'cash-out-codes', id, req: r, depth: 0, overrideAccess: true, data: { pinFails: fails } as never })
+      return { left: MAX_CASH_PIN_FAILS - fails }
+    }
     if (fresh.hold) await releaseHold(payload, req, idOf(fresh.hold)!)
-    await payload.update({ collection: 'cash-out-codes', id: doc.id, req: req as PayloadRequest, depth: 0, overrideAccess: true, context: decided, data: { status: 'blocked', pinFails: fails } as never })
-    await payload.create({ collection: 'notifications', req: req as PayloadRequest, depth: 0, overrideAccess: true, data: { owner: idOf(doc.owner) as number, title: 'Cash Send blocked', body: `Cash Send ${doc.reference} was blocked after ${MAX_CASH_PIN_FAILS} wrong withdrawal PINs. ${formatMoney(doc.amount)} is available in your account again.`, kind: 'security' } })
+    await payload.update({ collection: 'cash-out-codes', id, req: r, depth: 0, overrideAccess: true, context: decided, data: { status: 'blocked', pinFails: fails } as never })
+    await payload.create({ collection: 'notifications', req: r, depth: 0, overrideAccess: true, data: { owner: idOf(fresh.owner) as number, title: 'Cash Send blocked', body: `Cash Send ${fresh.reference} was blocked after ${MAX_CASH_PIN_FAILS} wrong withdrawal PINs. ${formatMoney(fresh.amount)} is available in your account again.`, kind: 'security' } })
+    return { blocked: true as const }
   })
-  throw new APIError(`The withdrawal PIN was wrong ${MAX_CASH_PIN_FAILS} times. This code is now blocked and the money has gone back to the sender.`, 403)
+  if ('closed' in outcome) throw new APIError('This cash code is already closed. It cannot be collected again.', 409)
+  if ('blocked' in outcome) throw new APIError(`The withdrawal PIN was wrong ${MAX_CASH_PIN_FAILS} times. This code is now blocked and the money has gone back to the sender.`, 403)
+  throw new APIError(`The withdrawal PIN is not correct. ${outcome.left} attempt${outcome.left === 1 ? '' : 's'} left before this code is blocked.`, 403)
 }
 
 /**
@@ -318,7 +324,7 @@ export async function collectCashCode(payload: Payload, input: { id: number | st
   if (!isCashCodeFormat(presented) || !cashCodeMatches(payload, before.reference, presented, before.codeHash)) throw new APIError('Enter the code exactly as the sender shared it. It does not match.', 400)
   if (before.pinHash) {
     const pin = String(input.pin ?? '')
-    if (!/^\d{4}$/.test(pin) || !checkPin(pin, before.pinHash)) await wrongCashPin(payload, before)
+    if (!/^\d{4}$/.test(pin) || !checkPin(pin, before.pinHash)) await wrongCashPin(payload, before.id)
   }
   return inLedgerTransaction(payload, undefined, async req => {
     const doc = await payload.findByID({ collection: 'cash-out-codes', id: input.id, req: req as PayloadRequest, depth: 0, overrideAccess: true })

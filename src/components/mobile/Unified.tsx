@@ -18,6 +18,7 @@ import SupportForm from '../manshya/SupportForm'
 import { Converter, QuoteForm, RateBoard } from '../manshya/FxExchange'
 import { AppSecurity } from '../manshya/app-security'
 import { Icon, type IconName } from './icons'
+import { migrateFavourites } from './shortcuts'
 
 // One place per job: Accounts (balances, history, statements, savings, loans, Cash Send), Transfers (saved
 // beneficiaries and your own accounts), Payments (bills by category). No feature has two entries.
@@ -298,7 +299,7 @@ function HomeScreen({ name, lockable, data, account, unread, go, refresh }: { na
   const commitShown = showCommitment(data, account)
   const favKey = 'manshya.favourites'
   const [favs, setFavs] = useState<string[]>([]), [editing, setEditing] = useState(false)
-  useEffect(() => { try { const v = JSON.parse(window.localStorage.getItem(favKey) ?? '[]'); if (Array.isArray(v)) setFavs(v.filter(x => typeof x === 'string').slice(0, 4)) } catch { /* storage unavailable */ } }, [])
+  useEffect(() => { try { const raw = JSON.parse(window.localStorage.getItem(favKey) ?? '[]'); const v = migrateFavourites(raw); setFavs(v); if (JSON.stringify(v) !== JSON.stringify(raw)) window.localStorage.setItem(favKey, JSON.stringify(v)) } catch { /* storage unavailable */ } }, [])
   const togglePin = (label: string) => setFavs(cur => { const next = cur.includes(label) ? cur.filter(x => x !== label) : cur.length >= 4 ? cur : [...cur, label]; try { window.localStorage.setItem(favKey, JSON.stringify(next)) } catch { /* storage unavailable */ } return next })
   const [slide, setSlide] = useState(0), [paused, setPaused] = useState(false)
   useEffect(() => {

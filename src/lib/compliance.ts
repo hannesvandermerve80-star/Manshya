@@ -27,7 +27,7 @@ const outflowTypes = ['transfer-out', 'withdrawal', 'payment', 'card-purchase'] 
 
 /**
  * What a customer has moved out today (Lusaka time), across all their accounts: posted outflows plus funds still held
- * for outflows started today (card authorisations, withdrawal requests, bill payments). A held amount that is later
+ * for outflows started today and not yet expired (card authorisations, withdrawal requests, bill payments, Cash Send). A held amount that is later
  * posted is counted once: the hold closes when it is captured.
  */
 export async function outflowToday(payload: Payload, req: Partial<PayloadRequest> | undefined, ownerId: number | string, excludeHoldId?: number | string) {
@@ -35,7 +35,8 @@ export async function outflowToday(payload: Payload, req: Partial<PayloadRequest
   let total = 0
   for (const [collection, where] of [
     ['transactions', { and: [{ owner: { equals: ownerId } }, { direction: { equals: 'debit' } }, { type: { in: [...outflowTypes] } }, { createdAt: { greater_than_equal: since } }] }],
-    ['holds', { and: [{ owner: { equals: ownerId } }, { status: { equals: 'active' } }, { createdAt: { greater_than_equal: since } }, ...(excludeHoldId !== undefined ? [{ id: { not_equals: excludeHoldId } }] : [])] }],
+    // An expired hold reserves nothing (it can no longer be spent or captured), so it no longer counts as outflow.
+    ['holds', { and: [{ owner: { equals: ownerId } }, { status: { equals: 'active' } }, { createdAt: { greater_than_equal: since } }, { expiresAt: { greater_than: new Date().toISOString() } }, ...(excludeHoldId !== undefined ? [{ id: { not_equals: excludeHoldId } }] : [])] }],
   ] as const) {
     for (let page = 1; ; page++) {
       const res = await payload.find({ collection, req: req as PayloadRequest, depth: 0, limit: 200, page, sort: 'id', overrideAccess: true, select: { amount: true }, where: where as never })

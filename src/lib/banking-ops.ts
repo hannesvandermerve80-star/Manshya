@@ -14,12 +14,11 @@ import { checkOtp, otpRequired, sendOtp, verifyOtp } from './otp'
 import { createHeldRequest, generateAccountNumber, heldAmountFor, isBankingLive, limits, loanOutstanding, postLoanRepayment, raiseFlag, requireBankingLive, riskLimits } from './ledger'
 import { formatMoney, isValidAccountNumber, maskName, parseKwacha } from './money'
 import { checkBankDetails } from './banks'
-import { payoutInstruction, savedBeneficiary, transferTarget } from './beneficiaries'
+import { payoutInstruction, replaceBeneficiary, retireBeneficiary, savedBeneficiary, transferTarget } from './beneficiaries'
 import { verifyAppPin } from './app-pin'
 export { payoutInstruction, savedBeneficiary, transferTarget }
 import { COMMITMENT_PHRASE, COMMITMENT_TERMS_VERSION, commitmentFeeNgwee } from './commitment'
 import { paymentCategories } from '../collections/BillPayments'
-import { outflowRefusal } from './compliance'
 
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'private, no-store' } })
 const text = (value: unknown, max: number) => (typeof value === 'string' ? value.trim().slice(0, max) : '')
@@ -216,9 +215,10 @@ export async function handlePost(operation: string, request: Request, payload: P
     if (!row) return json({ error: 'Beneficiary not found.' }, 404)
     // Removing a payee is a security change: it needs the password, like adding or editing one.
     await confirm(user, body)
-    await payload.update({ collection: 'beneficiaries', id: row.id, overrideAccess: true, depth: 0, data: { removedAt: new Date().toISOString() } })
-    await addNotification(payload, undefined, user.id, 'Beneficiary removed', `${row.name} was removed from your beneficiaries. If this was not you, call +260 955 548 500.`, 'security')
-    return json({ ok: true })
+    // Removing someone also cancels the scheduled payments to them (in the same transaction).
+    const cancelled = await retireBeneficiary(payload, user.id, row)
+    await addNotification(payload, undefined, user.id, 'Beneficiary removed', `${row.name} was removed from your beneficiaries${cancelled ? ` and ${cancelled} scheduled payment${cancelled === 1 ? '' : 's'} to them ${cancelled === 1 ? 'was' : 'were'} cancelled` : ''}. If this was not you, call +260 955 548 500.`, 'security')
+    return json({ ok: true, cancelledSchedules: cancelled })
   }
   if (operation === 'beneficiary-save') {
     const kind = String(body.kind ?? ''), name = text(body.name, 80), nickname = text(body.nickname, 40)
@@ -255,14 +255,13 @@ export async function handlePost(operation: string, request: Request, payload: P
       if (!sameRecipient(existing as unknown as Record<string, unknown>, data)) {
         // Different account details are a new recipient: the old entry is retired and the new one starts its own
         // cooling-off period, so an edit can never redirect payments to an account that was not checked.
-        await payload.update({ collection: 'beneficiaries', id, overrideAccess: true, depth: 0, data: { removedAt: new Date().toISOString() } })
-        await payload.create({ collection: 'beneficiaries', overrideAccess: true, depth: 0, data: data as never })
+        await replaceBeneficiary(payload, id, data)
       } else await payload.update({ collection: 'beneficiaries', id, overrideAccess: true, depth: 0, data: { name, nickname: nickname || null } })
       await addNotification(payload, undefined, user.id, 'Beneficiary changed', `${name} was updated in your beneficiaries. If this was not you, call +260 955 548 500.`, 'security')
     } else {
-      const count = await payload.count({ collection: 'beneficiaries', overrideAccess: true, where: { and: [owner, { removedAt: { exists: false } }] } })
+      const count = await payload.count({ collection: 'beneficiaries', overrideAccess: false, user, where: { and: [owner, { removedAt: { exists: false } }] } })
       if (count.totalDocs >= 50) return json({ error: 'You can save up to 50 beneficiaries. Remove one first.' }, 409)
-      const saved = await payload.find({ collection: 'beneficiaries', overrideAccess: true, depth: 0, limit: 100, pagination: false, where: { and: [owner, { removedAt: { exists: false } }, { kind: { equals: kind } }] } })
+      const saved = await payload.find({ collection: 'beneficiaries', overrideAccess: false, user, depth: 0, limit: 100, pagination: false, where: { and: [owner, { removedAt: { exists: false } }, { kind: { equals: kind } }] } })
       if (saved.docs.some(b => sameRecipient(b as unknown as Record<string, unknown>, data))) return json({ error: 'This beneficiary is already saved.' }, 409)
       await payload.create({ collection: 'beneficiaries', overrideAccess: true, depth: 0, data: data as never })
       await addNotification(payload, undefined, user.id, 'Beneficiary added', `${name} was added to your beneficiaries. If this was not you, call +260 955 548 500.`, 'security')
@@ -456,8 +455,8 @@ export async function handlePost(operation: string, request: Request, payload: P
     if (account.type === 'Savings') return json({ error: 'Cash Send uses your everyday account. Move money out of savings first.' }, 409)
     // The App PIN authorises the transaction (wrong PINs count toward the same limit as unlocking the app).
     await confirmAppPin(payload, user, body.appPin)
-    const refusal = await outflowRefusal(payload, undefined, user.id, amount!)
-    if (refusal) return json({ error: refusal.message, errors: { amount: refusal.message } }, 403)
+    // Limits and compliance are checked inside createCashSend, after a repeated request is recognised, so a retry
+    // returns the first send instead of being counted again.
     const result = await createCashSend(payload, { ownerId: user.id, accountId: account.id, amount: amount!, pin: body.withdrawalPin as string, requestKey: typeof body.requestKey === 'string' ? body.requestKey : '' })
     if (result.repeated) return json({ ok: true, repeated: true, reference: result.reference, amount: result.amount, expiresAt: result.expiresAt, message: `Cash Send ${result.reference} was already created. Its code was shown once; if you did not keep it, cancel it and send again.` })
     await addNotification(payload, undefined, user.id, 'Cash Send created', `Cash Send ${result.reference} for ${formatMoney(result.amount)} is reserved from account ${account.accountNumber}. It can be collected until ${new Date(result.expiresAt).toLocaleString('en-GB', { timeZone: 'Africa/Lusaka', dateStyle: 'medium', timeStyle: 'short' })}. Share the code and PIN only with the person collecting it.`, 'money')
