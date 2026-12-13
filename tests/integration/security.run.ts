@@ -2614,10 +2614,10 @@ await check('the general ledger cut-over runs once only', async () => {
     await runDueSchedules(payload)
     assert.equal(await balance(sAcc.id as number), s0 - 1_500)
   })
-  await check('a scheduled payment whose notice cannot be saved stays due and is paid exactly once when it runs again', async () => {
+  await check('a scheduled payment whose notice cannot be saved stays due, unchanged, and is paid exactly once on the next run', async () => {
     const { runDueSchedules } = await import('../../src/lib/scheduled-transfers')
     const runAt = new Date(Date.now() - 60_000).toISOString()
-    const sched = await payload.create({ collection: 'scheduled-transfers', overrideAccess: true, depth: 0, data: { owner: sender.id, account: sAcc.id, toAccountNumber: oAcc.accountNumber, amount: 1_200, frequency: 'once', nextRunAt: runAt, status: 'active' } as never })
+    const sched = await payload.create({ collection: 'scheduled-transfers', overrideAccess: true, depth: 0, data: { owner: sender.id, account: sAcc.id, toAccountNumber: oAcc.accountNumber, amount: 1_200, frequency: 'weekly', nextRunAt: runAt, status: 'active' } as never })
     const s0 = await balance(sAcc.id as number)
     const create = payload.create.bind(payload); let failed = false
     payload.create = (async (args: Parameters<typeof create>[0]) => {
@@ -2628,12 +2628,14 @@ await check('the general ledger cut-over runs once only', async () => {
     assert.ok(failed)
     const after = await payload.findByID({ collection: 'scheduled-transfers', id: sched.id, overrideAccess: true, depth: 0 })
     assert.equal(await balance(sAcc.id as number), s0, 'nothing was paid while the notice failed')
-    assert.ok(after.status === 'active' || after.status === 'stopped')
-    await payload.update({ collection: 'scheduled-transfers', id: sched.id, overrideAccess: true, depth: 0, data: { nextRunAt: runAt, status: 'active', failures: 0 } as never })
-    await runDueSchedules(payload)
+    assert.equal(after.status, 'active'); assert.equal(new Date(after.nextRunAt).toISOString(), runAt, 'the occurrence is still due'); assert.ok(!after.failures, 'not recorded as a failed payment')
+    await runDueSchedules(payload) // no repair: the next run simply pays it
     assert.equal(await balance(sAcc.id as number), s0 - 1_200)
-    assert.equal((await payload.findByID({ collection: 'scheduled-transfers', id: sched.id, overrideAccess: true, depth: 0 })).status, 'completed')
-    assert.ok((await payload.count({ collection: 'notifications', overrideAccess: true, where: { and: [{ owner: { equals: sender.id } }, { title: { equals: 'Scheduled transfer sent' } }] } })).totalDocs >= 1)
+    const done = await payload.findByID({ collection: 'scheduled-transfers', id: sched.id, overrideAccess: true, depth: 0 })
+    assert.equal(done.status, 'active'); assert.ok(new Date(done.nextRunAt).getTime() > Date.now(), 'advanced to next week')
+    await runDueSchedules(payload)
+    assert.equal(await balance(sAcc.id as number), s0 - 1_200, 'paid exactly once')
+    await payload.update({ collection: 'scheduled-transfers', id: sched.id, overrideAccess: true, depth: 0, data: { status: 'cancelled' } as never })
   })
   await check('money goes to someone else only through a saved beneficiary; own accounts need none', async () => {
     const asUser = { ...sender, collection: 'users' } as never

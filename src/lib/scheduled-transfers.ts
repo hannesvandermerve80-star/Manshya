@@ -47,12 +47,16 @@ export async function runDueSchedules(payload: Payload, now = new Date()) {
         await payload.update({ collection: 'scheduled-transfers', id: s.id, req: req as PayloadRequest, overrideAccess: true, depth: 0, data: nextState(s, true, 'Sent') as never })
         // The in-app notice commits with the run: if it cannot be saved, the run stays due and is retried with the same
         // transfer key (no second debit).
-        await payload.create({ collection: 'notifications', req: req as PayloadRequest, depth: 0, overrideAccess: true, data: { owner: owner.id, title: 'Scheduled transfer sent', body: `${formatMoney(s.amount)} was sent to ${s.toAccountNumber}.`, kind: 'money' } })
+        try { await payload.create({ collection: 'notifications', req: req as PayloadRequest, depth: 0, overrideAccess: true, data: { owner: owner.id, title: 'Scheduled transfer sent', body: `${formatMoney(s.amount)} was sent to ${s.toAccountNumber}.`, kind: 'money' } }) }
+        catch (e) { throw new NoticeFailed(e) }
         return { ownerId: owner.id, amount: s.amount, to: s.toAccountNumber }
       })
       if (!sent) { skipped++; continue }
       ran++
     } catch (e) {
+      // Only the notice failed: the payment rolled back with it and the occurrence stays due, unchanged, for the next run
+      // (the same transfer key makes the retry safe). It is not recorded as a failed payment.
+      if (e instanceof NoticeFailed) { skipped++; continue }
       const result = (e instanceof Error ? e.message : 'Could not be sent.').slice(0, 280)
       // Recorded only if the schedule is still active and due: a cancelled schedule stays cancelled.
       failure = await inLedgerTransaction(payload, undefined, async req => {
@@ -72,6 +76,9 @@ export async function runDueSchedules(payload: Payload, now = new Date()) {
   }
   return { due: due.docs.length, ran, failed, skipped }
 }
+
+/** The success notice of a scheduled run could not be saved (the run rolls back and stays due). */
+class NoticeFailed extends Error { constructor(cause: unknown) { super('The notice could not be saved.', { cause }) } }
 
 /** Deterministic UUID-shaped key so the same schedule run is never sent twice. */
 function uuidFrom(seed: string) {
