@@ -36,10 +36,16 @@ await check('cash codes and bill payments are refused against held funds, and a 
   const paid = await app('bill-pay', { ...base_, ...bill, amount: '100' })
   expect(paid.status === 200, `bill payment K100: ${JSON.stringify(paid)}`)
   // The bill payment reserved its K100 (Phase 8a): K600 is left for a cash code.
-  const over = await app('cashout-request', { ...base_, amount: '700' })
-  expect(over.status === 409, `cash code K700 with K600 available: ${JSON.stringify(over)}`)
-  const ok = await app('cashout-request', { ...base_, amount: '600' })
-  expect(ok.status === 200, `cash code K600: ${JSON.stringify(ok)}`)
+  // Cash Send: the withdrawal PIN for the collector, the App PIN to authorise, a request key against repeats.
+  const cash = amount => app('cash-send', { accountNumber: base_.accountNumber, amount, withdrawalPin: '4826', appPin: '482913', requestKey: randomUUID() })
+  const over = await cash('700')
+  expect(over.status === 409, `Cash Send K700 with K600 available: ${JSON.stringify(over)}`)
+  const ok = await cash('600')
+  expect(ok.status === 200 && /^\d{10}$/.test(ok.body?.code ?? ''), `Cash Send K600: ${JSON.stringify(ok)}`)
+  // Cancelling the Cash Send releases its K600 again (the later checks need the funds).
+  const list = await (await fetch(`${base}/banking/cashouts`, { headers: { cookie } })).json()
+  const sent = list.codes.find(c => c.reference === ok.body.reference)
+  expect((await app('cashout-cancel', { id: sent.id })).status === 200, 'Cash Send could not be cancelled')
   expect((await send('reverse', { networkReference: hold.networkReference })).body.reversed === true, 'hold not released')
 })
 await check('a message signed with the wrong key, tampered with, or too old is refused', async () => {

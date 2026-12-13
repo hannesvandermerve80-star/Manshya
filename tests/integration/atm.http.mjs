@@ -64,16 +64,18 @@ await check('finishing the session ends it', async () => { eq((await atm('end-se
 
 // Cash codes
 let code
-await check('a cash code made in the app can be redeemed at the ATM once', async () => {
-  const c = await app('cashout-request', { amount: '600', password: PW, accountNumber: everyday.accountNumber }); eq(c.status, 200, JSON.stringify(c)); code = c.code
+await check('a Cash Send made in the app is collected at the ATM once, with its withdrawal PIN', async () => {
+  const c = await app('cash-send', { amount: '600', withdrawalPin: '4826', appPin: '482913', requestKey: crypto.randomUUID(), accountNumber: everyday.accountNumber }); eq(c.status, 200, JSON.stringify(c)); code = c.code
+  eq((await atm('cashcode-redeem', { code })).status, 400) // no PIN
+  eq((await atm('cashcode-redeem', { code, pin: '1111' })).status, 403) // wrong PIN (counted)
   const b = (await app('accounts', undefined, 'GET')).accounts.find(a => a.type === 'Everyday').balance
-  const r = await atm('cashcode-redeem', { code }); eq(r.status, 200, JSON.stringify(r)); eq(r.amount, 60_000)
+  const r = await atm('cashcode-redeem', { code, pin: '4826' }); eq(r.status, 200, JSON.stringify(r)); eq(r.amount, 60_000)
   eq((await atm('withdraw-result', { reference: r.reference, dispensed: true })).ok, true)
   eq((await app('accounts', undefined, 'GET')).accounts.find(a => a.type === 'Everyday').balance, b - 60_000)
-  eq((await atm('cashcode-redeem', { code })).status, 404)
+  eq((await atm('cashcode-redeem', { code, pin: '4826' })).status, 404)
 })
 await check('repeated wrong cash codes pause cash codes on that machine', async () => {
-  const seen = []; for (let i = 0; i < 6; i++) seen.push((await atm('cashcode-redeem', { code: String(10000000 + i * 7) })).status)
+  const seen = []; for (let i = 0; i < 6; i++) seen.push((await atm('cashcode-redeem', { code: String(1000000000 + i * 7), pin: '4826' })).status)
   ok(seen.includes(404) && seen.at(-1) === 429, `statuses ${seen}`)
 })
 let failed = 0

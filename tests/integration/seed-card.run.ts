@@ -5,8 +5,11 @@ import { getPayload } from 'payload'
 import config from '../../src/payload.config'
 import { postDeposit } from '../../src/lib/ledger'
 import { luhnCheckDigit } from '../../src/lib/money'
+import { hashPin } from '../../src/lib/pin-hash'
 const payload = await getPayload({ config })
 const user = await payload.create({ collection: 'users', overrideAccess: true, data: { email: 'card-sim@test.local', password: 'Test-pass-123456!', name: 'Card Simulator' } as never })
+// Test-only App PIN (authorises Cash Send); this account exists only on throwaway test databases.
+await payload.update({ collection: 'users', id: user.id, overrideAccess: true, depth: 0, data: { appPinHash: hashPin('482913') } as never })
 const base = '1099000001'
 const account = await payload.create({ collection: 'accounts', overrideAccess: true, data: { accountNumber: `${base}${luhnCheckDigit(base)}`, owner: user.id, status: 'approved', type: 'Everyday' } as never })
 await postDeposit(payload, undefined, { accountId: account.id, amount: 100_000, method: 'cash', externalReference: 'CARD-SIM-FUND' })
