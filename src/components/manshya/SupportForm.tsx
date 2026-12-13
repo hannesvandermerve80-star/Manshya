@@ -22,7 +22,7 @@ export default function SupportForm({ topic = 'General enquiry', onSaved, signed
     if (Object.keys(validation).length) { setError('Please check the highlighted fields.'); return }
     setBusy(true)
     try {
-      const response = await fetch('/banking/support', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...values, signedIn }) })
+      const response = await fetch('/banking/support', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...values, signedIn, customerId }) })
       const data = await response.json()
       if (data.sessionEnded) setSessionEnded(true)
       if (!response.ok) { setErrors(data.errors ?? {}); throw new Error(data.error || 'Your request could not be sent.') }

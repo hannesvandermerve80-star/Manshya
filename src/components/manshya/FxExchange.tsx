@@ -137,7 +137,7 @@ export function QuoteForm({ signedIn = false, customerId }: { signedIn?: boolean
     setBusy(true)
     const message = `FX quote request\nSell: ${v.from}\nBuy: ${v.to}\nAmount: ${v.amount.replace(/,/g, '')} ${v.from}\nPurpose: ${v.purpose}\n${v.notes.trim() ? `Notes: ${v.notes.trim()}` : ''}`.trim()
     try {
-      const response = await fetch('/banking/support', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: v.name, email: v.email, topic: 'FX quote', message, consent: v.consent, website: v.website, signedIn }) })
+      const response = await fetch('/banking/support', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: v.name, email: v.email, topic: 'FX quote', message, consent: v.consent, website: v.website, signedIn, customerId }) })
       const data = await response.json()
       if (data.sessionEnded) setSessionEnded(true)
       if (!response.ok) { setErrors(data.errors ?? {}); throw new Error(data.error || 'Your request could not be sent.') }

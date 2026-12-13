@@ -105,3 +105,11 @@ test('form drafts kept across sign-in go back only to the customer who wrote the
   assert.equal(saveDraft('support', 7, { message: 'x' }), false, 'a draft that cannot be saved is reported')
   delete globalThis.window
 })
+
+test('signed-in forms are sent only by the customer who opened them', async () => {
+  const { signedInFormProblem } = await import('../src/lib/support-validation.ts')
+  assert.equal(signedInFormProblem(null, { name: 'x' }), null, 'website forms are unaffected')
+  assert.equal(signedInFormProblem(null, { signedIn: true }).status, 401, 'session ended')
+  assert.equal(signedInFormProblem({ id: 8 }, { signedIn: true, customerId: 7 }).status, 409, 'another customer now signed in')
+  assert.equal(signedInFormProblem({ id: 7 }, { signedIn: true, customerId: '7' }), null)
+})
