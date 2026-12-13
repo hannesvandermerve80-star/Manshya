@@ -330,7 +330,7 @@ export async function collectCashCode(payload: Payload, input: { id: number | st
     const doc = await payload.findByID({ collection: 'cash-out-codes', id: input.id, req: req as PayloadRequest, depth: 0, overrideAccess: true })
     if (doc.status !== 'ready') throw new APIError('This cash code is already closed. It cannot be collected again.', 409)
     if (new Date(doc.expiresAt).getTime() < Date.now()) throw new APIError('This cash code has expired. The money stays with the sender.', 409)
-    const entry = await postWithdrawal(payload, req, { accountId: idOf(doc.account)!, amount: doc.amount, reference: doc.reference!, payout: input.atm ? input.atm.location : 'cash code', cassette: input.atm?.cassette, holdId: doc.hold ? idOf(doc.hold) : null, then: input.atm?.record })
+    const entry = await postWithdrawal(payload, req, { accountId: idOf(doc.account)!, amount: doc.amount, reference: doc.reference!, payout: input.atm ? input.atm.location : 'cash code', cassette: input.atm?.cassette, holdId: doc.hold ? idOf(doc.hold) : null, requireHold: Boolean(doc.hold), then: input.atm?.record })
     const done = await payload.update({ collection: 'cash-out-codes', id: doc.id, req: req as PayloadRequest, depth: 0, overrideAccess: true, context: decided, data: { status: 'collected', transaction: entry.id as number, collectedAt: new Date().toISOString() } })
     // At a counter the cash is handed over now. At an ATM the sender hears once the machine confirms the dispense.
     if (!input.atm) await payload.create({ collection: 'notifications', req: req as PayloadRequest, depth: 0, overrideAccess: true, data: { owner: idOf(doc.owner) as number, title: 'Cash Send collected', body: `${formatMoney(doc.amount)} from Cash Send ${doc.reference} was collected at a Manshya counter.`, kind: 'money' } })
@@ -353,12 +353,15 @@ export async function cancelCashCode(payload: Payload, input: { id: number | str
 type AtmPayout = { type?: string | null; ledgerReference?: string | null; amount?: number | null }
 const cashSendOfAtmPayout = (tx: AtmPayout) => (tx.type === 'cash-code' && tx.ledgerReference?.startsWith('WDR-') ? tx.ledgerReference.slice(4) : null)
 
-/** The ATM confirmed it dispensed a Cash Send: tell the sender it was collected. */
-export async function cashSendDispensed(payload: Payload, tx: AtmPayout & { terminalLabel?: string }) {
+/**
+ * A Cash Send was paid out at an ATM (the machine confirmed it, or staff settled it as paid): tell the sender it was
+ * collected. Called inside the transaction that records the payout as completed, so the two commit together.
+ */
+export async function cashSendDispensed(payload: Payload, req: Partial<PayloadRequest> | undefined, tx: AtmPayout & { terminalLabel?: string }) {
   const ref = cashSendOfAtmPayout(tx)
   if (!ref) return
-  const doc = (await payload.find({ collection: 'cash-out-codes', depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: ref } } })).docs[0]
-  if (doc) await payload.create({ collection: 'notifications', depth: 0, overrideAccess: true, data: { owner: idOf(doc.owner) as number, title: 'Cash Send collected', body: `${formatMoney(doc.amount)} from Cash Send ${ref} was collected at ${tx.terminalLabel ?? 'a Manshya ATM'}.`, kind: 'money' } })
+  const doc = (await payload.find({ collection: 'cash-out-codes', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: ref } } })).docs[0]
+  if (doc) await payload.create({ collection: 'notifications', req: req as PayloadRequest, depth: 0, overrideAccess: true, data: { owner: idOf(doc.owner) as number, title: 'Cash Send collected', body: `${formatMoney(doc.amount)} from Cash Send ${ref} was collected at ${tx.terminalLabel ?? 'a Manshya ATM'}.`, kind: 'money' } })
 }
 
 /**

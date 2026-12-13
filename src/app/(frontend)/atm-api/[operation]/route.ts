@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import type { Atm, Account } from '@/payload-types'
 import { atmHash, atmLimits, newSecret, notesValue, planNotes, safeEqual, startOfLusakaDay } from '@/lib/atm'
 import { cashCodeMatches, isCashCodeFormat } from '@/lib/cash-code'
-import { heldAmount, isBankingLive, maskName, postAdjustment, postDeposit, postTransfer, postWithdrawal, recordHeartbeat, requireBankingLive, cashAccountOfPosting } from '@/lib/ledger'
+import { heldAmount, isBankingLive, maskName, postAdjustment, postDeposit, postTransfer, postWithdrawal, recordHeartbeat, requireBankingLive, cashAccountOfPosting, inLedgerTransaction } from '@/lib/ledger'
 import { formatMoney, isValidAccountNumber, parseKwacha } from '@/lib/money'
 import { rateLimit, readJsonObject } from '@/lib/request-security'
 
@@ -139,8 +139,12 @@ export async function POST(request: Request, context: { params: Promise<{ operat
       if (!tx) return bad('Transaction not found.', 404)
       const plan = Object.fromEntries(Object.entries((tx.notes ?? {}) as Record<string, number>).map(([k, v]) => [Number(k), Number(v)]))
       if (body.dispensed === true) {
-        await payload.update({ collection: 'atm-transactions', id: tx.id, overrideAccess: true, depth: 0, data: { status: 'completed', note: tx.note ?? null } })
-        await cashSendDispensed(payload, { ...tx, terminalLabel: `ATM ${atm.terminalId}` })
+        // The completed status and the sender's notice commit together: if the notice cannot be saved, the payout stays
+        // open for the machine to confirm again (no second debit or dispense: those already happened).
+        await inLedgerTransaction(payload, undefined, async req => {
+          await payload.update({ collection: 'atm-transactions', id: tx.id, req: req as PayloadRequest, overrideAccess: true, depth: 0, context: { atmSettlement: true }, data: { status: 'completed', note: tx.note ?? null } })
+          await cashSendDispensed(payload, req, { ...tx, terminalLabel: `ATM ${atm.terminalId}` })
+        })
         return json({ ok: true })
       }
       // The machine did not pay out: put the money back and return the notes to the cassette count.

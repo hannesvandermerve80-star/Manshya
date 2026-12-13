@@ -2,7 +2,7 @@ import { APIError, type CollectionConfig } from 'payload'
 import { hasRole, hasRoleField, noField } from './banking-access'
 import { notesFromJournal } from '../lib/atm'
 import { cashAccountOfPosting, postAdjustment } from '../lib/ledger'
-import { cashSendNotPaid } from '../lib/staff-money'
+import { cashSendDispensed, cashSendNotPaid } from '../lib/staff-money'
 import { addNotification, ownerId } from '../lib/alerts'
 import { formatMoney } from '../lib/money'
 
@@ -38,6 +38,12 @@ export const ATMTransactions: CollectionConfig = {
       await addNotification(req.payload, req, ownerId(acc.owner), 'ATM withdrawal returned', `${formatMoney(originalDoc.amount)} from ATM withdrawal ${originalDoc.reference} has been returned to account ${acc.accountNumber}, because the machine did not pay out the cash.`, 'money')
       data.status = 'reversed'
       return data
+    }],
+    // Staff settled an unconfirmed Cash Send payout as paid: the sender is told it was collected, only once it is.
+    afterChange: [async ({ context, doc, previousDoc, req }) => {
+      // (A machine confirming the payout itself notifies from the ATM route, in its own transaction.)
+      if (req.user && context?.atmSettlement !== true && doc.type === 'cash-code' && doc.status === 'completed' && previousDoc?.status === 'unconfirmed') await cashSendDispensed(req.payload, req, doc)
+      return doc
     }],
   },
   fields: [

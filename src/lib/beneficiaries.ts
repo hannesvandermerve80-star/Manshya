@@ -57,14 +57,18 @@ export async function replaceBeneficiary(payload: Payload, id: number | string, 
 
 /**
  * Remove a beneficiary and, in the same transaction, cancel the customer's active scheduled payments to that account,
- * so removing someone really stops paying them. Returns how many scheduled payments were cancelled.
+ * so removing someone really stops paying them. Returns how many scheduled payments were cancelled, or null if it was already removed.
  */
 export async function retireBeneficiary(payload: Payload, ownerId: number | string, row: { id: number | string; kind: string; accountNumber?: string | null }) {
   return inLedgerTransaction(payload, undefined, async req => {
     const r = req as PayloadRequest
+    // Re-read inside the transaction: a duplicate (late) removal acts on nothing, so it can never cancel schedules made
+    // after the first removal (for example to the same account, saved again).
+    const fresh = await payload.findByID({ collection: 'beneficiaries', id: row.id, req: r, overrideAccess: true, depth: 0, disableErrors: true })
+    if (!fresh || fresh.removedAt) return null
     await payload.update({ collection: 'beneficiaries', id: row.id, req: r, overrideAccess: true, depth: 0, data: { removedAt: new Date().toISOString() } })
-    if (row.kind !== 'manshya' || !row.accountNumber) return 0
-    const schedules = await payload.find({ collection: 'scheduled-transfers', req: r, depth: 0, limit: 0, pagination: false, overrideAccess: true, where: { and: [{ owner: { equals: ownerId } }, { status: { equals: 'active' } }, { toAccountNumber: { equals: row.accountNumber } }] } })
+    if (fresh.kind !== 'manshya' || !fresh.accountNumber) return 0
+    const schedules = await payload.find({ collection: 'scheduled-transfers', req: r, depth: 0, limit: 0, pagination: false, overrideAccess: true, where: { and: [{ owner: { equals: ownerId } }, { status: { equals: 'active' } }, { toAccountNumber: { equals: fresh.accountNumber } }] } })
     for (const s of schedules.docs) await payload.update({ collection: 'scheduled-transfers', id: s.id, req: r, overrideAccess: true, depth: 0, data: { status: 'cancelled' } })
     return schedules.docs.length
   })

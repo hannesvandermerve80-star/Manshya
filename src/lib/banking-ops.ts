@@ -217,6 +217,7 @@ export async function handlePost(operation: string, request: Request, payload: P
     await confirm(user, body)
     // Removing someone also cancels the scheduled payments to them (in the same transaction).
     const cancelled = await retireBeneficiary(payload, user.id, row)
+    if (cancelled === null) return json({ error: 'Beneficiary not found.' }, 404)
     await addNotification(payload, undefined, user.id, 'Beneficiary removed', `${row.name} was removed from your beneficiaries${cancelled ? ` and ${cancelled} scheduled payment${cancelled === 1 ? '' : 's'} to them ${cancelled === 1 ? 'was' : 'were'} cancelled` : ''}. If this was not you, call +260 955 548 500.`, 'security')
     return json({ ok: true, cancelledSchedules: cancelled })
   }

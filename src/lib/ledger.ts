@@ -300,11 +300,14 @@ export async function postDeposit(payload: Payload, req: Partial<PayloadRequest>
 }
 
 /** Staff-paid withdrawal. The debit is only posted when staff mark the request as paid. */
-export async function postWithdrawal(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; reference: string; payout: string; cassette?: CassetteChange; holdId?: number | string | null; then?: (entry: Awaited<ReturnType<typeof post>>, req: Partial<PayloadRequest>) => Promise<unknown> }) {
+export async function postWithdrawal(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; amount: number; reference: string; payout: string; cassette?: CassetteChange; holdId?: number | string | null; requireHold?: boolean; then?: (entry: Awaited<ReturnType<typeof post>>, req: Partial<PayloadRequest>) => Promise<unknown> }) {
   requireBankingLive()
   requirePayoutsOpen()
   return inLedgerTransaction(payload, req, async request => {
     const captureHold = await capturableHold(payload, request, input.holdId, input.accountId, input.amount)
+    // A payout that must spend its own reservation (Cash Send) never falls back to an ordinary debit: if the reservation
+    // has expired or closed meanwhile, nothing is paid.
+    if (input.requireHold && !captureHold) throw new APIError('This code has expired. The money stays with the sender.', 409)
     // The customer's current compliance position applies when money leaves (staff payouts, cash codes, ATM cash), not
     // only when it was requested: an open sanctions match or a lowered KYC level since then stops the payout. The
     // request's own reservation is not counted twice.
