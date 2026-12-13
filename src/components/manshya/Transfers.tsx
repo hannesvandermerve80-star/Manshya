@@ -94,7 +94,7 @@ function BeneficiaryForm({ existing, onCancel, onSaved }: { existing: SavedBenef
       <div className="sm:col-span-2"><Field id="bf-acc" label="Account number" value={bankAccountNumber} onChange={v => setBankAccountNumber(v.replace(/\D/g, '').slice(0, 20))} error={fe.bankAccountNumber || fe.accountNumber} inputMode="numeric" /></div>
     </div>}
     {kind === 'manshya' && <Field id="bf-manshya" label="Manshya account number" value={accountNumber} onChange={v => setAccountNumber(v.replace(/\D/g, '').slice(0, 12))} error={fe.accountNumber} inputMode="numeric" />}
-    {kind === 'mobile-money' && <Field id="bf-phone" label="Mobile money number" value={phone} onChange={setPhone} error={fe.details} inputMode="numeric" maxLength={16} />}
+    {kind === 'mobile-money' && <Field id="bf-phone" type="tel" label="Mobile money number (+260…)" value={phone} onChange={setPhone} error={fe.details} inputMode="tel" autoComplete="off" maxLength={16} />}
     <PasswordField id="bf-password" value={password} onChange={setPassword} error={fe.password} />
     <div className="flex flex-wrap gap-3"><button className={primary} disabled={busy || !ready}>{busy ? 'Saving…' : existing ? 'Save changes' : 'Save beneficiary'}</button><button type="button" className={secondary} onClick={onCancel}>Cancel</button></div>
   </form>

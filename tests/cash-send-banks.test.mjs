@@ -58,7 +58,7 @@ test('saved home shortcuts keep working: renamed labels move, unknown ones are d
 test('app amounts: kept as typed, refused when malformed, limits only as errors', async () => {
   const { amountProblem, parseKwacha, formatMoney } = await import('../src/lib/money.ts')
   assert.equal(parseKwacha('1,250.50'), 125_050)
-  for (const bad of ['-10', '10.999', '1.2.3', '10k', '']) assert.equal(amountProblem(bad, 100), 'Invalid amount', bad)
+  for (const bad of ['-10', '10.999', '1.2.3', '10k', '', '1,50']) assert.equal(amountProblem(bad, 100), 'Invalid amount', bad)
   assert.equal(amountProblem('5', 1_000), `Minimum ${formatMoney(1_000)}`)
   assert.equal(amountProblem('6000', 1_000, 500_000), `Maximum ${formatMoney(500_000)}`)
   assert.equal(amountProblem('1,000.00', 1_000, 500_000), undefined)

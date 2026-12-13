@@ -183,7 +183,7 @@ export function Loans({ account }: { account: AccountLite }) {
     e.preventDefault(); setErr(''); setDone('')
     const term = Number(f.termMonths), p: Record<string, string> = {}
     const ap = amountProblem(f.amount, 50_000, 50_000_000); if (ap) p.amount = ap
-    if (!/^\d+$/.test(f.termMonths.trim()) || !Number.isInteger(term) || term < 3 || term > 60) p.termMonths = '3 to 60 months'
+    if (!/^\d+(\.0+)?$/.test(f.termMonths.trim()) || term < 3 || term > 60) p.termMonths = 'Whole months, 3 to 60'
     if (Object.keys(p).length) { setFe(p); return }
     setBusy(true); setFe({})
     try { const r = await api<{ message: string }>('loan-apply', { ...f, accountNumber: account.accountNumber }); setDone(r.message); setF(p => ({ ...p, amount: '', employment: '', monthlyIncome: '', details: '', password: '' })); await reload() } catch (er) { setErr(msg(er)); setFe(errs(er)) } finally { setBusy(false) }

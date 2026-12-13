@@ -2769,7 +2769,7 @@ await check('the general ledger cut-over runs once only', async () => {
   })
   await check('app amounts follow the server rule: malformed refused, limits inclusive, thousands commas accepted', async () => {
     const { amountProblem, parseKwacha } = await import('../../src/lib/money')
-    for (const bad of ['-10', '10.999', '1.2.3', 'K10', '', ' ']) assert.equal(amountProblem(bad, 100), 'Invalid amount', bad)
+    for (const bad of ['-10', '10.999', '1.2.3', 'K10', '', ' ', '1,50', '12,34,567']) assert.equal(amountProblem(bad, 100), 'Invalid amount', bad)
     assert.equal(amountProblem('10', 1_000, 500_000), undefined, 'the minimum itself is accepted')
     assert.equal(amountProblem('5000', 1_000, 500_000), undefined, 'the maximum itself is accepted')
     assert.match(amountProblem('9.99', 1_000, 500_000)!, /^Minimum K 10\.00$/)

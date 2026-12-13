@@ -1,6 +1,6 @@
 'use client'
 import type { ReactNode } from 'react'
-import { parseKwacha } from '@/lib/money'
+import { isAmountText } from '@/lib/money'
 
 export const btn = 'inline-flex min-h-12 items-center justify-center rounded-xl px-5 py-3 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-60'
 export const primary = `${btn} bg-[#14C38E] text-[var(--accent-ink,#0B1F3A)] [background-image:var(--accent)] enabled:hover:brightness-110`
@@ -29,7 +29,7 @@ const hintText = (id: string, hint?: string) => hint ? <p id={`${id}-hint`} clas
  * With an explicit placeholder (such as 0.00) the label is for screen readers only. Errors appear under the box only
  * when there is one to show.
  */
-export function Field({ id, label, value, onChange, error, hint, type = 'text', placeholder, className = '', ...rest }: { id: string; label: ReactNode; value: string; onChange: (v: string) => void; error?: string; hint?: string; type?: string; inputMode?: 'numeric' | 'decimal' | 'text'; maxLength?: number; placeholder?: string; autoComplete?: string; className?: string }) {
+export function Field({ id, label, value, onChange, error, hint, type = 'text', placeholder, className = '', ...rest }: { id: string; label: ReactNode; value: string; onChange: (v: string) => void; error?: string; hint?: string; type?: string; inputMode?: 'numeric' | 'decimal' | 'text' | 'tel'; maxLength?: number; placeholder?: string; autoComplete?: string; className?: string }) {
   const described = [error && `${id}-error`, hint && `${id}-hint`].filter(Boolean).join(' ') || undefined
   const dateLike = type === 'date' || type === 'datetime-local' // these always show their format, so the label stays up
   return <div>
@@ -46,7 +46,7 @@ export { amountProblem, parseKwacha as amountNgwee } from '@/lib/money'
 
 /** An amount in kwacha: "K" and 0.00 inside a large box, nothing around it. What is typed is kept as typed; a malformed entry shows "Invalid amount" at once. */
 export function AmountField({ id, value, onChange, error, label = 'Amount' }: { id: string; value: string; onChange: (v: string) => void; error?: string; label?: string }) {
-  error = error ?? (value.trim() && parseKwacha(value) === null ? 'Invalid amount' : undefined)
+  error = error ?? (value.trim() && !isAmountText(value) ? 'Invalid amount' : undefined)
   return <div>
     <label htmlFor={id} className="sr-only">{label}</label>
     <div className={`flex items-center gap-2 rounded-2xl border bg-[var(--surface)] px-5 transition focus-within:border-[var(--green)] focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--green)_12%,transparent)] ${error ? 'border-[var(--danger)]' : 'border-[var(--line)]'}`}>
