@@ -141,7 +141,7 @@ export function QuoteForm() {
   if (reference) return <div role="status" className="rounded-2xl border border-[#59b494] bg-[var(--mint)] p-6"><h3 className="text-2xl font-semibold">Quote request received.</h3><p className="mt-3 text-sm text-[var(--muted)]">Reference:</p><p className="mt-3 break-all font-mono text-lg font-semibold">{reference}</p></div>
   const err = (k: string) => errors[k] ? <p className="mt-1 text-xs text-[var(--danger)]">{errors[k]}</p> : null
   return <form onSubmit={submit} noValidate className="space-y-5 rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-6 md:p-8">
-    <div><h2 className="text-xl font-semibold">Request an FX quote</h2><p className="mt-2 text-sm text-[var(--muted)]">Never include passwords, card or ID numbers.</p></div>
+    <div><h2 className="text-xl font-semibold">Request an FX quote</h2><p className="mt-2 text-sm text-[var(--muted)]">Never include passwords, card numbers or ID document details.</p></div>
     {error && <p role="alert" className="rounded-xl border border-[var(--danger)] p-4 text-sm text-[var(--danger)]">{error}</p>}
     <div className="grid gap-5 sm:grid-cols-2">
       <div><label htmlFor="fxq-name" className="text-sm font-medium">Your name *</label><input id="fxq-name" className="field mt-2" autoComplete="name" value={v.name} onChange={e => patch('name', e.target.value)} />{err('name')}</div>
