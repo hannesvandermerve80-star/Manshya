@@ -79,8 +79,8 @@ export function SignIn({ notice, onDone }: { notice: string; onDone: () => void 
       {notice && <div className="auth-error" role="status">{notice}</div>}
       {forgot ? <ForgotPassword onBack={() => setForgot(false)} /> : <form onSubmit={submit} noValidate className="auth-form">
         {error && <div className="auth-error" role="alert">{error}</div>}
-        <label><span>Email address</span><input type="email" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" placeholder="name@example.com" aria-invalid={!!errors.email} />{errors.email && <em>{errors.email}</em>}</label>
-        <label><span>Password</span><input type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" aria-invalid={!!errors.password} />{errors.password && <em>{errors.password}</em>}</label>
+        <label><span className="sr-only">Email</span><input type="email" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" placeholder="Email" aria-invalid={!!errors.email} />{errors.email && <em>{errors.email}</em>}</label>
+        <label><span className="sr-only">Password</span><input type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" placeholder="Password" aria-invalid={!!errors.password} />{errors.password && <em>{errors.password}</em>}</label>
         <button className="auth-submit" disabled={busy || !email || !password}>{busy ? 'Signing in…' : 'Sign in to Manshya'}<span>→</span></button>
         <button type="button" className="auth-link" onClick={() => setForgot(true)}>Forgot your password?</button>
       </form>}
@@ -274,7 +274,7 @@ function OpenAccountForm({ type, onDone }: { type: 'Everyday' | 'Business'; onDo
     <h2>{type === 'Business' ? 'Open a Business account' : 'Open an Everyday account'}</h2>
     <p className="one-muted">{type === 'Business' ? 'For your business money. We check your business details before the account is approved, then you make a first deposit to activate it.' : 'For daily spending and payments. Our team approves it, then you make a first deposit to activate it.'}</p>
     {err && <Banner tone="error">{err}</Banner>}
-    {type === 'Business' && <><Field id="oa-name" label="Business name" value={businessName} onChange={setBusinessName} error={fe.businessName} /><Field id="oa-reg" label="Registration number" hint="From your business registration certificate." value={registrationNumber} onChange={setRegistrationNumber} error={fe.registrationNumber} /></>}
+    {type === 'Business' && <><Field id="oa-name" label="Business name" value={businessName} onChange={setBusinessName} error={fe.businessName} /><Field id="oa-reg" label="Registration number" value={registrationNumber} onChange={setRegistrationNumber} error={fe.registrationNumber} /></>}
     <PasswordField id="oa-pw" value={password} onChange={setPassword} error={fe.password} />
     <button className={primary} disabled={busy || !password || (type === 'Business' && (!businessName || !registrationNumber))}>{busy ? 'Sending…' : 'Request account'}</button>
   </form>

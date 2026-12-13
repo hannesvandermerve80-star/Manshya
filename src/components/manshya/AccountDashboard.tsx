@@ -83,12 +83,12 @@ export function Transactions({ data, filters, setFilters, page, setPage, onProof
   return <div className={card}>
     <h2 className="text-2xl font-semibold">Transactions</h2>
     <form onSubmit={apply} className="mt-4 grid gap-3 sm:grid-cols-3 lg:grid-cols-6" aria-label="Filter transactions">
-      <div><label htmlFor="f-type" className="text-xs font-medium">Type</label><select id="f-type" className="field mt-1" value={draft.type} onChange={e => set('type')(e.target.value)}><option value="">All</option>{Object.entries(labels).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
-      <Field id="f-q" label={<span className="text-xs">Search</span>} value={draft.q} onChange={set('q')} maxLength={60} />
-      <Field id="f-from" type="date" label={<span className="text-xs">From</span>} value={draft.from} onChange={set('from')} />
-      <Field id="f-to" type="date" label={<span className="text-xs">To</span>} value={draft.to} onChange={set('to')} />
-      <Field id="f-min" label={<span className="text-xs">Min (K)</span>} value={draft.min} onChange={set('min')} inputMode="decimal" />
-      <Field id="f-max" label={<span className="text-xs">Max (K)</span>} value={draft.max} onChange={set('max')} inputMode="decimal" />
+      <div><label htmlFor="f-type" className="sr-only">Type</label><select id="f-type" className="field" value={draft.type} onChange={e => set('type')(e.target.value)}><option value="">All types</option>{Object.entries(labels).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
+      <Field id="f-q" label="Search" value={draft.q} onChange={set('q')} maxLength={60} />
+      <Field id="f-from" type="date" label="From" value={draft.from} onChange={set('from')} />
+      <Field id="f-to" type="date" label="To" value={draft.to} onChange={set('to')} />
+      <Field id="f-min" label="Min in K" value={draft.min} onChange={set('min')} inputMode="decimal" />
+      <Field id="f-max" label="Max in K" value={draft.max} onChange={set('max')} inputMode="decimal" />
       <div className="flex gap-2 sm:col-span-3 lg:col-span-6"><button className={secondary}>Apply filters</button>{filtered && <button type="button" className={secondary} onClick={() => { setDraft(noFilters); setFilters(noFilters) }}>Clear</button>}</div>
     </form>
     {!filtered && page === 1 && !!data.pending?.length && <div className="mt-5"><h3 className="text-xs font-semibold tracking-[2px] text-[#8a6512]">PENDING · RESERVED FROM YOUR BALANCE</h3>

@@ -5,6 +5,11 @@ import { checkPin } from './pin-hash'
 /** Wrong App PINs allowed before the PIN is removed (the same limit as unlocking the app). */
 export const MAX_APP_PIN_FAILS = 5
 
+/** What the customer is told at the wrong-PIN limit: how to get back in and restore the protection. */
+export const APP_PIN_LOCKED_MESSAGE = 'Too many wrong App PINs. You were signed out and your App PIN was removed. Sign in with your password, then set a new App PIN under Security.'
+/** The error returned when a transaction's App PIN reached the limit (401: the session has ended). */
+export const appPinLockedError = () => new APIError(APP_PIN_LOCKED_MESSAGE, 401)
+
 /**
  * Check the App PIN that authorises a transaction. Wrong PINs count toward the same limit as unlocking the app.
  * Returns 'ok', or 'locked' when this wrong PIN reached the limit (the PIN has been removed; the caller signs the

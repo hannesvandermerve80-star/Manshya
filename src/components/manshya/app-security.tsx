@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { browserSupportsWebAuthn, platformAuthenticatorIsAvailable, startAuthentication, startRegistration } from '@simplewebauthn/browser'
-import { Banner, card, Field, primary, secondary } from './banking-ui'
+import { Banner, card, Field, PinField, primary, secondary } from './banking-ui'
 
 export type Status = { signedIn: boolean; locked: boolean; pin: boolean; passkeys: { id: string; label: string; createdAt: string }[]; push: { available: boolean; enabled: boolean } }
 type ApiError = Error & { data?: { signedOut?: boolean }; status?: number }
@@ -40,7 +40,7 @@ export function LockScreen({ name, onUnlocked, onSignedOut }: { name: string; on
       {error && <Banner tone="error">{error}</Banner>}
       {status?.passkeys.length ? <button className={`${primary} w-full`} onClick={() => void biometric()} disabled={busy}>Unlock with fingerprint or face</button> : null}
       {status?.pin ? <form onSubmit={submit} className="space-y-3">
-        <Field id="lock-pin" type="password" label="Your 6-digit PIN" value={pin} onChange={v => setPin(v.replace(/\D/g, '').slice(0, 6))} autoComplete="off" inputMode="numeric" maxLength={6} />
+        <PinField id="lock-pin" label="App PIN" value={pin} onChange={setPin} length={6} />
         <button className={`${status.passkeys.length ? secondary : primary} w-full`} disabled={busy || pin.length !== 6}>Unlock with PIN</button>
       </form> : null}
       <button className="min-h-11 w-full text-sm font-medium underline" onClick={() => onSignedOut('')}>Sign out instead</button>
@@ -53,7 +53,7 @@ const b64 = (s: string) => { const p = '='.repeat((4 - (s.length % 4)) % 4), raw
 /** App lock and phone alerts, in More. Changing any of it asks for the password again. */
 export function AppSecurity({ onChanged }: { onChanged: () => void }) {
   const [s, setS] = useState<Status | null>(null), [msg, setMsg] = useState(''), [err, setErr] = useState(''), [busy, setBusy] = useState(false)
-  const [password, setPassword] = useState(''), [pin, setPin] = useState(''), [pin2, setPin2] = useState(''), [passkeyOk, setPasskeyOk] = useState(false), [pushOk, setPushOk] = useState(false)
+  const [password, setPassword] = useState(''), [pin, setPin] = useState(''), [passkeyOk, setPasskeyOk] = useState(false), [pushOk, setPushOk] = useState(false)
   const reload = useCallback(async () => { try { setS(await getStatus()) } catch { /* shown as loading */ } onChanged() }, [onChanged])
   useEffect(() => { void reload() }, [reload])
   useEffect(() => {
@@ -62,11 +62,11 @@ export function AppSecurity({ onChanged }: { onChanged: () => void }) {
   }, [])
   const run = async (fn: () => Promise<void>, done: string) => {
     setErr(''); setMsg(''); setBusy(true)
-    try { await fn(); setMsg(done); setPassword(''); setPin(''); setPin2(''); await reload() } catch (e) { setErr(e instanceof Error ? e.message : 'Something went wrong.') }
+    try { await fn(); setMsg(done); setPassword(''); setPin(''); await reload() } catch (e) { setErr(e instanceof Error ? e.message : 'Something went wrong.') }
     setBusy(false)
   }
   if (!s) return <div role="status" className={card}>Loading…</div>
-  const needsPassword = <Field id="sec-pw" type="password" label="Your password (to confirm it is you)" value={password} onChange={setPassword} autoComplete="current-password" />
+  const needsPassword = <Field id="sec-pw" type="password" label="Password" value={password} onChange={setPassword} autoComplete="current-password" />
   const subscribe = async () => {
     const reg = await navigator.serviceWorker.ready
     if ((await Notification.requestPermission()) !== 'granted') throw new Error('Alerts are blocked for this app. Allow notifications in your phone settings, then try again.')
@@ -81,13 +81,13 @@ export function AppSecurity({ onChanged }: { onChanged: () => void }) {
   return <div className="space-y-5">
     {msg && <Banner>{msg}</Banner>}{err && <Banner tone="error">{err}</Banner>}
     <section className={card} aria-labelledby="pin-h"><h2 id="pin-h" className="text-xl font-semibold">PIN lock</h2>
-      <form className="mt-4 space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); if (pin !== pin2) return setErr('The two PINs do not match.'); void run(() => call('pin-set', { pin, password }).then(() => undefined), s.pin ? 'Your PIN was changed.' : 'Your PIN is set.') }}>
-        <Field id="sec-pin" type="password" label={s.pin ? 'New 6-digit PIN' : '6-digit PIN'} value={pin} onChange={v => setPin(v.replace(/\D/g, '').slice(0, 6))} autoComplete="off" inputMode="numeric" maxLength={6} />
-        <Field id="sec-pin2" type="password" label="Repeat the PIN" value={pin2} onChange={v => setPin2(v.replace(/\D/g, '').slice(0, 6))} autoComplete="off" inputMode="numeric" maxLength={6} />
+      {!s.pin && <div className="mt-3"><Banner>{s.passkeys.length ? 'Set an App PIN to confirm Cash Send.' : 'App lock is off. Set an App PIN to lock the app and confirm Cash Send.'}</Banner></div>}
+      <form className="mt-4 space-y-3" onSubmit={(e: FormEvent) => { e.preventDefault(); void run(() => call('pin-set', { pin, password }).then(() => undefined), s.pin ? 'Your PIN was changed.' : 'Your PIN is set.') }}>
+        <PinField id="sec-pin" label={s.pin ? 'New App PIN' : 'App PIN'} value={pin} onChange={setPin} length={6} />
         {needsPassword}
         <button className={`${primary} w-full`} disabled={busy || pin.length !== 6 || !password}>{s.pin ? 'Change PIN' : 'Set PIN'}</button>
       </form>
-      {s.pin && <button className={`${secondary} mt-3 w-full`} disabled={busy || !password} onClick={() => void run(() => call('pin-remove', { password }).then(() => undefined), 'Your PIN was removed.')}>Remove PIN (enter your password above)</button>}
+      {s.pin && <button className={`${secondary} mt-3 w-full`} disabled={busy || !password} onClick={() => void run(() => call('pin-remove', { password }).then(() => undefined), 'Your PIN was removed.')}>Remove PIN</button>}
     </section>
     <section className={card} aria-labelledby="bio-h"><h2 id="bio-h" className="text-xl font-semibold">Fingerprint or face unlock</h2>
       {passkeyOk ? <>

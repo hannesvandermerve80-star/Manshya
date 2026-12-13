@@ -29,3 +29,17 @@ export function maskName(name?: string | null) {
   if (!parts.length) return 'Manshya customer'
   return parts.length === 1 ? parts[0] : `${parts[0]} ${parts.at(-1)![0]}.`
 }
+
+/**
+ * The error to show for an amount typed in the app, or undefined when it is acceptable. Stricter than the server's
+ * parseKwacha: commas are accepted only as thousands separators (1,250.50), so an ambiguous entry such as 1,50 is refused
+ * rather than read as 150. Then the minimum and optional maximum in ngwee. Shown only when something is wrong.
+ */
+export const isAmountText = (text: string) => /^(\d{1,3}(,\d{3})+|\d+)(\.\d{1,2})?$/.test(text.trim()) && parseKwacha(text) !== null
+export function amountProblem(text: string, min: number, max?: number): string | undefined {
+  if (!isAmountText(text)) return 'Invalid amount'
+  const n = parseKwacha(text)
+  if (n === null) return 'Invalid amount'
+  if (n < min) return `Minimum ${formatMoney(min)}`
+  if (max !== undefined && n > max) return `Maximum ${formatMoney(max)}`
+}

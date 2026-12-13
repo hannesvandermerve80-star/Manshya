@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from 'react'
 import Link from 'next/link'
 import { supportTopics, validateSupport, type SupportValues } from '@/lib/support-validation'
+import { Field, SelectField } from './banking-ui'
 
 const buttonClass = 'inline-flex min-h-12 items-center justify-center rounded-xl bg-[#14C38E] px-5 py-3 text-sm font-semibold text-[#0B1F3A] transition hover:bg-[#42d3a7] disabled:cursor-wait disabled:opacity-60'
 export default function SupportForm({ topic = 'General enquiry', onSaved }: { topic?: string; onSaved?: () => void }) {
@@ -33,12 +34,12 @@ export default function SupportForm({ topic = 'General enquiry', onSaved }: { to
   return <form onSubmit={submit} noValidate className="space-y-5">
     <p className="text-sm text-[var(--muted)]">Never include passwords, card numbers or ID document details.</p>
     {error && <p role="alert" className="rounded-xl border border-[var(--danger)] p-4 text-sm text-[var(--danger)]">{error}</p>}
-    <div className="grid gap-5 sm:grid-cols-2">{[['name', 'Your name', 'text'], ['email', 'Email address', 'email']].map(([key, label, type]) => <div key={key}><label htmlFor={`support-${key}`} className="text-sm font-medium">{label} *</label><input id={`support-${key}`} name={key} autoComplete={key} type={type} required value={String(values[key as keyof SupportValues])} maxLength={key === 'name' ? 100 : 254} onChange={e => patch(key as keyof SupportValues, e.target.value)} aria-invalid={!!errors[key]} aria-describedby={`support-${key}-error`} className={`field mt-2 ${errors[key] ? '!border-[var(--danger)]' : ''}`} /><p id={`support-${key}-error`} className="mt-1 text-sm text-[var(--danger)]">{errors[key]}</p></div>)}</div>
-    <div><label htmlFor="support-topic" className="text-sm font-medium">How can we help? *</label><select id="support-topic" className="field mt-2" value={values.topic} onChange={e => patch('topic', e.target.value)}>{supportTopics.map(x => <option key={x}>{x}</option>)}</select>{errors.topic && <p className="mt-1 text-sm text-[var(--danger)]">{errors.topic}</p>}</div>
-    <div><label htmlFor="support-message" className="text-sm font-medium">Your message *</label><textarea id="support-message" className={`field mt-2 min-h-36 resize-y ${errors.message ? '!border-[var(--danger)]' : ''}`} value={values.message} onChange={e => patch('message', e.target.value)} required minLength={10} maxLength={3000} aria-invalid={!!errors.message} aria-describedby="support-message-help" /><p id="support-message-help" className={`mt-1 text-sm ${errors.message ? 'text-[var(--danger)]' : 'text-[var(--muted)]'}`}>{errors.message || `${values.message.length}/3,000 characters`}</p></div>
+    <div className="grid gap-5 sm:grid-cols-2"><Field id="support-name" label="Name" value={values.name} onChange={v => patch('name', v)} error={errors.name} maxLength={100} autoComplete="name" /><Field id="support-email" type="email" label="Email" value={values.email} onChange={v => patch('email', v)} error={errors.email} maxLength={254} autoComplete="email" /></div>
+    <SelectField id="support-topic" label="Topic" value={values.topic} onChange={v => patch('topic', v)} error={errors.topic}>{supportTopics.map(x => <option key={x} value={x}>{x}</option>)}</SelectField>
+    <div><label htmlFor="support-message" className="sr-only">Message</label><textarea id="support-message" placeholder="Message" className={`field min-h-36 resize-y ${errors.message ? '!border-[var(--danger)]' : ''}`} value={values.message} onChange={e => patch('message', e.target.value)} required minLength={10} maxLength={3000} aria-invalid={!!errors.message} aria-describedby={errors.message ? 'support-message-error' : undefined} />{errors.message && <p id="support-message-error" className="mt-1.5 px-1 text-sm text-[var(--danger)]">{errors.message}</p>}</div>
     <div className="hidden" aria-hidden="true"><label htmlFor="support-website">Leave this blank</label><input id="support-website" tabIndex={-1} autoComplete="off" value={values.website} onChange={e => patch('website', e.target.value)} /></div>
     <label className="flex min-h-12 items-start gap-3 text-sm leading-6"><input type="checkbox" checked={values.consent} onChange={e => patch('consent', e.target.checked)} className="mt-1" />I agree my request and contact details may be stored for review.</label>{errors.consent && <p className="text-sm text-[var(--danger)]">{errors.consent}</p>}
-    <button className={buttonClass} type="submit" disabled={busy}>{busy ? 'Sending securely…' : 'Send request →'}</button>
+    <button className={buttonClass} type="submit" disabled={busy}>{busy ? 'Sending…' : 'Send'}</button>
   </form>
 }
 export function ContactPage() {

@@ -1,6 +1,6 @@
 'use client'
 import { useMemo, useState, type FormEvent } from 'react'
-import { api, ApiError, Banner, card, Field, PasswordField, primary, secondary } from './banking-ui'
+import { AmountField, amountNgwee, amountProblem, api, ApiError, Banner, card, Field, PasswordField, primary, secondary, SelectField } from './banking-ui'
 import { formatMoney } from '@/lib/money'
 import { banksIn, countries, countryName, type CountryCode } from '@/lib/banks'
 import { useLoad } from './BankingExtras'
@@ -82,25 +82,19 @@ function BeneficiaryForm({ existing, onCancel, onSaved }: { existing: SavedBenef
     <h2 className="text-2xl font-semibold">{existing ? `Edit ${existing.name}` : 'Add a beneficiary'}</h2>
     {existing && <Banner>New account details start a new cooling-off period.</Banner>}
     {err && <Banner tone="error">{err}</Banner>}
-    <fieldset><legend className="text-sm font-medium">Pay to</legend>
+    <fieldset><legend className="sr-only">Type</legend>
       <div className="mt-2 flex flex-wrap gap-2" role="radiogroup">{(['bank-account', 'manshya', 'mobile-money'] as const).map(k => <button key={k} type="button" role="radio" aria-checked={kind === k} onClick={() => { setKind(k); setFe({}) }} className={`min-h-11 rounded-xl px-4 text-sm font-semibold ${kind === k ? 'bg-[#14C38E] text-[#0B1F3A]' : 'border border-[var(--line)]'}`}>{kindLabel[k]}</button>)}</div></fieldset>
     <div className="grid gap-5 sm:grid-cols-2">
-      <Field id="bf-name" label="Beneficiary full name" value={name} onChange={setName} error={fe.name} maxLength={80} autoComplete="off" />
-      <Field id="bf-nick" label={<>Nickname <span className="text-[var(--muted)]">(optional)</span></>} value={nickname} onChange={setNickname} error={fe.nickname} maxLength={40} />
+      <Field id="bf-name" label="Full name" value={name} onChange={setName} error={fe.name} maxLength={80} autoComplete="off" />
+      <Field id="bf-nick" label="Nickname (optional)" value={nickname} onChange={setNickname} error={fe.nickname} maxLength={40} />
     </div>
     {kind === 'bank-account' && <div className="grid gap-5 sm:grid-cols-2">
-      <div><label htmlFor="bf-country" className="text-sm font-medium">Country</label>
-        <select id="bf-country" className="field mt-2" value={country} aria-invalid={!!fe.country} onChange={e => { setCountry(e.target.value as CountryCode | ''); setBankCode('') }}>
-          <option value="">Choose a country</option>{countries.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}</select>
-        {fe.country && <p className="mt-1 text-sm text-[var(--danger)]">{fe.country}</p>}</div>
-      <div><label htmlFor="bf-bank" className="text-sm font-medium">Bank</label>
-        <select id="bf-bank" className="field mt-2" value={bankCode} disabled={!country} aria-invalid={!!fe.bankCode} onChange={e => setBankCode(e.target.value)}>
-          <option value="">{country ? `Choose a bank in ${countryName(country)}` : 'Choose a country first'}</option>{bankOptions.map(b => <option key={b.code} value={b.code}>{b.name}</option>)}</select>
-        {fe.bankCode && <p className="mt-1 text-sm text-[var(--danger)]">{fe.bankCode}</p>}</div>
-      <div className="sm:col-span-2"><Field id="bf-acc" label="Account number" value={bankAccountNumber} onChange={v => setBankAccountNumber(v.replace(/\D/g, '').slice(0, 20))} error={fe.bankAccountNumber || fe.accountNumber} inputMode="numeric" hint={bank ? (bank.digits[0] === bank.digits[1] ? `${bank.name} account numbers have ${bank.digits[0]} digits.` : `${bank.name} account numbers have ${bank.digits[0]} to ${bank.digits[1]} digits.`) : undefined} /></div>
+      <SelectField id="bf-country" label="Country" value={country} error={fe.country} onChange={v => { setCountry(v as CountryCode | ''); setBankCode('') }}>{countries.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}</SelectField>
+      <SelectField id="bf-bank" label="Bank" value={bankCode} error={fe.bankCode} disabled={!country} onChange={setBankCode}>{bankOptions.map(b => <option key={b.code} value={b.code}>{b.name}</option>)}</SelectField>
+      <div className="sm:col-span-2"><Field id="bf-acc" label="Account number" value={bankAccountNumber} onChange={v => setBankAccountNumber(v.replace(/\D/g, '').slice(0, 20))} error={fe.bankAccountNumber || fe.accountNumber} inputMode="numeric" /></div>
     </div>}
     {kind === 'manshya' && <Field id="bf-manshya" label="Manshya account number" value={accountNumber} onChange={v => setAccountNumber(v.replace(/\D/g, '').slice(0, 12))} error={fe.accountNumber} inputMode="numeric" />}
-    {kind === 'mobile-money' && <Field id="bf-phone" label="Mobile money number" value={phone} onChange={setPhone} error={fe.details} placeholder="+260…" maxLength={16} />}
+    {kind === 'mobile-money' && <Field id="bf-phone" type="tel" label="Mobile money number (+260…)" value={phone} onChange={setPhone} error={fe.details} inputMode="tel" autoComplete="off" maxLength={16} />}
     <PasswordField id="bf-password" value={password} onChange={setPassword} error={fe.password} />
     <div className="flex flex-wrap gap-3"><button className={primary} disabled={busy || !ready}>{busy ? 'Saving…' : existing ? 'Save changes' : 'Save beneficiary'}</button><button type="button" className={secondary} onClick={onCancel}>Cancel</button></div>
   </form>
@@ -110,17 +104,17 @@ function BeneficiaryForm({ existing, onCancel, onSaved }: { existing: SavedBenef
 
 type Result = { reference: string; message: string; pending: boolean }
 
-export function PayBeneficiary({ accountNumber, available, onDone, onAddBeneficiary, onProof }: { accountNumber: string; available: number; onDone: () => Promise<void>; onAddBeneficiary: () => void; onProof?: (reference: string) => void }) {
+export function PayBeneficiary({ accountNumber, onDone, onAddBeneficiary, onProof }: { accountNumber: string; available: number; onDone: () => Promise<void>; onAddBeneficiary: () => void; onProof?: (reference: string) => void }) {
   const { data, error } = useLoad<{ beneficiaries: SavedBeneficiary[] }>('beneficiaries')
   const [chosen, setChosen] = useState<SavedBeneficiary | null>(null), [step, setStep] = useState<'choose' | 'amount' | 'confirm' | 'done'>('choose')
   const [amount, setAmount] = useState(''), [narrative, setNarrative] = useState(''), [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [fe, setFe] = useState<Record<string, string>>({}), [result, setResult] = useState<Result | null>(null)
   const [key, setKey] = useState(() => crypto.randomUUID())
-  const ngwee = Math.round(Number(amount) * 100)
+  const ngwee = amountNgwee(amount) ?? 0
   function next(e: FormEvent) {
     e.preventDefault(); setErr('')
-    if (!/^\d+(\.\d{1,2})?$/.test(amount.trim()) || ngwee < 100) { setFe({ amount: 'Enter a valid amount.' }); return }
-    if (ngwee > available) { setFe({ amount: `More than your available balance (${formatMoney(available)}).` }); return }
+    // Only the format and minimum are checked here: the ledger decides whether the funds are available, from current data.
+    const ap = amountProblem(amount, 100); if (ap) { setFe({ amount: ap }); return }
     setFe({}); setStep('confirm')
   }
   async function pay(e: FormEvent) {
@@ -155,19 +149,18 @@ export function PayBeneficiary({ accountNumber, available, onDone, onAddBenefici
     </div>}
     {step === 'amount' && chosen && <form onSubmit={next} noValidate className={`${card} space-y-5`}>
       <h2 className="text-2xl font-semibold">Pay {display(chosen)}</h2>
-      <p className="text-sm text-[var(--muted)]">{beneficiaryDetail(chosen)}</p>
       {err && <Banner tone="error">{err}</Banner>}
-      <Field id="pb-amount" label="Amount (K)" value={amount} onChange={v => setAmount(v.replace(/[^\d.]/g, ''))} error={fe.amount} inputMode="decimal" placeholder="0.00" hint={`Available: ${formatMoney(available)}`} />
-      {chosen.kind === 'manshya' && <Field id="pb-ref" label={<>Reference <span className="text-[var(--muted)]">(optional)</span></>} value={narrative} onChange={setNarrative} maxLength={80} />}
-      <div className="flex flex-wrap gap-3"><button className={primary} disabled={!amount}>Review payment</button><button type="button" className={secondary} onClick={reset}>Choose someone else</button></div>
+      <AmountField id="pb-amount" value={amount} onChange={setAmount} error={fe.amount} />
+      {chosen.kind === 'manshya' && <Field id="pb-ref" label="Reference (optional)" value={narrative} onChange={setNarrative} maxLength={80} />}
+      <div className="flex flex-wrap gap-3"><button className={primary} disabled={!amount}>Continue</button><button type="button" className={secondary} onClick={reset}>Back</button></div>
     </form>}
     {step === 'confirm' && chosen && <form onSubmit={pay} noValidate className={`${card} space-y-5`}>
-      <h2 className="text-2xl font-semibold">Check before you pay</h2>
+      <h2 className="text-2xl font-semibold">Confirm</h2>
       {err && <Banner tone="error">{err}</Banner>}
       <dl className="divide-y divide-[var(--line)] rounded-xl border border-[var(--line)] px-5">{([
         ['Pay', display(chosen)], ['Amount', formatMoney(ngwee)],
         ...(chosen.kind === 'bank-account' && chosen.bankAccountNumber ? [['Bank', `${chosen.bankName} (${countryName(chosen.country ?? '')})`], ['Account number', chosen.bankAccountNumber]] : chosen.kind === 'manshya' ? [['Manshya account', chosen.accountNumber ?? ''], ['Account holder', chosen.holderName ?? '']] : [['Details', beneficiaryDetail(chosen)]]),
-        ['From', accountNumber], ['Arrives', chosen.kind === 'manshya' ? 'Instantly' : 'After our team pays it out (usually the same working day)'],
+        ['From', accountNumber], ['Arrives', chosen.kind === 'manshya' ? 'Instantly' : 'Once our team pays it out'],
         ...(narrative ? [['Reference', narrative]] : []),
       ] as [string, string][]).map(([k, v]) => <div key={k} className="flex flex-wrap justify-between gap-x-6 gap-y-1 py-3 text-sm"><dt className="text-[var(--muted)]">{k}</dt><dd className="font-medium break-words">{v}</dd></div>)}</dl>
       <PasswordField id="pb-password" value={password} onChange={setPassword} error={fe.password} />
@@ -184,7 +177,9 @@ export function OwnTransfer({ accounts, from, onDone }: { accounts: OwnAccount[]
   const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [fe, setFe] = useState<Record<string, string>>({}), [done, setDone] = useState('')
   const [key, setKey] = useState(() => crypto.randomUUID())
   async function move(e: FormEvent) {
-    e.preventDefault(); setBusy(true); setErr(''); setFe({}); setDone('')
+    e.preventDefault(); setErr(''); setDone('')
+    const ap = amountProblem(amount, 100); if (ap) { setFe({ amount: ap }); return }
+    setBusy(true); setFe({})
     try { const r = await api<{ message: string; reference: string }>('transfer', { fromAccountNumber: from.accountNumber, toAccountNumber: to, amount, password, idempotencyKey: key }); setDone(`${r.message} Reference ${r.reference}.`); setAmount(''); setPassword(''); setKey(crypto.randomUUID()); await onDone() }
     catch (er) { setErr(msg(er)); setFe(errs(er)); setPassword('') } finally { setBusy(false) }
   }
@@ -193,11 +188,11 @@ export function OwnTransfer({ accounts, from, onDone }: { accounts: OwnAccount[]
     <h2 className="text-2xl font-semibold">Between your accounts</h2>
     {done && <Banner tone="ok">{done}</Banner>}{err && <Banner tone="error">{err}</Banner>}
     <div className="grid gap-5 sm:grid-cols-2">
-      <div><p className="text-sm font-medium">From</p><p className="field mt-2 flex items-center">{accountLabel(from)}</p></div>
-      <div><label htmlFor="ot-to" className="text-sm font-medium">To</label><select id="ot-to" className="field mt-2" value={to} onChange={e => setTo(e.target.value)}>{targets.map(a => <option key={a.accountNumber} value={a.accountNumber}>{accountLabel(a)}</option>)}</select></div>
+      <p className="field flex items-center"><span className="mr-2 text-[var(--muted)]">From</span>{accountLabel(from)}</p>
+      <SelectField id="ot-to" label="To" value={to} onChange={setTo}>{targets.map(a => <option key={a.accountNumber} value={a.accountNumber}>To {accountLabel(a)}</option>)}</SelectField>
     </div>
-    <Field id="ot-amount" label="Amount (K)" value={amount} onChange={v => setAmount(v.replace(/[^\d.]/g, ''))} error={fe.amount} inputMode="decimal" placeholder="0.00" hint={`Available: ${formatMoney(from.balance - (from.held ?? 0))}`} />
+    <AmountField id="ot-amount" value={amount} onChange={setAmount} error={fe.amount} />
     <PasswordField id="ot-password" value={password} onChange={setPassword} error={fe.password} />
-    <button className={primary} disabled={busy || !amount || !password || !to}>{busy ? 'Moving…' : 'Move money'}</button>
+    <button className={primary} disabled={busy || !amount || !password || !to}>{busy ? 'Moving…' : 'Move'}</button>
   </form>
 }
