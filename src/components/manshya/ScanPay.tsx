@@ -51,7 +51,7 @@ export function QrScanner({ onResult, onClose, parse = parsePayPayload, hint = '
           raf = requestAnimationFrame(tick)
         }
         tick()
-      } catch { setError('Allow camera access for this site, then try again.') }
+      } catch { setError('The camera could not open. Allow camera access for this site, then try again.') }
     }
     void start()
     return () => { stopped = true; cancelAnimationFrame(raf); stream?.getTracks().forEach(t => t.stop()) }

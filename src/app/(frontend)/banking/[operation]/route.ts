@@ -1,4 +1,5 @@
 import { getPayload, APIError, type RequiredDataFromCollectionSlug } from 'payload'
+import { messages } from '@/lib/customer-messages'
 import config from '@payload-config'
 import { appAuth } from '@/lib/app-auth'
 import { isLocked } from '@/lib/app-lock'
@@ -223,7 +224,7 @@ export async function POST(request: Request, context: Context) {
       // The amount is reserved now, atomically with the availability check; paying it spends the hold, rejecting releases it.
       await createHeldRequest(payload, { collection: 'withdrawal-requests', accountId: mine.id, amount, reference, data: { owner: user.id, payoutMethod: method, payoutDetails: details } })
       if (amount >= riskLimits().largeAmount) await raiseFlag(payload, {}, mine.id, 'large-withdrawal', `${formatMoney(amount)} withdrawal requested (${reference})`, reference)
-      return json({ ok: true, reference, message: `Withdrawal ${reference} pending.` })
+      return json({ ok: true, reference, message: messages.withdrawalPending(reference) })
     }
     if (operation === 'otp-send' || operation === 'otp-verify') {
       if (!otpRequired()) return json({ error: 'Verification codes are switched off at the moment. Nothing to confirm.' }, 400)

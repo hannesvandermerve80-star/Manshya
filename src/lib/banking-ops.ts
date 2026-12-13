@@ -7,6 +7,7 @@ import { cardNetworks, cardProgramme } from './card-processor'
 import { atmHash } from './atm'
 import { APIError, type Payload } from 'payload'
 import { customerLoans } from './loan-list'
+import { messages } from './customer-messages'
 import type { User } from '@/payload-types'
 import { appAuth } from './app-auth'
 import { readJsonObject } from './request-security'
@@ -114,7 +115,7 @@ export async function handlePublic(operation: string, request: Request, payload:
       const found = (await payload.find({ collection: 'users', overrideAccess: true, depth: 0, limit: 1, where: { email: { equals: email } } })).docs[0]
       if (found) await sendOtp(payload, found.id, 'email', found.email)
     } catch (error) { console.error('[reset-request]', error instanceof Error ? error.message : error) }
-    return json({ ok: true, message: 'If the email is registered, a code was sent.' })
+    return json({ ok: true, message: messages.resetCodeSent })
   }
   const code = text(body.code, 12).replace(/\s/g, ''), next = typeof body.newPassword === 'string' ? body.newPassword : ''
   if (next.length < 12 || next.length > 128) return json({ error: 'Choose a password between 12 and 128 characters.', errors: { newPassword: 'Use 12–128 characters.' } }, 400)
@@ -321,7 +322,7 @@ export async function handlePost(operation: string, request: Request, payload: P
     const reference = `BP-${randomUUID().slice(0, 8).toUpperCase()}`
     // The amount is reserved now, atomically with the availability check; paying it spends the hold, failing releases it.
     await createHeldRequest(payload, { collection: 'bill-payments', accountId: account.id, amount: amount!, reference, data: { owner: user.id, category: category as 'other', biller, customerReference } })
-    return json({ ok: true, reference, message: `Payment ${reference} to ${biller} pending.` })
+    return json({ ok: true, reference, message: messages.billPending(reference, biller) })
   }
 
   if (operation === 'loan-apply') {
@@ -343,7 +344,7 @@ export async function handlePost(operation: string, request: Request, payload: P
     const reference = `LN-${randomUUID().slice(0, 8).toUpperCase()}`
     await payload.create({ collection: 'loan-applications', overrideAccess: true, depth: 0, data: { reference, owner: user.id, account: account.id, amount: amount!, termMonths: term, purpose: purpose as 'other', employment, monthlyIncome: income!, details, status: 'submitted' } })
     await addNotification(payload, undefined, user.id, 'Loan application received', `Application ${reference} for ${formatMoney(amount!)} is with our team. Applying does not guarantee approval.`, 'account')
-    return json({ ok: true, reference, message: `Application ${reference} received.` })
+    return json({ ok: true, reference, message: messages.loanReceived(reference) })
   }
   if (operation === 'account-open') {
     const type = String(body.type)
@@ -363,7 +364,7 @@ export async function handlePost(operation: string, request: Request, payload: P
     if (all.docs.length >= 3) return json({ error: 'You already have three accounts. That is the most we offer.' }, 409)
     const created = await payload.create({ collection: 'accounts', overrideAccess: true, depth: 0, context: { ledger: true }, data: { accountNumber: await generateAccountNumber(payload), owner: user.id, application: typeof primary.application === 'number' ? primary.application : undefined, type, status: 'pending-approval', openedInApp: true, ...(type === 'Business' ? { businessName, registrationNumber, nickname: businessName.slice(0, 60) } : {}) } })
     await addNotification(payload, undefined, user.id, `${type} account requested`, `Your ${type.toLowerCase()} account ${created.accountNumber} is with our team. We will tell you here and by email when it is approved.`, 'account')
-    return json({ ok: true, accountNumber: created.accountNumber, message: `${type} account requested.` })
+    return json({ ok: true, accountNumber: created.accountNumber, message: messages.accountRequested(type) })
   }
   if (operation === 'proof-of-payment') {
     const reference = text(body.reference, 80)
@@ -408,7 +409,7 @@ export async function handlePost(operation: string, request: Request, payload: P
     if (to === account.accountNumber) return json({ error: 'You cannot send money to the same account.' }, 400)
     if (account.type === 'Savings' && !target.own) return json({ error: 'Savings can only be moved to your own accounts.' }, 409)
     await createSchedule(payload, { owner: user.id, account: account.id, toAccountNumber: to, amount: amount!, narrative: text(body.narrative, 80), frequency: frequency as 'once', nextRunAt: start.toISOString(), endsAt: end?.toISOString() }, target.beneficiary?.id)
-    return json({ ok: true, message: 'Scheduled.' })
+    return json({ ok: true, message: messages.scheduled })
   }
   if (operation === 'schedule-cancel') {
     const id = Number(body.id)
@@ -453,7 +454,7 @@ export async function handlePost(operation: string, request: Request, payload: P
     // Limits and compliance are checked inside createCashSend, after a repeated request is recognised, so a retry
     // returns the first send instead of being counted again.
     const result = await createCashSend(payload, { ownerId: user.id, accountId: account.id, amount: amount!, pin: body.withdrawalPin as string, requestKey: typeof body.requestKey === 'string' ? body.requestKey : '' })
-    if (result.repeated) return json({ ok: true, repeated: true, reference: result.reference, amount: result.amount, expiresAt: result.expiresAt, message: `Cash Send ${result.reference} already exists. Lost the code? Cancel it and send again.` })
+    if (result.repeated) return json({ ok: true, repeated: true, reference: result.reference, amount: result.amount, expiresAt: result.expiresAt, message: messages.cashSendExists(result.reference) })
     await addNotification(payload, undefined, user.id, 'Cash Send created', `Cash Send ${result.reference} for ${formatMoney(result.amount)} is reserved from account ${account.accountNumber}. It can be collected until ${new Date(result.expiresAt).toLocaleString('en-GB', { timeZone: 'Africa/Lusaka', dateStyle: 'medium', timeStyle: 'short' })}. Share the code and PIN only with the person collecting it.`, 'money')
     return json({ ok: true, repeated: false, reference: result.reference, code: result.code, amount: result.amount, expiresAt: result.expiresAt, message: `Cash Send ${result.reference} is ready.` })
   }
