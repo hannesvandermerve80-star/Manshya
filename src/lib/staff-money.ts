@@ -355,26 +355,38 @@ const cashSendOfAtmPayout = (tx: AtmPayout) => (tx.type === 'cash-code' && tx.le
 
 /**
  * A Cash Send was paid out at an ATM (the machine confirmed it, or staff settled it as paid): tell the sender it was
- * collected. Called inside the transaction that records the payout as completed, so the two commit together.
+ * collected. Called after the payout's completion committed, and best effort: a notice that cannot be saved never undoes
+ * the record of cash that was paid out.
  */
-export async function cashSendDispensed(payload: Payload, req: Partial<PayloadRequest> | undefined, tx: AtmPayout & { terminalLabel?: string }) {
+export async function cashSendDispensed(payload: Payload, tx: AtmPayout & { terminalLabel?: string }) {
   const ref = cashSendOfAtmPayout(tx)
   if (!ref) return
-  const doc = (await payload.find({ collection: 'cash-out-codes', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: ref } } })).docs[0]
-  if (doc) await payload.create({ collection: 'notifications', req: req as PayloadRequest, depth: 0, overrideAccess: true, data: { owner: idOf(doc.owner) as number, title: 'Cash Send collected', body: `${formatMoney(doc.amount)} from Cash Send ${ref} was collected at ${tx.terminalLabel ?? 'a Manshya ATM'}.`, kind: 'money' } })
+  try {
+    const doc = (await payload.find({ collection: 'cash-out-codes', depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: ref } } })).docs[0]
+    if (doc) await payload.create({ collection: 'notifications', depth: 0, overrideAccess: true, data: { owner: idOf(doc.owner) as number, title: 'Cash Send collected', body: `${formatMoney(doc.amount)} from Cash Send ${ref} was collected at ${tx.terminalLabel ?? 'a Manshya ATM'}.`, kind: 'money' } })
+  } catch (error) { payload.logger.warn(`[cash-send] collection notice for ${ref} not saved: ${error instanceof Error ? error.message : 'unknown error'}`) }
 }
 
+type NotPaid = { owner: number; reference: string; amount: number }
 /**
- * The ATM did not pay out a Cash Send and the money went back to the sender (machine report or staff settlement).
- * Inside that refund's transaction: the code is recorded as cancelled (not collected) and the sender is told. The code
- * stays unusable: the money is back in the sender's account and they can send again.
+ * Inside the refund's transaction when an ATM did not pay out a Cash Send (machine report or staff settlement): the
+ * code is recorded as cancelled, not collected, so the record matches the money. Returns what the sender should be told
+ * (send it with cashSendNotPaidNotice after the refund committed). The code stays unusable: the money is back in the
+ * sender's account and they can send again.
  */
-export async function cashSendNotPaid(payload: Payload, req: Partial<PayloadRequest>, tx: AtmPayout) {
+export async function cashSendNotPaid(payload: Payload, req: Partial<PayloadRequest>, tx: AtmPayout): Promise<NotPaid | null> {
   const ref = cashSendOfAtmPayout(tx)
-  if (!ref) return
+  if (!ref) return null
   const r = req as PayloadRequest
   const doc = (await payload.find({ collection: 'cash-out-codes', req: r, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: ref } } })).docs[0]
-  if (!doc || doc.status !== 'collected') return
+  if (!doc || doc.status !== 'collected') return null
   await payload.update({ collection: 'cash-out-codes', id: doc.id, req: r, depth: 0, overrideAccess: true, context: decided, data: { status: 'cancelled' } })
-  await payload.create({ collection: 'notifications', req: r, depth: 0, overrideAccess: true, data: { owner: idOf(doc.owner) as number, title: 'Cash Send not paid out', body: `The ATM did not pay out Cash Send ${ref}. ${formatMoney(doc.amount)} is back in your account.`, kind: 'money' } })
+  return { owner: idOf(doc.owner) as number, reference: ref, amount: doc.amount }
+}
+
+/** Tell the sender their Cash Send was not paid out and the money is back. After the refund committed; best effort. */
+export async function cashSendNotPaidNotice(payload: Payload, info: NotPaid | null | undefined) {
+  if (!info) return
+  try { await payload.create({ collection: 'notifications', depth: 0, overrideAccess: true, data: { owner: info.owner, title: 'Cash Send not paid out', body: `The ATM did not pay out Cash Send ${info.reference}. ${formatMoney(info.amount)} is back in your account.`, kind: 'money' } }) }
+  catch (error) { payload.logger.warn(`[cash-send] not-paid notice for ${info.reference} not saved: ${error instanceof Error ? error.message : 'unknown error'}`) }
 }

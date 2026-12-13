@@ -46,12 +46,25 @@ export function payoutInstruction(b: { kind: string; name: string; bankName?: st
 
 /**
  * Replace a beneficiary whose account details changed, in one transaction: the old entry is retired and the new one
- * created together, so a failed save leaves the original active. The new entry starts its own cooling-off period.
+ * created together, so a failed save leaves the original active. The new entry starts its own cooling-off period, and
+ * scheduled payments to the old account are cancelled in the same transaction.
  */
 export async function replaceBeneficiary(payload: Payload, id: number | string, data: Record<string, unknown>) {
   return inLedgerTransaction(payload, undefined, async req => {
-    await payload.update({ collection: 'beneficiaries', id, req: req as PayloadRequest, overrideAccess: true, depth: 0, data: { removedAt: new Date().toISOString() } })
-    return payload.create({ collection: 'beneficiaries', req: req as PayloadRequest, overrideAccess: true, depth: 0, data: data as never })
+    const r = req as PayloadRequest
+    const old = await payload.findByID({ collection: 'beneficiaries', id, req: r, overrideAccess: true, depth: 0 })
+    if (old.removedAt) throw new APIError('Beneficiary not found.', 404)
+    await payload.update({ collection: 'beneficiaries', id, req: r, overrideAccess: true, depth: 0, data: { removedAt: new Date().toISOString() } })
+    const created = await payload.create({ collection: 'beneficiaries', req: r, overrideAccess: true, depth: 0, data: data as never })
+    // Scheduled payments to the old account were authorised for that account: they stop with it.
+    let cancelled = 0
+    if (old.kind === 'manshya' && old.accountNumber && old.accountNumber !== data.accountNumber) {
+      const owner = typeof old.owner === 'object' && old.owner ? old.owner.id : old.owner
+      const schedules = await payload.find({ collection: 'scheduled-transfers', req: r, depth: 0, limit: 0, pagination: false, overrideAccess: true, where: { and: [{ owner: { equals: owner } }, { status: { equals: 'active' } }, { toAccountNumber: { equals: old.accountNumber } }] } })
+      for (const s of schedules.docs) await payload.update({ collection: 'scheduled-transfers', id: s.id, req: r, overrideAccess: true, depth: 0, data: { status: 'cancelled' } })
+      cancelled = schedules.docs.length
+    }
+    return { beneficiary: created, cancelledSchedules: cancelled }
   })
 }
 

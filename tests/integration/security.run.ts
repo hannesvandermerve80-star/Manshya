@@ -2537,6 +2537,12 @@ await check('the general ledger cut-over runs once only', async () => {
     await assert.rejects(replaceBeneficiary(payload, keep.id, { owner: sender.id, name: 'x'.repeat(200), kind: 'bank-account', country: 'ZA', bankCode: 'za-fnb', bankName: 'FNB', bankAccountNumber: '12345678' }))
     const still = await payload.findByID({ collection: 'beneficiaries', id: keep.id, overrideAccess: true, depth: 0 })
     assert.ok(!still.removedAt, 'a failed replacement leaves the original active')
+    // Changing a Manshya beneficiary's account cancels the schedules to the old account, in the same transaction.
+    const m = await payload.create({ collection: 'beneficiaries', overrideAccess: true, depth: 0, data: { owner: sender.id, name: 'Moved person', kind: 'manshya', accountNumber: oAcc.accountNumber } as never })
+    const toOld = await payload.create({ collection: 'scheduled-transfers', overrideAccess: true, depth: 0, data: { owner: sender.id, account: sAcc.id, toAccountNumber: oAcc.accountNumber, amount: 1_000, frequency: 'monthly', nextRunAt: new Date(Date.now() + 86_400_000).toISOString(), status: 'active' } as never })
+    const moved = await replaceBeneficiary(payload, m.id, { owner: sender.id, name: 'Moved person', kind: 'manshya', accountNumber: sAcc.accountNumber })
+    assert.equal(moved.cancelledSchedules, 1)
+    assert.equal((await payload.findByID({ collection: 'scheduled-transfers', id: toOld.id, overrideAccess: true, depth: 0 })).status, 'cancelled')
   })
   await check('a scheduled payment cancelled after the runner picked it up never runs and stays cancelled', async () => {
     const { runDueSchedules } = await import('../../src/lib/scheduled-transfers')
@@ -2563,8 +2569,10 @@ await check('the general ledger cut-over runs once only', async () => {
     // The production refund path: a full reversal of the payout, with the Cash Send correction in its transaction.
     const ledgerReference = `WDR-${r.reference}`
     const contra = await cashAccountOfPosting(payload, undefined, ledgerReference)
+    let notPaid: Awaited<ReturnType<typeof money.cashSendNotPaid>> = null
     await postAdjustment(payload, undefined, { accountId: sAcc.id, kind: 'reversal', direction: 'credit', contra, amount: 1_000, reason: `Cash was not paid out (${r.reference})`, relatedReference: ledgerReference,
-      then: (_refund, req) => money.cashSendNotPaid(payload, req, { type: 'cash-code', ledgerReference, amount: 1_000 }) })
+      then: async (_refund, req) => { notPaid = await money.cashSendNotPaid(payload, req, { type: 'cash-code', ledgerReference, amount: 1_000 }) } })
+    await money.cashSendNotPaidNotice(payload, notPaid)
     assert.equal(await balance(sAcc.id as number), before, 'the sender is reimbursed')
     assert.equal((await codeDoc(r.reference)).status, 'cancelled')
     assert.ok((await payload.count({ collection: 'notifications', overrideAccess: true, where: { and: [{ owner: { equals: sender.id } }, { title: { equals: 'Cash Send not paid out' } }] } })).totalDocs >= 1)

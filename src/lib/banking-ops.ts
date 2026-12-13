@@ -256,7 +256,8 @@ export async function handlePost(operation: string, request: Request, payload: P
       if (!sameRecipient(existing as unknown as Record<string, unknown>, data)) {
         // Different account details are a new recipient: the old entry is retired and the new one starts its own
         // cooling-off period, so an edit can never redirect payments to an account that was not checked.
-        await replaceBeneficiary(payload, id, data)
+        const replaced = await replaceBeneficiary(payload, id, data)
+        if (replaced.cancelledSchedules) await addNotification(payload, undefined, user.id, 'Scheduled payments cancelled', `${replaced.cancelledSchedules} scheduled payment${replaced.cancelledSchedules === 1 ? '' : 's'} to ${existing.name}'s previous account ${replaced.cancelledSchedules === 1 ? 'was' : 'were'} cancelled because the account details changed. Schedule them again if you still want them.`, 'security')
       } else await payload.update({ collection: 'beneficiaries', id, overrideAccess: true, depth: 0, data: { name, nickname: nickname || null } })
       await addNotification(payload, undefined, user.id, 'Beneficiary changed', `${name} was updated in your beneficiaries. If this was not you, call +260 955 548 500.`, 'security')
     } else {
