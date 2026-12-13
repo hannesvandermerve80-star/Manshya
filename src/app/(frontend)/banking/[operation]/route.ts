@@ -6,7 +6,7 @@ import { isLocked } from '@/lib/app-lock'
 import { applicationFields, validateApplication, type ApplicationValues } from '@/lib/application-validation'
 import { randomUUID } from 'node:crypto'
 import { checkOrigin, rateLimit, readJsonObject, readMultipart } from '@/lib/request-security'
-import { validateSupport, type SupportValues } from '@/lib/support-validation'
+import { validateSupport, type SupportValues, signedInFormProblem } from '@/lib/support-validation'
 import { otpRequired, sendOtp, verifyOtp, type Channel } from '@/lib/otp'
 import { createHeldRequest, heldAmountFor, isBankingLive, limits, postTransfer, maskName, requireBankingLive } from '@/lib/ledger'
 import { formatMoney, isValidAccountNumber, parseKwacha } from '@/lib/money'
@@ -26,7 +26,7 @@ export async function GET(_request: Request, context: Context) {
   try {
     const user = await appAuth.currentUser({ allowLocked: operation === 'identity' })
     if (!user) return operation === 'security' ? json({ error: 'Please sign in to view security settings.' }, 401) : json({ user: null, application: null, documents: [], requests: [] })
-    if (operation === 'identity') return json({ user: { name: user.name }, locked: await isLocked(user.id) })
+    if (operation === 'identity') return json({ user: { id: user.id, name: user.name }, locked: await isLocked(user.id) })
     const payload = await getPayload({ config })
     if (readOperations.includes(operation)) return await handleRead(operation, payload, user)
     if (operation === 'accounts' || operation === 'statement') {
@@ -144,12 +144,17 @@ export async function POST(request: Request, context: Context) {
       const body = await readJsonObject(request)
       if (body.website) return json({ error: 'Your request could not be accepted.' }, 400)
       const data = {
-        name: typeof body.name === 'string' ? body.name.trim() : '',
+        // From the app (signedIn), the request carries the customer's own account name: they are not asked for it. The
+        // website forms keep the contact name the visitor typed.
+        name: (body.signedIn === true && user?.name) || (typeof body.name === 'string' ? body.name.trim() : ''),
         email: user?.email || (typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''),
         topic: body.topic, message: typeof body.message === 'string' ? body.message.trim() : '',
         consent: body.consent,
       }
-      const errors = validateSupport(data as Partial<SupportValues>)
+      const errors = validateSupport(data as Partial<SupportValues>, { accountName: body.signedIn === true && Boolean(user?.name) })
+      // Signed in, the contact details come from the account; if they are missing here, the session has ended.
+      const formProblem = signedInFormProblem(user, body)
+      if (formProblem) return json({ error: formProblem.error, [formProblem.signal]: true }, formProblem.status)
       if (Object.keys(errors).length) return json({ error: 'Check the highlighted fields.', errors }, 400)
       const saved = await payload.create({ collection: 'support-requests', overrideAccess: false, user: user ?? undefined, context: { publicSupportRequest: true }, data: data as RequiredDataFromCollectionSlug<'support-requests'> })
       return json({ ok: true, reference: saved.reference })

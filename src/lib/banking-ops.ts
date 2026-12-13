@@ -8,6 +8,7 @@ import { atmHash } from './atm'
 import { APIError, type Payload } from 'payload'
 import { customerLoans } from './loan-list'
 import { messages } from './customer-messages'
+import { openAccount } from './account-open'
 import type { User } from '@/payload-types'
 import { appAuth } from './app-auth'
 import { readJsonObject } from './request-security'
@@ -346,26 +347,7 @@ export async function handlePost(operation: string, request: Request, payload: P
     await addNotification(payload, undefined, user.id, 'Loan application received', `Application ${reference} for ${formatMoney(amount!)} is with our team. Applying does not guarantee approval.`, 'account')
     return json({ ok: true, reference, message: messages.loanReceived(reference) })
   }
-  if (operation === 'account-open') {
-    const type = String(body.type)
-    if (type !== 'Everyday' && type !== 'Business') return json({ error: 'Choose Everyday or Business. Open a Savings plan from the Save screen.' }, 400)
-    const errors: Record<string, string> = {}
-    const businessName = text(body.businessName, 120), registrationNumber = text(body.registrationNumber, 30)
-    if (type === 'Business') {
-      if (businessName.length < 2) errors.businessName = 'Enter your business name.'
-      if (!/^[A-Za-z0-9][A-Za-z0-9 /-]{3,29}$/.test(registrationNumber)) errors.registrationNumber = 'Enter the registration number from your registration certificate (4 to 30 letters, numbers, spaces, / or -).'
-      if (Object.keys(errors).length) return json({ error: 'Check the highlighted fields.', errors }, 400)
-    }
-    await confirm(user, body)
-    const all = await payload.find({ collection: 'accounts', overrideAccess: false, user, depth: 0, limit: 10, sort: 'createdAt', where: { and: [{ owner: { equals: user.id } }, { status: { not_in: ['closed', 'declined'] } }] } })
-    const primary = all.docs.find(a => ['approved', 'active'].includes(a.status ?? ''))
-    if (!primary) return json({ error: 'Your first account must be approved before you can open another.' }, 409)
-    if (all.docs.some(a => a.type === type)) return json({ error: `You already have ${type === 'Business' ? 'a Business' : 'an Everyday'} account.` }, 409)
-    if (all.docs.length >= 3) return json({ error: 'You already have three accounts. That is the most we offer.' }, 409)
-    const created = await payload.create({ collection: 'accounts', overrideAccess: true, depth: 0, context: { ledger: true }, data: { accountNumber: await generateAccountNumber(payload), owner: user.id, application: typeof primary.application === 'number' ? primary.application : undefined, type, status: 'pending-approval', openedInApp: true, ...(type === 'Business' ? { businessName, registrationNumber, nickname: businessName.slice(0, 60) } : {}) } })
-    await addNotification(payload, undefined, user.id, `${type} account requested`, `Your ${type.toLowerCase()} account ${created.accountNumber} is with our team. We will tell you here and by email when it is approved.`, 'account')
-    return json({ ok: true, accountNumber: created.accountNumber, message: messages.accountRequested(type) })
-  }
+  if (operation === 'account-open') { const r = await openAccount(payload, user, body, () => confirm(user, body)); return json(r.body, r.status) }
   if (operation === 'proof-of-payment') {
     const reference = text(body.reference, 80)
     const found = await payload.find({ collection: 'transactions', overrideAccess: false, user, depth: 0, limit: 1, where: { and: [{ owner: { equals: user.id } }, { reference: { equals: reference } }, { direction: { equals: 'debit' } }, { type: { in: ['transfer-out', 'own-transfer-out', 'payment', 'withdrawal', 'loan-repayment'] } }] } })

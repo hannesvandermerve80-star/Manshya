@@ -2795,6 +2795,50 @@ await check('the general ledger cut-over runs once only', async () => {
     // The code-repeat path that uses the Cash Send message never carries the code itself.
     for (const m of [messages.cashSendExists('CS-1'), messages.withdrawalPending('WD-1')]) assert.ok(!/\d{10}/.test(m))
   })
+  await check('business directors are server-owned: a customer cannot add or change them, staff see what was requested', async () => {
+    const { checkDirectors } = await import('../../src/lib/directors')
+    const owner = await mkUser('bizdir')
+    const { directors } = checkDirectors([{ fullName: 'Mary Banda', idNumber: '123456/78/1', phone: '+260971234567' }])
+    const biz = await payload.create({ collection: 'accounts', overrideAccess: true, depth: 0, context: { ledger: true }, data: { accountNumber: mkAccountNumber(87), owner: owner.id, type: 'Business', status: 'pending-approval', businessName: 'Banda Trading', registrationNumber: 'PACRA-1234', directors } as never })
+    assert.equal((biz as unknown as { directors: unknown[] }).directors.length, 1)
+    const asOwner = { ...owner, collection: 'users' } as never
+    await payload.update({ collection: 'accounts', id: biz.id, overrideAccess: false, user: asOwner, depth: 0, data: { directors: [{ fullName: 'Someone Else', idNumber: 'ZZ999999' }] } as never }).catch(() => null)
+    const after = await payload.findByID({ collection: 'accounts', id: biz.id, overrideAccess: true, depth: 0 }) as unknown as { directors: { fullName: string; idNumber: string }[] }
+    assert.deepEqual(after.directors.map(d => [d.fullName, d.idNumber]), [['Mary Banda', '123456/78/1']], 'the customer cannot rewrite the directors')
+    // Operations staff may update accounts, but the directors field itself stays as the customer requested it.
+    const ops = await mkAdmin('operations', 'ops-dir')
+    await payload.update({ collection: 'accounts', id: biz.id, overrideAccess: false, user: { ...ops, collection: 'admins' } as never, depth: 0, data: { directors: [{ fullName: 'Changed By Staff', idNumber: 'YY888888' }] } as never }).catch(() => null)
+    const afterOps = await payload.findByID({ collection: 'accounts', id: biz.id, overrideAccess: true, depth: 0 }) as unknown as { directors: { fullName: string }[] }
+    assert.deepEqual(afterOps.directors.map(d => d.fullName), ['Mary Banda'], 'field-level protection holds for staff too')
+    // Staff without an approval duty (HR) do not read directors' ID numbers.
+    const hr = await mkAdmin('hr', 'hr-dir')
+    const hrView = await payload.findByID({ collection: 'accounts', id: biz.id, overrideAccess: false, user: { ...hr, collection: 'admins' } as never, depth: 0 }) as unknown as { directors?: unknown[] }
+    assert.ok(!hrView.directors?.length, 'HR cannot read directors')
+    const opsView = await payload.findByID({ collection: 'accounts', id: biz.id, overrideAccess: false, user: { ...ops, collection: 'admins' } as never, depth: 0 }) as unknown as { directors?: unknown[] }
+    assert.equal(opsView.directors?.length, 1, 'operations staff, who approve accounts, can')
+    const seen = await payload.findByID({ collection: 'accounts', id: biz.id, overrideAccess: false, user: asOwner, depth: 0 }) as unknown as { directors: unknown[] }
+    assert.equal(seen.directors.length, 1, 'the owner sees what was requested')
+  })
+  await check('another account is requested only by the customer who opened the form, with every director saved', async () => {
+    const { openAccount } = await import('../../src/lib/account-open')
+    const me = await mkUser('openbiz'), other = await mkUser('openbiz2')
+    await mkAccount(me.id as number, 88)
+    const meUser = await payload.findByID({ collection: 'users', id: me.id, overrideAccess: true, depth: 0 })
+    const confirmed: string[] = []
+    const okPassword = async () => { confirmed.push('checked') }
+    const base = { type: 'Business', businessName: 'Banda Trading', registrationNumber: 'PACRA-4321', directors: [{ fullName: 'Mary Banda', idNumber: '123456/78/1', phone: '' }, { fullName: 'John Phiri', idNumber: 'ZN7654321' }] }
+    const stale = await openAccount(payload, meUser, { ...base }, okPassword)
+    assert.equal(stale.status, 400, 'a form without the customer id must reload'); assert.equal(stale.body.reload, true)
+    const wrong = await openAccount(payload, meUser, { ...base, customerId: other.id }, okPassword)
+    assert.equal(wrong.status, 409); assert.equal(wrong.body.wrongCustomer, true)
+    assert.equal(confirmed.length, 0, 'refused before the password is even checked')
+    const ok = await openAccount(payload, meUser, { ...base, customerId: me.id }, okPassword)
+    assert.equal(ok.status, 200, String(ok.body.error)); assert.equal(ok.body.directors, 2, 'the app is told how many directors were saved')
+    const saved = await payload.find({ collection: 'accounts', overrideAccess: true, depth: 0, where: { accountNumber: { equals: ok.body.accountNumber as string } } })
+    assert.deepEqual((saved.docs[0] as unknown as { directors: { idNumber: string }[] }).directors.map(d => d.idNumber), ['123456/78/1', 'ZN7654321'])
+    const dupId = await openAccount(payload, meUser, { ...base, type: 'Business', customerId: me.id, directors: [{ fullName: 'A Person', idNumber: '123456781' }, { fullName: 'B Person', idNumber: '123456/78/1' }] }, okPassword)
+    assert.equal(dupId.status, 400, 'the same NRC twice is refused')
+  })
   await check('money goes to someone else only through a saved beneficiary; own accounts need none', async () => {
     const asUser = { ...sender, collection: 'users' } as never
     await assert.rejects(transferTarget(payload, asUser, { toAccountNumber: oAcc.accountNumber }), /beneficiary first/)

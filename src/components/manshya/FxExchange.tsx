@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Field } from './banking-ui'
+import { signInAgain, signOutAndBack, takeDraft } from './draft'
 import { fxCurrencies, crossRate, type FxSnapshot } from '@/lib/fx'
 
 const buttonClass = 'inline-flex min-h-12 items-center justify-center rounded-xl bg-[#14C38E] px-5 py-3 text-sm font-semibold text-[#0B1F3A] transition hover:bg-[#42d3a7] disabled:cursor-wait disabled:opacity-60'
@@ -113,28 +114,33 @@ export function RateBoard() {
 type Quote = { name: string; email: string; from: string; to: string; amount: string; purpose: string; notes: string; consent: boolean; website: string }
 const purposes = ['Paying a supplier abroad', 'Receiving export income', 'Investment or savings', 'Personal or family transfer', 'Other']
 
-export function QuoteForm() {
+/** With signedIn, the customer's name and email come from their account: the form does not ask for them. */
+export function QuoteForm({ signedIn = false, customerId }: { signedIn?: boolean; customerId?: number | string } = {}) {
   const [v, setV] = useState<Quote>({ name: '', email: '', from: 'USD', to: 'ZMW', amount: '', purpose: purposes[0], notes: '', consent: false, website: '' })
-  const [errors, setErrors] = useState<Record<string, string>>({}), [busy, setBusy] = useState(false), [error, setError] = useState(''), [reference, setReference] = useState('')
+  const [errors, setErrors] = useState<Record<string, string>>({}), [busy, setBusy] = useState(false), [error, setError] = useState(''), [reference, setReference] = useState(''), [sessionEnded, setSessionEnded] = useState(false), [wrongCustomer, setWrongCustomer] = useState(false)
+  // A draft kept when the session ended comes back after signing in again.
+  useEffect(() => { if (!signedIn || customerId === undefined) return; const d = takeDraft<Quote>('fxquote', customerId); if (d) setV(p => ({ ...p, from: d.from ?? p.from, to: d.to ?? p.to, amount: d.amount ?? p.amount, purpose: d.purpose ?? p.purpose, notes: d.notes ?? p.notes })) }, [signedIn, customerId])
   const patch = (k: keyof Quote, x: string | boolean) => { setV(p => ({ ...p, [k]: x })); setErrors(e => ({ ...e, [k]: '' })) }
   const problems = useMemo(() => {
     const e: Record<string, string> = {}
-    if (v.name.trim().length < 2 || v.name.length > 100) e.name = 'Enter your name (2–100 characters).'
-    if (v.email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email)) e.email = 'Enter a valid email address.'
+    if (!signedIn && (v.name.trim().length < 2 || v.name.length > 100)) e.name = 'Enter your name (2–100 characters).'
+    if (!signedIn && (v.email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email))) e.email = 'Enter a valid email address.'
     if (v.from === v.to) e.to = 'Choose two different currencies.'
     if (!/^\d{1,12}(\.\d{1,2})?$/.test(v.amount.replace(/,/g, '')) || Number(v.amount.replace(/,/g, '')) <= 0) e.amount = 'Enter the amount, above zero.'
     if (v.notes.length > 1500) e.notes = 'Keep notes under 1,500 characters.'
     if (!v.consent) e.consent = 'Confirm that we may store this request.'
     return e
-  }, [v])
+  }, [v, signedIn])
   async function submit(e: FormEvent) {
-    e.preventDefault(); setError(''); setErrors(problems)
+    e.preventDefault(); setError(''); setSessionEnded(false); setWrongCustomer(false); setErrors(problems)
     if (Object.keys(problems).length) { setError('Please check the highlighted fields.'); return }
     setBusy(true)
     const message = `FX quote request\nSell: ${v.from}\nBuy: ${v.to}\nAmount: ${v.amount.replace(/,/g, '')} ${v.from}\nPurpose: ${v.purpose}\n${v.notes.trim() ? `Notes: ${v.notes.trim()}` : ''}`.trim()
     try {
-      const response = await fetch('/banking/support', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: v.name, email: v.email, topic: 'FX quote', message, consent: v.consent, website: v.website }) })
+      const response = await fetch('/banking/support', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: v.name, email: v.email, topic: 'FX quote', message, consent: v.consent, website: v.website, signedIn, customerId }) })
       const data = await response.json()
+      if (data.sessionEnded) setSessionEnded(true)
+      if (data.wrongCustomer) setWrongCustomer(true)
       if (!response.ok) { setErrors(data.errors ?? {}); throw new Error(data.error || 'Your request could not be sent.') }
       setReference(data.reference)
     } catch (err) { setError(err instanceof Error ? err.message : 'Please check your connection and try again.') } finally { setBusy(false) }
@@ -143,10 +149,12 @@ export function QuoteForm() {
   const err = (k: string) => errors[k] ? <p className="mt-1 text-xs text-[var(--danger)]">{errors[k]}</p> : null
   return <form onSubmit={submit} noValidate className="space-y-5 rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-6 md:p-8">
     <div><h2 className="text-xl font-semibold">Request an FX quote</h2><p className="mt-2 text-sm text-[var(--muted)]">Never include passwords, card numbers or ID document details.</p></div>
-    {error && <p role="alert" className="rounded-xl border border-[var(--danger)] p-4 text-sm text-[var(--danger)]">{error}</p>}
+    {sessionEnded && <p role="alert" className="rounded-xl border border-[var(--danger)] p-4 text-sm text-[var(--danger)]">Your session ended. <button type="button" className="font-semibold underline" onClick={() => { if (customerId === undefined || !signInAgain('fxquote', customerId, { from: v.from, to: v.to, amount: v.amount, purpose: v.purpose, notes: v.notes }, 'fx')) { setSessionEnded(false); setError('Your request could not be kept. Copy it, then sign in again.') } }}>Sign in again</button> to send this. Your request is kept.</p>}
+    {wrongCustomer && <p role="alert" className="rounded-xl border border-[var(--danger)] p-4 text-sm text-[var(--danger)]">You are signed in as someone else now. <button type="button" className="font-semibold underline" onClick={() => { if (customerId === undefined) return; void signOutAndBack('fxquote', customerId, { from: v.from, to: v.to, amount: v.amount, purpose: v.purpose, notes: v.notes }, 'fx').then(ok => { if (!ok) { setWrongCustomer(false); setError('Could not sign out. Copy your request, then sign out from Profile.') } }) }}>Sign out</button>, then sign in to your account. Your request is kept for you.</p>}
+    {error && !sessionEnded && !wrongCustomer && <p role="alert" className="rounded-xl border border-[var(--danger)] p-4 text-sm text-[var(--danger)]">{error}</p>}
     <div className="grid gap-5 sm:grid-cols-2">
-      <Field id="fxq-name" label="Name" value={v.name} onChange={x => patch('name', x)} error={errors.name} autoComplete="name" />
-      <Field id="fxq-email" type="email" label="Email" value={v.email} onChange={x => patch('email', x)} error={errors.email} autoComplete="email" />
+      {!signedIn && <><Field id="fxq-name" label="Name" value={v.name} onChange={x => patch('name', x)} error={errors.name} autoComplete="name" />
+      <Field id="fxq-email" type="email" label="Email" value={v.email} onChange={x => patch('email', x)} error={errors.email} autoComplete="email" /></>}
       <Select id="fxq-from" label="Sell" value={v.from} onChange={x => patch('from', x)} />
       <div><Select id="fxq-to" label="Buy" value={v.to} onChange={x => patch('to', x)} />{err('to')}</div>
       <Field id="fxq-amount" label={`Amount in ${v.from}`} value={v.amount} onChange={x => patch('amount', x)} error={errors.amount} inputMode="decimal" autoComplete="off" />

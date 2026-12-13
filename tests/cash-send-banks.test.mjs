@@ -63,3 +63,54 @@ test('app amounts: kept as typed, refused when malformed, limits only as errors'
   assert.equal(amountProblem('6000', 1_000, 500_000), `Maximum ${formatMoney(500_000)}`)
   assert.equal(amountProblem('1,000.00', 1_000, 500_000), undefined)
 })
+
+test('business directors: names, ID numbers and phones are checked; duplicates refused', async () => {
+  const { checkDirectors, MAX_OTHER_DIRECTORS } = await import('../src/lib/directors.ts')
+  assert.deepEqual(checkDirectors(undefined), { directors: [], errors: {} })
+  const ok = checkDirectors([{ fullName: ' Mary  Banda ', idNumber: '123456/78/1', phone: '+260 97 123 4567' }])
+  assert.deepEqual(ok.errors, {}); assert.deepEqual(ok.directors[0], { fullName: 'Mary Banda', idNumber: '123456/78/1', phone: '+260971234567' })
+  const bad = checkDirectors([{ fullName: 'Mary', idNumber: '12', phone: 'abc' }, { fullName: 'John Phiri', idNumber: 'ZN123456' }, { fullName: 'Jane Phiri', idNumber: 'zn123456' }])
+  assert.equal(bad.errors['directors.0.fullName'], 'Enter first and last name'); assert.equal(bad.errors['directors.0.idNumber'], 'Invalid NRC or passport number'); assert.equal(bad.errors['directors.0.phone'], 'Invalid phone number')
+  assert.equal(bad.errors['directors.2.idNumber'], 'Already listed')
+  assert.ok(checkDirectors(Array.from({ length: MAX_OTHER_DIRECTORS + 1 }, () => ({}))).errors.directors)
+  assert.ok(checkDirectors('x').errors.directors)
+})
+
+test('directors: NRC with or without slashes is one person; accented names are accepted', async () => {
+  const { checkDirectors } = await import('../src/lib/directors.ts')
+  const dup = checkDirectors([{ fullName: 'Mary Banda', idNumber: '123456/78/1' }, { fullName: 'Mary Banda', idNumber: '123456781' }])
+  assert.equal(dup.errors['directors.1.idNumber'], 'Already listed')
+  const accented = checkDirectors([{ fullName: 'Chipo Mwánza', idNumber: 'ZN1234567' }, { fullName: 'René Ng’andu'.replace('’', "'"), idNumber: 'ZN7654321' }])
+  assert.deepEqual(accented.errors, {})
+})
+
+test('support requests: a signed-in customer’s stored name of any length is accepted', async () => {
+  const { validateSupport } = await import('../src/lib/support-validation.ts')
+  const base = { email: 'a@b.co', topic: 'Insurance enquiry', message: 'Please call me back.', consent: true }
+  assert.ok(validateSupport({ ...base, name: 'A' }).name, 'a typed one-letter name is still refused')
+  assert.equal(validateSupport({ ...base, name: 'A' }, { accountName: true }).name, undefined)
+})
+
+test('form drafts kept across sign-in go back only to the customer who wrote them, once', async () => {
+  const store = new Map()
+  globalThis.window = { sessionStorage: { setItem: (k, v) => store.set(k, v), getItem: k => store.get(k) ?? null, removeItem: k => store.delete(k) } }
+  const { saveDraft, takeDraft } = await import('../src/components/manshya/draft.ts')
+  assert.equal(saveDraft('support', 7, { message: 'Please call me' }), true)
+  assert.equal(takeDraft('support', 8), null, 'another customer (B) never sees it')
+  assert.deepEqual(takeDraft('support', '7'), { message: 'Please call me' }, 'and it is still there when the writer (A) signs back in')
+  assert.equal(takeDraft('support', 7), null, 'restored once')
+  globalThis.window = { sessionStorage: { setItem: () => { throw new Error('full') }, getItem: () => null, removeItem: () => {} } }
+  assert.equal(saveDraft('support', 7, { message: 'x' }), false, 'a draft that cannot be saved is reported')
+  delete globalThis.window
+})
+
+test('signed-in forms are sent only by the customer who opened them', async () => {
+  const { signedInFormProblem } = await import('../src/lib/support-validation.ts')
+  assert.equal(signedInFormProblem(null, { name: 'x' }), null, 'website forms are unaffected')
+  assert.equal(signedInFormProblem(null, { signedIn: true }).status, 401, 'session ended')
+  assert.equal(signedInFormProblem({ id: 8 }, { signedIn: true, customerId: 7 }).status, 409, 'another customer now signed in')
+  assert.equal(signedInFormProblem({ id: 8 }, { signedIn: true, customerId: 7 }).signal, 'wrongCustomer', 'a distinct signal, not session ended')
+  assert.equal(signedInFormProblem(null, { signedIn: true }).signal, 'sessionEnded')
+  assert.equal(signedInFormProblem({ id: 7 }, { signedIn: true, customerId: '7' }), null)
+  assert.equal(signedInFormProblem({ id: 7 }, { signedIn: true }).signal, 'reload', 'an older form without the customer id must reload')
+})

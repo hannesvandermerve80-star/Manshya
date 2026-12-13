@@ -11,13 +11,13 @@ const LOCK_AFTER_BACKGROUND_MS = 60_000 // with an app lock: locks after a minut
 const SIGN_OUT_MS = 15 * 60_000 // with an app lock: fully signed out after fifteen minutes
 
 export default function MobileApp() {
-  const [user, setUser] = useState<{ name: string } | null | undefined>(undefined)
+  const [user, setUser] = useState<{ id: number | string; name: string } | null | undefined>(undefined)
   const [locked, setLocked] = useState(false), [lockable, setLockable] = useState(false)
   const [notice, setNotice] = useState('')
   const refreshLockable = useCallback(async () => { try { const s = await getStatus(); setLockable(s.pin || s.passkeys.length > 0) } catch { /* keep the old value */ } }, [])
   const checkSession = useCallback(async () => {
     try {
-      const d = await api<{ user: { name: string } | null; locked?: boolean }>('identity')
+      const d = await api<{ user: { id: number | string; name: string } | null; locked?: boolean }>('identity')
       setUser(d.user); setLocked(Boolean(d.user && d.locked))
       if (d.user && !d.locked) void refreshLockable()
     } catch { setUser(null) }
@@ -54,5 +54,5 @@ export default function MobileApp() {
   if (user === undefined) return <Shell><div role="status" className="grid flex-1 place-items-center text-sm text-[var(--muted)]">Loading…</div></Shell>
   if (!user) return <Shell><SignIn notice={notice} onDone={() => { setNotice(''); void checkSession() }} /></Shell>
   if (locked) return <Shell><LockScreen name={user.name} onUnlocked={() => { lastActive.current = Date.now(); setLocked(false) }} onSignedOut={m => void signOut(m)} /></Shell>
-  return <Shell><Signed name={user.name} lockable={lockable} onLockChanged={refreshLockable} onSignOut={() => void signOut()} /></Shell>
+  return <Shell><Signed userId={user.id} name={user.name} lockable={lockable} onLockChanged={refreshLockable} onSignOut={() => void signOut()} /></Shell>
 }
