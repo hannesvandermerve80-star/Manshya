@@ -2,7 +2,7 @@
 /**
  * Keeps a form's draft for one sign-in: when the session ends while a signed-in form is open, its text is held in this
  * tab's session storage with the id of the customer who wrote it. After signing in again, the form restores it only for
- * that same customer, once, and clears it; a different customer never sees it. Nothing is kept beyond this browser tab.
+ * that same customer, once, and clears it; a different customer never sees it, and it stays for the writer. Nothing is kept beyond this browser tab.
  * Never used for passwords, PINs or card details.
  */
 type Stored = { customerId: string; value: unknown }
@@ -10,15 +10,15 @@ type Stored = { customerId: string; value: unknown }
 export function saveDraft(key: string, customerId: number | string, value: object): boolean {
   try { window.sessionStorage.setItem(`manshya.draft.${key}`, JSON.stringify({ customerId: String(customerId), value } satisfies Stored)); return true } catch { return false }
 }
-/** The draft for this customer, once. A draft written by anyone else is discarded unread. */
+/** The draft for this customer, once. A draft written by someone else is not shown and is kept for them. */
 export function takeDraft<T extends object>(key: string, customerId: number | string): Partial<T> | null {
   try {
     const raw = window.sessionStorage.getItem(`manshya.draft.${key}`)
     if (!raw) return null
-    window.sessionStorage.removeItem(`manshya.draft.${key}`)
     const parsed = JSON.parse(raw) as Partial<Stored>
-    if (parsed.customerId !== String(customerId) || !parsed.value || typeof parsed.value !== 'object') return null
-    return parsed.value as Partial<T>
+    if (parsed.customerId !== String(customerId)) return null // another customer's draft: left for them
+    window.sessionStorage.removeItem(`manshya.draft.${key}`)
+    return parsed.value && typeof parsed.value === 'object' ? parsed.value as Partial<T> : null
   } catch { return null }
 }
 /** Save the draft, then reopen the app on the same screen (sign-in shows first). Returns false, staying put, if it could not be saved. */

@@ -96,10 +96,8 @@ test('form drafts kept across sign-in go back only to the customer who wrote the
   globalThis.window = { sessionStorage: { setItem: (k, v) => store.set(k, v), getItem: k => store.get(k) ?? null, removeItem: k => store.delete(k) } }
   const { saveDraft, takeDraft } = await import('../src/components/manshya/draft.ts')
   assert.equal(saveDraft('support', 7, { message: 'Please call me' }), true)
-  assert.equal(takeDraft('support', 8), null, 'another customer never sees it')
-  assert.equal(takeDraft('support', 7), null, 'and it was discarded, not kept for later')
-  saveDraft('support', 7, { message: 'Please call me' })
-  assert.deepEqual(takeDraft('support', '7'), { message: 'Please call me' })
+  assert.equal(takeDraft('support', 8), null, 'another customer (B) never sees it')
+  assert.deepEqual(takeDraft('support', '7'), { message: 'Please call me' }, 'and it is still there when the writer (A) signs back in')
   assert.equal(takeDraft('support', 7), null, 'restored once')
   globalThis.window = { sessionStorage: { setItem: () => { throw new Error('full') }, getItem: () => null, removeItem: () => {} } }
   assert.equal(saveDraft('support', 7, { message: 'x' }), false, 'a draft that cannot be saved is reported')
