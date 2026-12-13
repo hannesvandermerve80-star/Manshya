@@ -17,7 +17,9 @@ export const noFilters: Filters = { type: '', q: '', min: '', max: '', from: '',
 
 export const labels: Record<string, string> = { deposit: 'Deposit', withdrawal: 'Withdrawal', 'transfer-in': 'Received', 'transfer-out': 'Sent', 'own-transfer-in': 'Moved in', 'own-transfer-out': 'Moved out', payment: 'Bill payment', fee: 'Fee', refund: 'Refund', reversal: 'Reversal', interest: 'Interest', 'loan-disbursement': 'Loan paid out', 'loan-repayment': 'Loan repayment' , 'card-purchase': 'Card payment', 'card-refund': 'Card refund' }
 const statusText: Record<string, string> = { 'pending-approval': 'Pending approval', approved: 'Approved. Awaiting first deposit', active: 'Active', frozen: 'Frozen', closed: 'Closed', declined: 'Declined' }
-export const accountName = (a: { type: string; nickname?: string | null }) => a.nickname || (a.type === 'Savings' ? 'Savings plan' : `${a.type} account`)
+export const accountName = (a: { type: string; nickname?: string | null }) => a.nickname || accountTypeName(a)
+/** The kind of account, never its nickname: Everyday account, Savings plan or Business account. */
+export const accountTypeName = (a: { type: string }) => a.type === 'Savings' ? 'Savings plan' : `${a.type} account`
 // The website shows your accounts; money is moved in the Manshya app (one place for every payment flow).
 const tabs = ['Transactions', 'Receive money', 'Statements', 'Account letter', 'Notifications', 'Settings']
 

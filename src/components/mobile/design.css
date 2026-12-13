@@ -2251,6 +2251,11 @@
   .app-header {
     height: 62px;
     padding: 0 14px;
+    border-bottom: 0;
+  }
+  .app-header,
+  .theme-dark .app-header {
+    background: color-mix(in srgb, var(--bg) 90%, transparent);
   }
   .mobile-brand {
     display: block;
