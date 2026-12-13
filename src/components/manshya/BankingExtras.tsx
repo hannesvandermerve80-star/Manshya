@@ -168,7 +168,7 @@ function RepayLoan({ loan, onDone }: { loan: Loan; onDone: () => Promise<void> }
   const [key, setKey] = useState(() => crypto.randomUUID()), [busy, setBusy] = useState(false), [err, setErr] = useState(''), [fe, setFe] = useState<Record<string, string>>({}), [done, setDone] = useState('')
   async function pay(e: FormEvent) {
     e.preventDefault(); setErr(''); setDone('')
-    const ap = amountProblem(amount, 100); if (ap) { setFe({ amount: ap }); return } // never submit an amount the form calls invalid
+    const ap = amountProblem(amount, 1); if (ap) { setFe({ amount: ap }); return } // any positive amount up to what is owed (the ledger checks the balance)
     setBusy(true); setFe({})
     try { const r = await api<{ message: string }>('loan-repay', { reference: loan.reference, amount, password, idempotencyKey: key }); setDone(r.message); setPassword(''); setKey(crypto.randomUUID()); await onDone() }
     catch (e) { const x = e as Error & { errors?: Record<string, string> }; setErr(x.message); setFe(x.errors ?? {}) } finally { setBusy(false) }
