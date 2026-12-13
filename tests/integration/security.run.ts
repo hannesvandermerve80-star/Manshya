@@ -2389,7 +2389,7 @@ await check('the general ledger cut-over runs once only', async () => {
   const { transferTarget, savedBeneficiary, payoutInstruction } = await import('../../src/lib/beneficiaries')
   const { checkBankDetails, banksIn } = await import('../../src/lib/banks')
   const { randomUUID } = await import('node:crypto')
-  const sender = await mkUser('cashsend1'), other = await mkUser('cashsend2')
+  const sender = await mkUser('cashsend1'), other = await mkUser('cashsend2'), otherUser = other
   const sAcc = await mkAccount(sender.id as number, 961), oAcc = await mkAccount(other.id as number, 962)
   await money.recordDeposit(payload, staffOf(teller), { accountId: sAcc.id, amountKwacha: 1000, method: 'cheque', externalReference: `CS-FUND-${run}` })
   const send = (amount: number, pin = '4826', requestKey = randomUUID()) => money.createCashSend(payload, { ownerId: sender.id as number, accountId: sAcc.id as number, amount, pin, requestKey })
@@ -2566,13 +2566,11 @@ await check('the general ledger cut-over runs once only', async () => {
     const before = await balance(sAcc.id as number)
     await money.collectCashCode(payload, { id: d.id, code: r.code!, pin: '4826', staff: opsS })
     assert.equal(await balance(sAcc.id as number), before - 1_000)
-    // The production refund path: a full reversal of the payout, with the Cash Send correction in its transaction.
+    // The production refund path: a full reversal of the payout; the Cash Send record and notice follow it.
     const ledgerReference = `WDR-${r.reference}`
     const contra = await cashAccountOfPosting(payload, undefined, ledgerReference)
-    let notPaid: Awaited<ReturnType<typeof money.cashSendNotPaid>> = null
-    await postAdjustment(payload, undefined, { accountId: sAcc.id, kind: 'reversal', direction: 'credit', contra, amount: 1_000, reason: `Cash was not paid out (${r.reference})`, relatedReference: ledgerReference,
-      then: async (_refund, req) => { notPaid = await money.cashSendNotPaid(payload, req, { type: 'cash-code', ledgerReference, amount: 1_000 }) } })
-    await money.cashSendNotPaidNotice(payload, notPaid)
+    await postAdjustment(payload, undefined, { accountId: sAcc.id, kind: 'reversal', direction: 'credit', contra, amount: 1_000, reason: `Cash was not paid out (${r.reference})`, relatedReference: ledgerReference })
+    await money.cashSendNotPaid(payload, { type: 'cash-code', ledgerReference, amount: 1_000 })
     assert.equal(await balance(sAcc.id as number), before, 'the sender is reimbursed')
     assert.equal((await codeDoc(r.reference)).status, 'cancelled')
     assert.ok((await payload.count({ collection: 'notifications', overrideAccess: true, where: { and: [{ owner: { equals: sender.id } }, { title: { equals: 'Cash Send not paid out' } }] } })).totalDocs >= 1)
@@ -2622,7 +2620,7 @@ await check('the general ledger cut-over runs once only', async () => {
     await runDueSchedules(payload)
     assert.equal(await balance(sAcc.id as number), s0 - 1_500)
   })
-  await check('a scheduled payment whose notice cannot be saved stays due, unchanged, and is paid exactly once on the next run', async () => {
+  await check('a scheduled payment whose notice cannot be saved is still paid, once, and advances', async () => {
     const { runDueSchedules } = await import('../../src/lib/scheduled-transfers')
     const runAt = new Date(Date.now() - 60_000).toISOString()
     const sched = await payload.create({ collection: 'scheduled-transfers', overrideAccess: true, depth: 0, data: { owner: sender.id, account: sAcc.id, toAccountNumber: oAcc.accountNumber, amount: 1_200, frequency: 'weekly', nextRunAt: runAt, status: 'active' } as never })
@@ -2634,16 +2632,74 @@ await check('the general ledger cut-over runs once only', async () => {
     }) as typeof payload.create
     try { await runDueSchedules(payload) } finally { payload.create = create }
     assert.ok(failed)
-    const after = await payload.findByID({ collection: 'scheduled-transfers', id: sched.id, overrideAccess: true, depth: 0 })
-    assert.equal(await balance(sAcc.id as number), s0, 'nothing was paid while the notice failed')
-    assert.equal(after.status, 'active'); assert.equal(new Date(after.nextRunAt).toISOString(), runAt, 'the occurrence is still due'); assert.ok(!after.failures, 'not recorded as a failed payment')
-    await runDueSchedules(payload) // no repair: the next run simply pays it
-    assert.equal(await balance(sAcc.id as number), s0 - 1_200)
+    assert.equal(await balance(sAcc.id as number), s0 - 1_200, 'a notice outage never holds back the payment')
     const done = await payload.findByID({ collection: 'scheduled-transfers', id: sched.id, overrideAccess: true, depth: 0 })
-    assert.equal(done.status, 'active'); assert.ok(new Date(done.nextRunAt).getTime() > Date.now(), 'advanced to next week')
+    assert.equal(done.status, 'active'); assert.ok(!done.failures, 'not a failed payment'); assert.ok(new Date(done.nextRunAt).getTime() > Date.now(), 'advanced to next week')
     await runDueSchedules(payload)
     assert.equal(await balance(sAcc.id as number), s0 - 1_200, 'paid exactly once')
     await payload.update({ collection: 'scheduled-transfers', id: sched.id, overrideAccess: true, depth: 0, data: { status: 'cancelled' } as never })
+  })
+  await check('Cash Send notices are best effort: a notice that cannot be saved never undoes a PIN block, a payout or a refund', async () => {
+    const { postAdjustment, cashAccountOfPosting } = await import('../../src/lib/ledger')
+    const create = payload.create.bind(payload)
+    const failNotices = () => { payload.create = (async (args: Parameters<typeof create>[0]) => { if (args.collection === 'notifications') throw new Error('simulated notice failure'); return create(args) }) as typeof payload.create }
+    try {
+      // Third wrong PIN while notices fail: the block and the released reservation still commit.
+      const r = await send(1_000)
+      const d = await codeDoc(r.reference)
+      const avail = await availableBalance(payload, undefined, sAcc.id)
+      failNotices()
+      for (const pin of ['1111', '2222']) await assert.rejects(money.collectCashCode(payload, { id: d.id, code: r.code!, pin, staff: opsS }), /attempt/)
+      await assert.rejects(money.collectCashCode(payload, { id: d.id, code: r.code!, pin: '3333', staff: opsS }), /blocked/)
+      payload.create = create
+      const blocked = await codeDoc(r.reference)
+      assert.equal(blocked.status, 'blocked', 'the block persists although its notice failed'); assert.equal(blocked.pinFails, 3)
+      assert.equal(await availableBalance(payload, undefined, sAcc.id), avail + 1_000, 'the reservation is released')
+      await denied(money.collectCashCode(payload, { id: d.id, code: r.code!, pin: '4826', staff: opsS }))
+      // A payout confirmed while notices fail: the helper returns normally and changes nothing.
+      const p = await send(1_000)
+      const pd = await codeDoc(p.reference)
+      await money.collectCashCode(payload, { id: pd.id, code: p.code!, pin: '4826', staff: opsS })
+      const paid = await balance(sAcc.id as number)
+      failNotices()
+      await money.cashSendDispensed(payload, { type: 'cash-code', ledgerReference: `WDR-${p.reference}`, amount: 1_000 })
+      // The refund commits while notices fail; the code is still recorded as cancelled.
+      const ledgerReference = `WDR-${p.reference}`
+      const contra = await cashAccountOfPosting(payload, undefined, ledgerReference)
+      await postAdjustment(payload, undefined, { accountId: sAcc.id, kind: 'reversal', direction: 'credit', contra, amount: 1_000, reason: `Cash was not paid out (${p.reference})`, relatedReference: ledgerReference })
+      await money.cashSendNotPaid(payload, { type: 'cash-code', ledgerReference, amount: 1_000 })
+      payload.create = create
+      assert.equal(await balance(sAcc.id as number), paid + 1_000, 'the refund stands although its notice failed')
+      assert.equal((await codeDoc(p.reference)).status, 'cancelled')
+      // Even when the code record itself cannot be updated, the refund is already committed and the helper does not throw.
+      const q = await send(1_000)
+      const qd = await codeDoc(q.reference)
+      await money.collectCashCode(payload, { id: qd.id, code: q.code!, pin: '4826', staff: opsS })
+      const qPaid = await balance(sAcc.id as number)
+      const qRef = `WDR-${q.reference}`
+      await postAdjustment(payload, undefined, { accountId: sAcc.id, kind: 'reversal', direction: 'credit', contra: await cashAccountOfPosting(payload, undefined, qRef), amount: 1_000, reason: `Cash was not paid out (${q.reference})`, relatedReference: qRef })
+      const update = payload.update.bind(payload)
+      payload.update = (async (args: Parameters<typeof update>[0]) => { if (args.collection === 'cash-out-codes') throw new Error('simulated code failure'); return update(args) }) as typeof payload.update
+      try { await money.cashSendNotPaid(payload, { type: 'cash-code', ledgerReference: qRef, amount: 1_000 }) } finally { payload.update = update }
+      assert.equal(await balance(sAcc.id as number), qPaid + 1_000, 'the refund never depends on the code record')
+    } finally { payload.create = create }
+  })
+  await check('a scheduled payment cannot be created for a beneficiary removed or changed meanwhile', async () => {
+    const { createSchedule } = await import('../../src/lib/beneficiaries')
+    const b = await payload.create({ collection: 'beneficiaries', overrideAccess: true, depth: 0, data: { owner: sender.id, name: 'Racing person', kind: 'manshya', accountNumber: oAcc.accountNumber } as never })
+    const data = { owner: sender.id as number, account: sAcc.id as number, toAccountNumber: oAcc.accountNumber!, amount: 1_000, frequency: 'monthly' as const, nextRunAt: new Date(Date.now() + 86_400_000).toISOString() }
+    const count = async () => (await payload.count({ collection: 'scheduled-transfers', overrideAccess: true, where: { and: [{ owner: { equals: sender.id } }, { status: { equals: 'active' } }] } })).totalDocs
+    const before = await count()
+    // The beneficiary is removed after the request's own check, just before the schedule transaction re-reads it.
+    await payload.update({ collection: 'beneficiaries', id: b.id, overrideAccess: true, depth: 0, data: { removedAt: new Date().toISOString() } as never })
+    await assert.rejects(createSchedule(payload, data, b.id), /changed or removed/)
+    const foreign = await payload.create({ collection: 'beneficiaries', overrideAccess: true, depth: 0, data: { owner: otherUser.id, name: 'Not yours', kind: 'manshya', accountNumber: oAcc.accountNumber } as never })
+    await assert.rejects(createSchedule(payload, data, foreign.id), /changed or removed/, "another customer's beneficiary is refused")
+    assert.equal(await count(), before, 'no schedule was created')
+    // Own-account schedules need no beneficiary.
+    const own = await createSchedule(payload, { ...data, toAccountNumber: oAcc.accountNumber! }, null)
+    assert.equal(own.status, 'active')
+    await payload.update({ collection: 'scheduled-transfers', id: own.id, overrideAccess: true, depth: 0, data: { status: 'cancelled' } as never })
   })
   await check('money goes to someone else only through a saved beneficiary; own accounts need none', async () => {
     const asUser = { ...sender, collection: 'users' } as never

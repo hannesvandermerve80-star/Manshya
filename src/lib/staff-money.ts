@@ -298,9 +298,15 @@ async function wrongCashPin(payload: Payload, id: number | string): Promise<neve
     }
     if (fresh.hold) await releaseHold(payload, req, idOf(fresh.hold)!)
     await payload.update({ collection: 'cash-out-codes', id, req: r, depth: 0, overrideAccess: true, context: decided, data: { status: 'blocked', pinFails: fails } as never })
-    await payload.create({ collection: 'notifications', req: r, depth: 0, overrideAccess: true, data: { owner: idOf(fresh.owner) as number, title: 'Cash Send blocked', body: `Cash Send ${fresh.reference} was blocked after ${MAX_CASH_PIN_FAILS} wrong withdrawal PINs. ${formatMoney(fresh.amount)} is available in your account again.`, kind: 'security' } })
-    return { blocked: true as const }
+    return { blocked: { owner: idOf(fresh.owner) as number, reference: fresh.reference, amount: fresh.amount } }
   })
+  // The block and the released reservation have committed; the sender's notice follows, best effort, so a notice that
+  // cannot be saved never leaves the code open to more PIN attempts.
+  if ('blocked' in outcome && outcome.blocked) {
+    const b = outcome.blocked
+    try { await payload.create({ collection: 'notifications', depth: 0, overrideAccess: true, data: { owner: b.owner, title: 'Cash Send blocked', body: `Cash Send ${b.reference} was blocked after ${MAX_CASH_PIN_FAILS} wrong withdrawal PINs. ${formatMoney(b.amount)} is available in your account again.`, kind: 'security' } }) }
+    catch (error) { payload.logger.warn(`[cash-send] block notice for ${b.reference} not saved: ${error instanceof Error ? error.message : 'unknown error'}`) }
+  }
   if ('closed' in outcome) throw new APIError('This cash code is already closed. It cannot be collected again.', 409)
   if ('blocked' in outcome) throw new APIError(`The withdrawal PIN was wrong ${MAX_CASH_PIN_FAILS} times. This code is now blocked and the money has gone back to the sender.`, 403)
   throw new APIError(`The withdrawal PIN is not correct. ${outcome.left} attempt${outcome.left === 1 ? '' : 's'} left before this code is blocked.`, 403)
@@ -367,26 +373,22 @@ export async function cashSendDispensed(payload: Payload, tx: AtmPayout & { term
   } catch (error) { payload.logger.warn(`[cash-send] collection notice for ${ref} not saved: ${error instanceof Error ? error.message : 'unknown error'}`) }
 }
 
-type NotPaid = { owner: number; reference: string; amount: number }
 /**
- * Inside the refund's transaction when an ATM did not pay out a Cash Send (machine report or staff settlement): the
- * code is recorded as cancelled, not collected, so the record matches the money. Returns what the sender should be told
- * (send it with cashSendNotPaidNotice after the refund committed). The code stays unusable: the money is back in the
- * sender's account and they can send again.
+ * An ATM did not pay out a Cash Send (machine report or staff settlement) and the refund has committed: record the code
+ * as cancelled rather than collected, and tell the sender the money is back. Runs after the refund, best effort: the
+ * refund, the settlement and any cassette correction never depend on it. If it cannot be saved it is logged (the code
+ * is unusable either way: the money is already back with the sender).
  */
-export async function cashSendNotPaid(payload: Payload, req: Partial<PayloadRequest>, tx: AtmPayout): Promise<NotPaid | null> {
+export async function cashSendNotPaid(payload: Payload, tx: AtmPayout) {
   const ref = cashSendOfAtmPayout(tx)
-  if (!ref) return null
-  const r = req as PayloadRequest
-  const doc = (await payload.find({ collection: 'cash-out-codes', req: r, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: ref } } })).docs[0]
-  if (!doc || doc.status !== 'collected') return null
-  await payload.update({ collection: 'cash-out-codes', id: doc.id, req: r, depth: 0, overrideAccess: true, context: decided, data: { status: 'cancelled' } })
-  return { owner: idOf(doc.owner) as number, reference: ref, amount: doc.amount }
-}
-
-/** Tell the sender their Cash Send was not paid out and the money is back. After the refund committed; best effort. */
-export async function cashSendNotPaidNotice(payload: Payload, info: NotPaid | null | undefined) {
-  if (!info) return
-  try { await payload.create({ collection: 'notifications', depth: 0, overrideAccess: true, data: { owner: info.owner, title: 'Cash Send not paid out', body: `The ATM did not pay out Cash Send ${info.reference}. ${formatMoney(info.amount)} is back in your account.`, kind: 'money' } }) }
-  catch (error) { payload.logger.warn(`[cash-send] not-paid notice for ${info.reference} not saved: ${error instanceof Error ? error.message : 'unknown error'}`) }
+  if (!ref) return
+  try {
+    const doc = (await payload.find({ collection: 'cash-out-codes', depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: ref } } })).docs[0]
+    if (!doc || doc.status !== 'collected') return
+    await inLedgerTransaction(payload, undefined, async req => {
+      const fresh = await payload.findByID({ collection: 'cash-out-codes', id: doc.id, req: req as PayloadRequest, depth: 0, overrideAccess: true })
+      if (fresh.status === 'collected') await payload.update({ collection: 'cash-out-codes', id: doc.id, req: req as PayloadRequest, depth: 0, overrideAccess: true, context: decided, data: { status: 'cancelled' } })
+    })
+    await payload.create({ collection: 'notifications', depth: 0, overrideAccess: true, data: { owner: idOf(doc.owner) as number, title: 'Cash Send not paid out', body: `The ATM did not pay out Cash Send ${ref}. ${formatMoney(doc.amount)} is back in your account.`, kind: 'money' } })
+  } catch (error) { payload.logger.warn(`[cash-send] not-paid record for ${ref} not completed: ${error instanceof Error ? error.message : 'unknown error'}`) }
 }

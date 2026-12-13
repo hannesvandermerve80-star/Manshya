@@ -99,3 +99,22 @@ export function payoutCoolingRefusal(b: { createdAt: string }, amount: number, n
   if (age >= cool.hours * 3_600_000) return null
   return `For your protection, payments to a new beneficiary are limited to ${formatMoney(cool.newRecipientLimit)} for the first ${cool.hours} hours after you save them. Send a smaller amount now, or wait until the cooling-off period ends.`
 }
+
+/**
+ * Create a scheduled payment. The beneficiary (when there is one) is re-read and the schedule written in one ledger
+ * transaction, the same lock that removing or replacing a beneficiary takes: a schedule is never created for a
+ * beneficiary removed or changed meanwhile. Own-account schedules need no beneficiary.
+ */
+export async function createSchedule(payload: Payload, data: { owner: number | string; account: number | string; toAccountNumber: string; amount: number; narrative?: string; frequency: 'once' | 'weekly' | 'monthly'; nextRunAt: string; endsAt?: string }, beneficiaryId?: number | string | null) {
+  return inLedgerTransaction(payload, undefined, async req => {
+    const r = req as PayloadRequest
+    if (beneficiaryId !== undefined && beneficiaryId !== null) {
+      const b = await payload.findByID({ collection: 'beneficiaries', id: beneficiaryId, req: r, overrideAccess: true, depth: 0, disableErrors: true })
+      const owner = b && (typeof b.owner === 'object' && b.owner ? b.owner.id : b.owner)
+      if (!b || b.removedAt || String(owner) !== String(data.owner) || b.accountNumber !== data.toAccountNumber) throw new APIError('This beneficiary was changed or removed. Choose a saved beneficiary again.', 409)
+    }
+    const active = await payload.count({ collection: 'scheduled-transfers', req: r, overrideAccess: true, where: { and: [{ owner: { equals: data.owner } }, { status: { equals: 'active' } }] } })
+    if (active.totalDocs >= 20) throw new APIError('You can have up to 20 active scheduled transfers. Cancel one first.', 409)
+    return payload.create({ collection: 'scheduled-transfers', req: r, overrideAccess: true, depth: 0, data: { ...data, owner: data.owner as number, account: data.account as number, status: 'active' } as never })
+  })
+}

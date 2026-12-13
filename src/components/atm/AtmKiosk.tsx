@@ -154,8 +154,14 @@ export default function AtmKiosk() {
   async function payOut(reference: string, n: Record<string, number>, title: string, rows: [string, string][], total: number) {
     setScreen('working'); const notesOut: Notes = { '20': n['20'] ?? 0, '50': n['50'] ?? 0, '100': n['100'] ?? 0 }; setNotes(notesOut)
     let ok = false; try { ok = await device.current.dispense(notesOut) } catch { ok = false }
-    try { await call(key, 'withdraw-result', { reference, dispensed: ok }) } catch { /* flagged for staff */ }
-    if (!ok) { setError('We could not pay out your cash. Any money taken from your account has been returned.'); setScreen(session ? 'menu' : 'welcome'); return }
+    // Report the outcome, retrying a short while. A payout the bank never hears about is flagged for staff to settle.
+    // (A 404 or 409 on a retry means an earlier attempt was recorded.)
+    let reported = false
+    for (let attempt = 0; attempt < 3 && !reported; attempt++) {
+      try { await call(key, 'withdraw-result', { reference, dispensed: ok }); reported = true }
+      catch (e) { if (e instanceof CallError && (e.status === 404 || e.status === 409)) { reported = attempt > 0; break }; await new Promise(r => setTimeout(r, 1500 * (attempt + 1))) }
+    }
+    if (!ok) { setError(reported ? 'We could not pay out your cash. The money taken from your account has been returned.' : `We could not pay out your cash. Our team will return the money to your account. Keep this reference: ${reference}.`); setScreen(session ? 'menu' : 'welcome'); return }
     setReceipt({ title, rows: [...rows, ['Amount', kw(total)], ['Reference', reference]] }); setScreen('take')
   }
   async function withdraw(kwacha: number) {

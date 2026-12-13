@@ -14,7 +14,7 @@ import { checkOtp, otpRequired, sendOtp, verifyOtp } from './otp'
 import { createHeldRequest, generateAccountNumber, heldAmountFor, isBankingLive, limits, loanOutstanding, postLoanRepayment, raiseFlag, requireBankingLive, riskLimits } from './ledger'
 import { formatMoney, isValidAccountNumber, maskName, parseKwacha } from './money'
 import { checkBankDetails } from './banks'
-import { payoutInstruction, replaceBeneficiary, retireBeneficiary, savedBeneficiary, transferTarget } from './beneficiaries'
+import { payoutInstruction, replaceBeneficiary, retireBeneficiary, savedBeneficiary, transferTarget, createSchedule } from './beneficiaries'
 import { verifyAppPin } from './app-pin'
 export { payoutInstruction, savedBeneficiary, transferTarget }
 import { COMMITMENT_PHRASE, COMMITMENT_TERMS_VERSION, commitmentFeeNgwee } from './commitment'
@@ -412,9 +412,7 @@ export async function handlePost(operation: string, request: Request, payload: P
     const account = await spendingAccount(payload, user, body.fromAccountNumber)
     if (to === account.accountNumber) return json({ error: 'You cannot send money to the same account.' }, 400)
     if (account.type === 'Savings' && !target.own) return json({ error: 'Savings can only be moved to your own accounts.' }, 409)
-    const active = await payload.count({ collection: 'scheduled-transfers', overrideAccess: true, where: { and: [owner, { status: { equals: 'active' } }] } })
-    if (active.totalDocs >= 20) return json({ error: 'You can have up to 20 active scheduled transfers. Cancel one first.' }, 409)
-    await payload.create({ collection: 'scheduled-transfers', overrideAccess: true, depth: 0, data: { owner: user.id, account: account.id, toAccountNumber: to, amount: amount!, narrative: text(body.narrative, 80), frequency: frequency as 'once', nextRunAt: start.toISOString(), endsAt: end?.toISOString(), status: 'active' } })
+    await createSchedule(payload, { owner: user.id, account: account.id, toAccountNumber: to, amount: amount!, narrative: text(body.narrative, 80), frequency: frequency as 'once', nextRunAt: start.toISOString(), endsAt: end?.toISOString() }, target.beneficiary?.id)
     return json({ ok: true, message: 'Scheduled. We will send it automatically and tell you here and by email if it cannot be sent.' })
   }
   if (operation === 'schedule-cancel') {
