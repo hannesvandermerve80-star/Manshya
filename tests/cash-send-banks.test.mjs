@@ -63,3 +63,15 @@ test('app amounts: kept as typed, refused when malformed, limits only as errors'
   assert.equal(amountProblem('6000', 1_000, 500_000), `Maximum ${formatMoney(500_000)}`)
   assert.equal(amountProblem('1,000.00', 1_000, 500_000), undefined)
 })
+
+test('business directors: names, ID numbers and phones are checked; duplicates refused', async () => {
+  const { checkDirectors, MAX_OTHER_DIRECTORS } = await import('../src/lib/directors.ts')
+  assert.deepEqual(checkDirectors(undefined), { directors: [], errors: {} })
+  const ok = checkDirectors([{ fullName: ' Mary  Banda ', idNumber: '123456/78/1', phone: '+260 97 123 4567' }])
+  assert.deepEqual(ok.errors, {}); assert.deepEqual(ok.directors[0], { fullName: 'Mary Banda', idNumber: '123456/78/1', phone: '+260971234567' })
+  const bad = checkDirectors([{ fullName: 'Mary', idNumber: '12', phone: 'abc' }, { fullName: 'John Phiri', idNumber: 'ZN123456' }, { fullName: 'Jane Phiri', idNumber: 'zn123456' }])
+  assert.equal(bad.errors['directors.0.fullName'], 'Enter first and last name'); assert.equal(bad.errors['directors.0.idNumber'], 'Invalid NRC or passport number'); assert.equal(bad.errors['directors.0.phone'], 'Invalid phone number')
+  assert.equal(bad.errors['directors.2.idNumber'], 'Already listed')
+  assert.ok(checkDirectors(Array.from({ length: MAX_OTHER_DIRECTORS + 1 }, () => ({}))).errors.directors)
+  assert.ok(checkDirectors('x').errors.directors)
+})

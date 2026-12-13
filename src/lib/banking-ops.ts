@@ -8,6 +8,7 @@ import { atmHash } from './atm'
 import { APIError, type Payload } from 'payload'
 import { customerLoans } from './loan-list'
 import { messages } from './customer-messages'
+import { checkDirectors } from './directors'
 import type { User } from '@/payload-types'
 import { appAuth } from './app-auth'
 import { readJsonObject } from './request-security'
@@ -354,6 +355,7 @@ export async function handlePost(operation: string, request: Request, payload: P
     if (type === 'Business') {
       if (businessName.length < 2) errors.businessName = 'Enter your business name.'
       if (!/^[A-Za-z0-9][A-Za-z0-9 /-]{3,29}$/.test(registrationNumber)) errors.registrationNumber = 'Enter the registration number from your registration certificate (4 to 30 letters, numbers, spaces, / or -).'
+      Object.assign(errors, checkDirectors(body.directors).errors)
       if (Object.keys(errors).length) return json({ error: 'Check the highlighted fields.', errors }, 400)
     }
     await confirm(user, body)
@@ -362,7 +364,7 @@ export async function handlePost(operation: string, request: Request, payload: P
     if (!primary) return json({ error: 'Your first account must be approved before you can open another.' }, 409)
     if (all.docs.some(a => a.type === type)) return json({ error: `You already have ${type === 'Business' ? 'a Business' : 'an Everyday'} account.` }, 409)
     if (all.docs.length >= 3) return json({ error: 'You already have three accounts. That is the most we offer.' }, 409)
-    const created = await payload.create({ collection: 'accounts', overrideAccess: true, depth: 0, context: { ledger: true }, data: { accountNumber: await generateAccountNumber(payload), owner: user.id, application: typeof primary.application === 'number' ? primary.application : undefined, type, status: 'pending-approval', openedInApp: true, ...(type === 'Business' ? { businessName, registrationNumber, nickname: businessName.slice(0, 60) } : {}) } })
+    const created = await payload.create({ collection: 'accounts', overrideAccess: true, depth: 0, context: { ledger: true }, data: { accountNumber: await generateAccountNumber(payload), owner: user.id, application: typeof primary.application === 'number' ? primary.application : undefined, type, status: 'pending-approval', openedInApp: true, ...(type === 'Business' ? { businessName, registrationNumber, nickname: businessName.slice(0, 60), directors: checkDirectors(body.directors).directors.map(d => ({ fullName: d.fullName, idNumber: d.idNumber, phone: d.phone || undefined })) } : {}) } })
     await addNotification(payload, undefined, user.id, `${type} account requested`, `Your ${type.toLowerCase()} account ${created.accountNumber} is with our team. We will tell you here and by email when it is approved.`, 'account')
     return json({ ok: true, accountNumber: created.accountNumber, message: messages.accountRequested(type) })
   }

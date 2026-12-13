@@ -2795,6 +2795,19 @@ await check('the general ledger cut-over runs once only', async () => {
     // The code-repeat path that uses the Cash Send message never carries the code itself.
     for (const m of [messages.cashSendExists('CS-1'), messages.withdrawalPending('WD-1')]) assert.ok(!/\d{10}/.test(m))
   })
+  await check('business directors are server-owned: a customer cannot add or change them, staff see what was requested', async () => {
+    const { checkDirectors } = await import('../../src/lib/directors')
+    const owner = await mkUser('bizdir')
+    const { directors } = checkDirectors([{ fullName: 'Mary Banda', idNumber: '123456/78/1', phone: '+260971234567' }])
+    const biz = await payload.create({ collection: 'accounts', overrideAccess: true, depth: 0, context: { ledger: true }, data: { accountNumber: mkAccountNumber(87), owner: owner.id, type: 'Business', status: 'pending-approval', businessName: 'Banda Trading', registrationNumber: 'PACRA-1234', directors } as never })
+    assert.equal((biz as unknown as { directors: unknown[] }).directors.length, 1)
+    const asOwner = { ...owner, collection: 'users' } as never
+    await payload.update({ collection: 'accounts', id: biz.id, overrideAccess: false, user: asOwner, depth: 0, data: { directors: [{ fullName: 'Someone Else', idNumber: 'ZZ999999' }] } as never }).catch(() => null)
+    const after = await payload.findByID({ collection: 'accounts', id: biz.id, overrideAccess: true, depth: 0 }) as unknown as { directors: { fullName: string; idNumber: string }[] }
+    assert.deepEqual(after.directors.map(d => [d.fullName, d.idNumber]), [['Mary Banda', '123456/78/1']], 'the customer cannot rewrite the directors')
+    const seen = await payload.findByID({ collection: 'accounts', id: biz.id, overrideAccess: false, user: asOwner, depth: 0 }) as unknown as { directors: unknown[] }
+    assert.equal(seen.directors.length, 1, 'the owner sees what was requested')
+  })
   await check('money goes to someone else only through a saved beneficiary; own accounts need none', async () => {
     const asUser = { ...sender, collection: 'users' } as never
     await assert.rejects(transferTarget(payload, asUser, { toAccountNumber: oAcc.accountNumber }), /beneficiary first/)

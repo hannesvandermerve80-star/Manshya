@@ -144,7 +144,8 @@ export async function POST(request: Request, context: Context) {
       const body = await readJsonObject(request)
       if (body.website) return json({ error: 'Your request could not be accepted.' }, 400)
       const data = {
-        name: typeof body.name === 'string' ? body.name.trim() : '',
+        // A signed-in customer's request carries their own name and email: they are never asked for them again.
+        name: user?.name || (typeof body.name === 'string' ? body.name.trim() : ''),
         email: user?.email || (typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''),
         topic: body.topic, message: typeof body.message === 'string' ? body.message.trim() : '',
         consent: body.consent,

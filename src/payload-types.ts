@@ -337,6 +337,20 @@ export interface Account {
    * Company registration number given by the customer. Check it against the registry before approving.
    */
   registrationNumber?: string | null;
+  /**
+   * Other directors given by the customer when requesting a Business account (the customer is the first director). Check each against the company register and their ID before approving.
+   */
+  directors?:
+    | {
+        fullName: string;
+        /**
+         * NRC or passport number.
+         */
+        idNumber: string;
+        phone?: string | null;
+        id?: string | null;
+      }[]
+    | null;
   nickname?: string | null;
   /**
    * Set by the customer (fixed deposit). Money cannot leave this account before this date. It can be extended but never shortened.
@@ -3022,6 +3036,14 @@ export interface AccountsSelect<T extends boolean = true> {
   openedInApp?: T;
   businessName?: T;
   registrationNumber?: T;
+  directors?:
+    | T
+    | {
+        fullName?: T;
+        idNumber?: T;
+        phone?: T;
+        id?: T;
+      };
   nickname?: T;
   lockedUntil?: T;
   savingsTarget?: T;

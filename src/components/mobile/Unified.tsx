@@ -1,6 +1,7 @@
 'use client'
 
 import { AtmApprove } from '../manshya/AtmApprove'
+import { checkDirectors, MAX_OTHER_DIRECTORS, type Director } from '@/lib/directors'
 import { PayQr } from '../manshya/ScanPay'
 import Image from 'next/image'
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
@@ -204,10 +205,10 @@ export function Signed({ name, lockable, onLockChanged, onSignOut }: { name: str
         <SpendTracker data={data} />
         <Transactions data={data} filters={filters} setFilters={f => { setFilters(f); setPage(1) }} page={page} setPage={setPage} onProof={ref => { setDoc(null); setProof(ref); window.scrollTo({ top: 0, behavior: 'smooth' }) }} /></div></div>
   } else if (screen === 'cards') body = <div className="page"><PageHead title="Cards" /><div className="one-form">{gate(<Cards account={account} />)}</div></div>
-  else if (screen === 'insurance') body = <div className="page"><PageHead title="Insurance" /><div className="one-form"><div className="content-card"><p className="one-muted">Cover is provided by the insurer.</p><SupportForm topic="Insurance enquiry" /></div></div></div>
+  else if (screen === 'insurance') body = <div className="page"><PageHead title="Insurance" /><div className="one-form"><div className="content-card"><p className="one-muted">Cover is provided by the insurer.</p><SupportForm topic="Insurance enquiry" signedIn /></div></div></div>
   else if (screen === 'payments') {
     body = <div className="page"><PageHead title="Payments" /><Switcher /><div className="one-form">{everyday(<Payments accountNumber={account.accountNumber} available={account.balance - (account.held ?? 0)} onDone={refresh} />)}</div></div>
-  } else if (screen === 'fx') body = <div className="page"><PageHead title="Exchange rates" /><div className="one-form"><Converter /><RateBoard /><QuoteForm /></div></div>
+  } else if (screen === 'fx') body = <div className="page"><PageHead title="Exchange rates" /><div className="one-form"><Converter /><RateBoard /><QuoteForm signedIn /></div></div>
   else if (screen === 'more') {
     const items: [string, string, IconName][] = [['notifications', unread ? `Notifications (${unread} new)` : 'Notifications', 'bell'], ['cards', 'Cards', 'cards'], ['insurance', 'Insurance', 'insurance'], ['fx', 'Exchange rates', 'globe'], ['profile', 'Profile and security', 'profile']]
     body = <div className="page">{sub === 'notifications' ? <><Back label="More" onClick={() => setSub(null)} /><div className="one-form"><Notifications onRead={loadUnread} /></div></>
@@ -260,19 +261,42 @@ function Footer({ installEvent, onSignOut }: { installEvent: { prompt: () => Pro
   </div>
 }
 
+/**
+ * Opening another account uses the customer's existing, verified details: nothing is asked again except the password.
+ * A Business account also needs the business name and registration number, and can list the company's other
+ * directors (the customer is the first director).
+ */
 function OpenAccountForm({ type, onDone }: { type: 'Everyday' | 'Business'; onDone: () => Promise<void> }) {
   const [businessName, setBusinessName] = useState(''), [registrationNumber, setRegistrationNumber] = useState(''), [password, setPassword] = useState('')
+  const [directors, setDirectors] = useState<Director[]>([])
   const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [fe, setFe] = useState<Record<string, string>>({}), [done, setDone] = useState('')
+  const setDirector = (i: number, k: keyof Director, v: string) => { setDirectors(list => list.map((d, j) => j === i ? { ...d, [k]: v } : d)); setFe(f => ({ ...f, [`directors.${i}.${k}`]: '' })) }
+  const removeDirector = (i: number) => { setDirectors(list => list.filter((_, j) => j !== i)); setFe({}) }
   async function submit(e: FormEvent) {
-    e.preventDefault(); setBusy(true); setErr(''); setFe({})
-    try { const r = await api<{ message: string }>('account-open', { type, businessName, registrationNumber, password }); setDone(r.message); setPassword(''); await onDone() }
+    e.preventDefault(); setErr('')
+    if (type === 'Business') { const { errors } = checkDirectors(directors); if (Object.keys(errors).length) { setFe(errors); return } }
+    setBusy(true); setFe({})
+    try { const r = await api<{ message: string }>('account-open', { type, businessName, registrationNumber, password, ...(type === 'Business' ? { directors } : {}) }); setDone(r.message); setPassword(''); await onDone() }
     catch (x) { const y = x as Error & { errors?: Record<string, string> }; setErr(y.message); setFe(y.errors ?? {}) } finally { setBusy(false) }
   }
   if (done) return <Banner tone="ok">{done}</Banner>
   return <form onSubmit={submit} noValidate className="content-card one-form-stack">
     <h2>{type === 'Business' ? 'Open a Business account' : 'Open an Everyday account'}</h2>
     {err && <Banner tone="error">{err}</Banner>}
-    {type === 'Business' && <><Field id="oa-name" label="Business name" value={businessName} onChange={setBusinessName} error={fe.businessName} /><Field id="oa-reg" label="Registration number" value={registrationNumber} onChange={setRegistrationNumber} error={fe.registrationNumber} /></>}
+    {type === 'Business' && <>
+      <Field id="oa-name" label="Business name" value={businessName} onChange={setBusinessName} error={fe.businessName} />
+      <Field id="oa-reg" label="Registration number" value={registrationNumber} onChange={setRegistrationNumber} error={fe.registrationNumber} />
+      <fieldset className="space-y-3"><legend className="text-sm font-semibold">Other directors</legend>
+        {directors.map((d, i) => <div key={i} className="space-y-3 rounded-2xl border border-[var(--line)] p-4">
+          <div className="flex items-center justify-between"><strong className="text-sm">Director {i + 1}</strong><button type="button" className="text-sm font-semibold text-[var(--danger)]" onClick={() => removeDirector(i)}>Remove</button></div>
+          <Field id={`dir-name-${i}`} label="Full name" value={d.fullName} onChange={v => setDirector(i, 'fullName', v)} error={fe[`directors.${i}.fullName`]} maxLength={100} autoComplete="off" />
+          <Field id={`dir-id-${i}`} label="NRC or passport number" value={d.idNumber} onChange={v => setDirector(i, 'idNumber', v)} error={fe[`directors.${i}.idNumber`]} maxLength={30} autoComplete="off" />
+          <Field id={`dir-phone-${i}`} type="tel" label="Phone (optional)" value={d.phone} onChange={v => setDirector(i, 'phone', v)} error={fe[`directors.${i}.phone`]} inputMode="tel" maxLength={20} autoComplete="off" />
+        </div>)}
+        {fe.directors && <p className="text-sm text-[var(--danger)]">{fe.directors}</p>}
+        {directors.length < MAX_OTHER_DIRECTORS && <button type="button" className="app-button secondary" onClick={() => setDirectors(list => [...list, { fullName: '', idNumber: '', phone: '' }])}>+ Add director</button>}
+      </fieldset>
+    </>}
     <PasswordField id="oa-pw" value={password} onChange={setPassword} error={fe.password} />
     <button className={primary} disabled={busy || !password || (type === 'Business' && (!businessName || !registrationNumber))}>{busy ? 'Sending…' : 'Request account'}</button>
   </form>
