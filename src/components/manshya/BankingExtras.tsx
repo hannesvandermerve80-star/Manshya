@@ -1,6 +1,7 @@
 'use client'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { formatMoney } from '@/lib/money'
+import { CardSecure } from './CardSecure'
 import { AmountField, amountProblem, api, ApiError, Banner, card, Field, PasswordField, primary, secondary, SelectField, when, Row } from './banking-ui'
 
 export type AccountLite = { accountNumber: string; type: string; nickname: string | null; status: string; balance: number; held?: number; savingsTarget: number | null; targetDate: string | null; lockedUntil?: string | null }
@@ -42,7 +43,7 @@ function SavingsCard({ account, onDone }: { account: AccountLite; onDone: (open?
     {edit && <form onSubmit={save} noValidate className="mt-4 space-y-3">{error && <Banner tone="error">{error}</Banner>}<Field id={`n-${account.accountNumber}`} label="Name" value={nickname} onChange={setNickname} maxLength={60} /><Field id={`t-${account.accountNumber}`} label="Goal in K" value={target} onChange={setTarget} inputMode="decimal" /><Field id={`d-${account.accountNumber}`} type="date" label="Target date" value={date} onChange={setDate} /><button className={primary} disabled={busy}>Save</button></form>}</li>
 }
 
-type Card = { network?: string; id: number; reference: string; status: string; last4: string | null; expiry: string | null; onlineEnabled: boolean; internationalEnabled: boolean; contactlessEnabled: boolean; dailyLimit: number | null; deliveryNote: string | null; accountNumber: string | null }
+type Card = { network?: string; id: number; cardholder?: boolean; physicalOrdered?: boolean; reference: string; status: string; last4: string | null; expiry: string | null; onlineEnabled: boolean; internationalEnabled: boolean; contactlessEnabled: boolean; dailyLimit: number | null; deliveryNote: string | null; accountNumber: string | null }
 const cardStatus: Record<string, string> = { requested: 'Requested. We are preparing it', issued: 'Ready. Activate it below', active: 'Active', blocked: 'Blocked', lost: 'Reported lost or stolen', cancelled: 'Cancelled' }
 export function Cards({ account }: { account: AccountLite }) {
   const { data, error, reload } = useLoad<{ cards: Card[]; programmeConnected: boolean }>('cards')
@@ -64,6 +65,7 @@ export function Cards({ account }: { account: AccountLite }) {
         <div className="flex flex-wrap items-end gap-3"><Field id={`lim-${c.id}`} label={c.dailyLimit ? `Daily limit · now ${formatMoney(c.dailyLimit)}` : 'Daily limit in K'} value={limit} onChange={setLimit} error={fe.dailyLimit} inputMode="decimal" /><button className={secondary} disabled={busy || !limit} onClick={() => void run({ id: c.id, action: 'settings', dailyLimit: limit }, 'Card limit saved.').then(() => setLimit(''))}>Set limit</button>{!!c.dailyLimit && <button className={secondary} disabled={busy} onClick={() => void run({ id: c.id, action: 'settings', dailyLimit: '' }, 'Card limit removed.')}>Remove limit</button>}</div>
         {!data.programmeConnected && <p className="text-xs text-[var(--muted)]">Saved now; applied when the card programme is live.</p>}
         <div className="flex flex-wrap gap-3"><button className={secondary} disabled={busy} onClick={() => void run({ id: c.id, action: 'block' }, 'Card blocked.')}>Block card</button><button className={secondary} disabled={busy} onClick={() => { if (window.confirm('Report this card lost or stolen? It will be blocked permanently.')) void run({ id: c.id, action: 'lost' }, 'Card blocked permanently. You can request a new one.') }}>Lost or stolen</button></div></>}
+      {c.cardholder && ['issued', 'active'].includes(c.status) && <CardSecure id={c.id} status={c.status} expiry={c.expiry} physicalOrdered={!!c.physicalOrdered} onDone={reload} />}
       {c.status === 'blocked' && <div className="space-y-3"><PasswordField id={`cp-${c.id}`} value={password} onChange={setPassword} error={fe.password} /><div className="flex flex-wrap gap-3"><button className={primary} disabled={busy || !password} onClick={() => void run({ id: c.id, action: 'unblock', password }, 'Card unblocked.')}>Unblock card</button><button className={secondary} disabled={busy} onClick={() => { if (window.confirm('Report this card lost or stolen? It will be blocked permanently.')) void run({ id: c.id, action: 'lost' }, 'Card blocked permanently.') }}>Lost or stolen</button></div></div>}</div>)}</div>
 }
 

@@ -2888,6 +2888,58 @@ await check('the general ledger cut-over runs once only', async () => {
       for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
     }
   })
+  await check('Mastercard Processing (sandbox): physical card ordered once, field not writable by customers, STIP balance is spendable funds and moves no money', async () => {
+    const fakeLib = await import('../helpers/mastercard-fake.mjs') as unknown as { makeKeys: () => Record<string, unknown>; sandboxEnv: (k: unknown) => Record<string, string>; fakeMastercard: (j: unknown, k: unknown, r: unknown) => { fetch: typeof fetch; calls: { method: string; path: string; body: unknown }[] } }
+    const jweLib = await import('../../src/lib/mastercard/jwe')
+    const { setMastercardFetch } = await import('../../src/lib/mastercard/client')
+    const { syncStipBalances } = await import('../../src/lib/stip-sync')
+    const { availableBalance, postDeposit: dep } = await import('../../src/lib/ledger')
+    const keys = fakeLib.makeKeys()
+    const saved: Record<string, string | undefined> = {}
+    const env = { ...fakeLib.sandboxEnv(keys), CARD_PROCESSOR: 'mastercard-processing-sandbox', NODE_ENV: 'test', MASTERCARD_CURRENCY: 'ZMW' }
+    for (const [k, v] of Object.entries(env)) { saved[k] = process.env[k]; process.env[k] = v }
+    const stip: { path: string; body: { balanceAmount: number; balanceCurrency: string } }[] = []
+    const fake = fakeLib.fakeMastercard(jweLib, keys, (m: string, p: string, b: { balanceAmount: number; balanceCurrency: string }) => { if (p.endsWith('/stip-balance')) { stip.push({ path: p, body: b }); return { status: 204 } } return undefined })
+    setMastercardFetch(fake.fetch)
+    try {
+      const holder = await mkUser('mcphys'), acc = await mkAccount(holder.id as number, 971)
+      const frozenOwner = await mkUser('mcfrozen'), frozen = await mkAccount(frozenOwner.id as number, 972)
+      await payload.update({ collection: 'accounts', id: acc.id, overrideAccess: true, context: { ledger: true }, data: { status: 'active' } as never })
+      await dep(payload, undefined, { accountId: acc.id, amount: 25_000, method: 'cash', externalReference: `STIP-${run}` })
+      const card = await payload.create({ collection: 'cards', overrideAccess: true, depth: 0, data: { reference: `CARD-PH-${run}`.slice(0, 40), owner: holder.id, account: acc.id, status: 'active', network: 'mastercard', processorRef: `mpc:41000.61${Number(String(run).replace(/\D/g, "").slice(-3) || 1)}.71001`, last4: '5330', expiry: '04/30' } as never })
+      await payload.create({ collection: 'cards', overrideAccess: true, depth: 0, data: { reference: `CARD-FZ-${run}`.slice(0, 40), owner: frozenOwner.id, account: frozen.id, status: 'active', network: 'mastercard', processorRef: `mpc:41001.62${Number(String(run).replace(/\D/g, "").slice(-3) || 1)}.71002`, last4: '1111', expiry: '04/30' } as never })
+      // A customer cannot mark (or clear) a physical order through the API.
+      const asHolder = { ...holder, collection: 'users' } as never
+      await payload.update({ collection: 'cards', id: card.id, overrideAccess: false, user: asHolder, depth: 0, data: { physicalOrderedAt: '2026-01-01T00:00:00.000Z' } as never }).catch(() => null)
+      assert.ok(!(await payload.findByID({ collection: 'cards', id: card.id, overrideAccess: true, depth: 0 })).physicalOrderedAt, 'customer set physicalOrderedAt')
+      // Two concurrent order claims: exactly one wins (the banking action claims before calling the processor).
+      const { claimPhysicalOrder, releasePhysicalOrder } = await import('../../src/lib/card-physical')
+      const claims = await Promise.all([claimPhysicalOrder(payload, card.id as number), claimPhysicalOrder(payload, card.id as number), claimPhysicalOrder(payload, card.id as number)])
+      assert.equal(claims.filter(Boolean).length, 1, 'physical card claimed twice')
+      assert.ok((await payload.findByID({ collection: 'cards', id: card.id, overrideAccess: true, depth: 0 })).physicalOrderedAt)
+      // A refused order gives the claim back; it can then be claimed again, once.
+      await releasePhysicalOrder(payload, card.id as number)
+      assert.equal((await Promise.all([claimPhysicalOrder(payload, card.id as number), claimPhysicalOrder(payload, card.id as number)])).filter(Boolean).length, 1)
+      // STIP: the active account gets its spendable balance, the not-active account gets zero; balances do not change.
+      const before = await balance(acc.id as number)
+      const r = await syncStipBalances(payload)
+      assert.equal(r.failed, 0)
+      const mine = stip.find(x => x.path.endsWith(`/accounts/61${Number(String(run).replace(/\D/g, "").slice(-3) || 1)}/stip-balance`)), theirs = stip.find(x => x.path.endsWith(`/accounts/62${Number(String(run).replace(/\D/g, "").slice(-3) || 1)}/stip-balance`))
+      assert.ok(mine && theirs, 'STIP not sent for both accounts')
+      assert.equal(mine!.body.balanceAmount, (await availableBalance(payload, undefined, acc.id)) / 100)
+      assert.equal(mine!.body.balanceCurrency, 'ZMW')
+      assert.equal(theirs!.body.balanceAmount, 0)
+      assert.equal(await balance(acc.id as number), before)
+      // Without Debit keys the job does nothing.
+      delete process.env.MASTERCARD_DEBIT_ENCRYPTION_CERT
+      stip.length = 0
+      assert.ok((await syncStipBalances(payload)).skipped)
+      assert.equal(stip.length, 0)
+    } finally {
+      setMastercardFetch(null)
+      for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
+    }
+  })
   await check('money goes to someone else only through a saved beneficiary; own accounts need none', async () => {
     const asUser = { ...sender, collection: 'users' } as never
     await assert.rejects(transferTarget(payload, asUser, { toAccountNumber: oAcc.accountNumber }), /beneficiary first/)

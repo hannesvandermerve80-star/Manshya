@@ -3,7 +3,10 @@ import { cancelCashCode, createCashSend, cashSendShown } from './staff-money'
 import { createHmac, randomUUID } from 'node:crypto'
 import { cashOutLimitNgwee, cashSendHours, withdrawalPinProblem } from './cash-code'
 import { rateLimitSubject } from './rate-limit'
-import { cardNetworks, cardProgramme } from './card-processor'
+import { cardNetworks, cardProgramme, getCardProcessor } from './card-processor'
+import { cardSecureError, cardSecureProblem, deviceKeyHex, encryptedPinInput, isCardSecureAction } from './card-secure'
+import { MastercardError, yymmFromExpiry } from './mastercard/core'
+import { claimPhysicalOrder, releasePhysicalOrder } from './card-physical'
 import { atmHash } from './atm'
 import { APIError, type Payload } from 'payload'
 import { customerLoans } from './loan-list'
@@ -41,6 +44,15 @@ async function confirmAppPin(payload: Payload, user: User, pin: unknown) {
   }
 }
 
+function processorFailed(action: Parameters<typeof cardSecureError>[0], error: unknown) {
+  if (error instanceof APIError) throw error
+  const code = error instanceof MastercardError ? error.reasonCode : undefined
+  // Logged without any card data: the step and reason code only.
+  console.error('Card processor request failed', action, error instanceof MastercardError ? `${error.step} ${error.status} ${error.reasonCode}` : 'error')
+  const { status, error: message } = cardSecureError(action, code)
+  return json({ error: message }, status)
+}
+
 async function activeAccounts(payload: Payload, user: User) {
   return (await payload.find({ collection: 'accounts', overrideAccess: false, user, depth: 0, limit: 20, sort: 'createdAt', where: { and: [{ owner: { equals: user.id } }, { status: { equals: 'active' } }] } })).docs
 }
@@ -53,7 +65,7 @@ export async function spendingAccount(payload: Payload, user: User, accountNumbe
 }
 
 export const readOperations = ['beneficiaries', 'cards', 'notifications', 'bills', 'schedules', 'loans', 'profile-info', 'confirmation-letter', 'cashouts']
-export const postOperations = ['reset-request', 'reset-confirm', 'open-savings', 'savings-update', 'savings-lock', 'beneficiary-save', 'beneficiary-delete', 'bill-pay', 'loan-apply', 'schedule-create', 'schedule-cancel', 'card-request', 'card-action', 'notifications-read', 'prefs-save', 'address-save', 'contact-change-send', 'contact-change-verify', 'commitment-accept', 'cash-send', 'atm-lookup', 'atm-approve', 'cashout-cancel', 'loan-repay', 'proof-of-payment', 'account-open']
+export const postOperations = ['reset-request', 'reset-confirm', 'open-savings', 'savings-update', 'savings-lock', 'beneficiary-save', 'beneficiary-delete', 'bill-pay', 'loan-apply', 'schedule-create', 'schedule-cancel', 'card-request', 'card-action', 'notifications-read', 'prefs-save', 'address-save', 'contact-change-send', 'contact-change-verify', 'commitment-accept', 'cash-send', 'atm-lookup', 'atm-approve', 'cashout-cancel', 'loan-repay', 'proof-of-payment', 'account-open', 'card-secure']
 
 export async function handleRead(operation: string, payload: Payload, user: User) {
   const own = { owner: { equals: user.id } }
@@ -68,7 +80,8 @@ export async function handleRead(operation: string, payload: Payload, user: User
   }
   if (operation === 'cards') {
     const rows = await payload.find({ collection: 'cards', overrideAccess: false, user, depth: 1, limit: 10, sort: '-createdAt', where: own })
-    return json({ cards: rows.docs.map(c => ({ id: c.id, reference: c.reference, status: c.status, network: c.network ?? 'visa', last4: c.last4 ?? null, expiry: c.expiry ?? null, onlineEnabled: c.onlineEnabled !== false, internationalEnabled: c.internationalEnabled === true, contactlessEnabled: c.contactlessEnabled !== false, dailyLimit: c.dailyLimit ?? null, deliveryNote: c.deliveryNote ?? null, accountNumber: typeof c.account === 'object' ? c.account.accountNumber : null })), programmeConnected: cardProgramme().connected, networks: cardNetworks })
+    const cardholder = Boolean(getCardProcessor()?.cardholder)
+    return json({ cards: rows.docs.map(c => ({ id: c.id, cardholder: cardholder && Boolean(c.processorRef), physicalOrdered: Boolean(c.physicalOrderedAt), reference: c.reference, status: c.status, network: c.network ?? 'visa', last4: c.last4 ?? null, expiry: c.expiry ?? null, onlineEnabled: c.onlineEnabled !== false, internationalEnabled: c.internationalEnabled === true, contactlessEnabled: c.contactlessEnabled !== false, dailyLimit: c.dailyLimit ?? null, deliveryNote: c.deliveryNote ?? null, accountNumber: typeof c.account === 'object' ? c.account.accountNumber : null })), programmeConnected: cardProgramme().connected, networks: cardNetworks })
   }
   if (operation === 'cashouts') {
     const rows = await payload.find({ collection: 'cash-out-codes', overrideAccess: false, user, depth: 0, limit: 20, sort: '-createdAt', where: own })
@@ -500,6 +513,48 @@ export async function handlePost(operation: string, request: Request, payload: P
       await set(patch, 'Card settings changed', 'Your card tap to pay, online, international and limit settings were updated.')
     } else return json({ error: 'Unknown card action.' }, 400)
     return json({ ok: true })
+  }
+  if (operation === 'card-secure') {
+    // Card number, CVC2 and PIN: only the card's owner, after their App PIN, and only ever as ciphertext for a key made
+    // on their device. Nothing returned here is stored or logged.
+    const action = body.action
+    if (!isCardSecureAction(action)) return json({ error: 'Unknown card action.' }, 400)
+    rateLimitSubject(`user:${user.id}`, 'card-secure', 10)
+    const processor = getCardProcessor()
+    if (!processor?.cardholder) return json({ error: 'This is not available yet.' }, 409)
+    const card = (await payload.find({ collection: 'cards', overrideAccess: false, user, depth: 0, limit: 1, where: { and: [owner, { id: { equals: Number(body.id) } }] } })).docs[0]
+    if (!card) return json({ error: 'Card not found.' }, 404)
+    const problem = cardSecureProblem(action, card)
+    if (problem) return json({ error: problem.error }, problem.status)
+    const ref = card.processorRef!, expiry = yymmFromExpiry(card.expiry)!
+    const services = processor.cardholder
+    if (action === 'pin-key') {
+      // The processor's current public PIN key: public data, needed by the device to encrypt the new PIN.
+      try { return json({ ok: true, ...(await services.pinKey()) }) } catch (error) { return processorFailed(action, error) }
+    }
+    const pinInput = action === 'pin-set' ? encryptedPinInput(body) : null
+    if (action === 'pin-set' && !pinInput) return json({ error: 'That PIN could not be read. Try again.' }, 400)
+    const deviceKey = action === 'details' || action === 'pin-show' ? deviceKeyHex(body.deviceKey) : null
+    if ((action === 'details' || action === 'pin-show') && !deviceKey) return json({ error: 'This device cannot show card details.' }, 400)
+    await confirmAppPin(payload, user, body.appPin)
+    try {
+      if (action === 'details') return json({ ok: true, ...(await services.cardDetails(ref, deviceKey!, expiry)) })
+      if (action === 'pin-show') return json({ ok: true, ...(await services.showPin(ref, deviceKey!, expiry)) })
+      if (action === 'pin-set') {
+        await services.setPin(ref, { ...pinInput!, cardExpiryDate: expiry })
+        await addNotification(payload, undefined, user.id, 'Card PIN set', `The PIN of your card ending ${card.last4} was set.`, 'card')
+        void emailAlert(payload, user.id, 'Card PIN set', `The PIN of your card ending ${card.last4} was set. If this was not you, block the card in the app and call us.`, true)
+        return json({ ok: true })
+      }
+      // Physical card: claim the order first, so two requests can never order two cards.
+      if (!(await claimPhysicalOrder(payload, card.id))) return json({ error: 'Your physical card is already ordered.' }, 409)
+      try { await services.orderPhysical(ref, card.reference!) } catch (error) {
+        await releasePhysicalOrder(payload, card.id)
+        throw error
+      }
+      await addNotification(payload, undefined, user.id, 'Physical card ordered', `We ordered the physical card for your card ending ${card.last4}. Activate it when it arrives.`, 'card')
+      return json({ ok: true })
+    } catch (error) { return processorFailed(action, error) }
   }
   return json({ error: 'Not found.' }, 404)
 }

@@ -123,3 +123,64 @@ export function parseProcessorRef(ref: unknown): { clientId: Id; accountContract
   const m = typeof ref === 'string' ? ref.match(/^mpc:(\d{1,18})\.(\d{1,18})\.(\d{1,18})(?::[A-Z0-9-]{1,40})?$/) : null
   return m ? { clientId: Number(m[1]), accountContractId: Number(m[2]), cardContractId: Number(m[3]) } : null
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Cardholder-only data. Card number, CVC2 and PIN are returned by Mastercard Processing encrypted with a one-time RSA
+// key generated in the customer's app (Customer-Public-Rsa-Key: hex DER), so Manshya's server only relays ciphertext.
+// A new PIN is sent as an ISO 9564 format 1 PIN block encrypted in the app with Mastercard's current public key.
+// ---------------------------------------------------------------------------------------------------------------------
+const HEX = /^[0-9A-Fa-f]+$/
+/** A ciphertext field from Mastercard: hex, bounded, or null. */
+const cipher = (v: unknown, max = 4096) => (typeof v === 'string' && v.length > 0 && v.length <= max && HEX.test(v) ? v : null)
+
+/** Manshya's MM/YY as Mastercard's YYMM. */
+export const yymmFromExpiry = (mmyy: string | null | undefined) => (typeof mmyy === 'string' && /^(0[1-9]|1[0-2])\/\d{2}$/.test(mmyy) ? `${mmyy.slice(3)}${mmyy.slice(0, 2)}` : null)
+
+export type EncryptedCardDetails = { encryptedCardContractNumber: string; encryptedCardVerificationCode: string; cardExpiryDate: string }
+/** The card number (GET /cards/{id}) and CVC2 (POST …/card-verification-codes/searches), both encrypted to the app's key. */
+export async function getEncryptedCardDetails(config: ProcessingConfig, cardContractId: Id, customerKeyHex: string, cardExpiryDate: string): Promise<EncryptedCardDetails> {
+  const headers = { 'Customer-Public-Rsa-Key': customerKeyHex }
+  const card = await mastercardRequest<Record<string, unknown> | null>(config, 'core', { method: 'GET', path: `/cards/${cardContractId}?fields=encryptedCardContractNumber,cardExpiryDate`, headers })
+  if (!card.ok) throw new MastercardError('getCardContract', card.status, card.reasonCode, card.description)
+  const cvc = await mastercardRequest<Record<string, unknown> | null>(config, 'core', { method: 'POST', path: `/cards/${cardContractId}/card-verification-codes/searches`, body: { cardExpiryDate }, headers })
+  if (!cvc.ok) throw new MastercardError('getCvc', cvc.status, cvc.reasonCode, cvc.description)
+  const pan = cipher(card.data?.encryptedCardContractNumber), code = cipher(cvc.data?.encryptedCardVerificationCode ?? cvc.data?.ecnryptedCardVerificationCode)
+  // Only ciphertext is ever relayed: a response carrying the card number or CVC2 in clear is refused, not forwarded.
+  if (!pan || !code) throw new MastercardError('getCardDetails', 200, 'NOT_ENCRYPTED', 'The card details were not returned encrypted to the app key.')
+  return { encryptedCardContractNumber: pan, encryptedCardVerificationCode: code, cardExpiryDate: typeof card.data?.cardExpiryDate === 'string' ? card.data.cardExpiryDate : cardExpiryDate }
+}
+
+/** Mastercard Processing's current RSA key for PIN blocks (rotated about every 15 minutes): GET /public-keys. */
+export async function getPinPublicKey(config: ProcessingConfig): Promise<{ keyIndex: string; publicRsaKey: string }> {
+  const r = await mastercardRequest<Record<string, unknown> | null>(config, 'core', { method: 'GET', path: '/public-keys?data_type_to_secure=PIN_BLOCK' })
+  if (!r.ok) throw new MastercardError('getPublicRsaKey', r.status, r.reasonCode, r.description)
+  const keyIndex = typeof r.data?.keyIndex === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(r.data.keyIndex) ? r.data.keyIndex : null
+  const publicRsaKey = cipher(r.data?.publicRsaKey, 2048)
+  if (!keyIndex || !publicRsaKey) throw new MastercardError('getPublicRsaKey', r.status, 'INVALID_KEY', 'No usable PIN key was returned.')
+  return { keyIndex, publicRsaKey }
+}
+
+/** Set the card's PIN: PUT /cards/{id}/pin with the Key-Index used and the encrypted ISO 9564-1 format 1 PIN block. */
+export async function setPin(config: ProcessingConfig, cardContractId: Id, input: { keyIndex: string; newPinBlock: string; cardExpiryDate: string }) {
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(input.keyIndex) || !cipher(input.newPinBlock, 2048)) throw new MastercardError('setPin', 400, 'REQUEST_VALIDATION', 'Invalid PIN block or key index.')
+  const r = await mastercardRequest<null>(config, 'core', { method: 'PUT', path: `/cards/${cardContractId}/pin`, headers: { 'Key-Index': input.keyIndex }, body: { newPinBlock: input.newPinBlock, cardExpiryDate: input.cardExpiryDate } })
+  if (!r.ok) throw new MastercardError('setPin', r.status, r.reasonCode, r.description)
+}
+
+export type EncryptedPin = { encryptedCardContractNumber: string; encryptedZpk: string; encryptedPinBlock: string }
+/** Display the PIN: POST /cards/{id}/pins/searches; card number and ZPK come encrypted to the app's key. */
+export async function getEncryptedPin(config: ProcessingConfig, cardContractId: Id, customerKeyHex: string, cardExpiryDate: string): Promise<EncryptedPin> {
+  const r = await mastercardRequest<Record<string, unknown> | null>(config, 'core', { method: 'POST', path: `/cards/${cardContractId}/pins/searches`, headers: { 'Customer-Public-Rsa-Key': customerKeyHex }, body: { cardExpiryDate } })
+  if (!r.ok) throw new MastercardError('getPin', r.status, r.reasonCode, r.description)
+  const pan = cipher(r.data?.encryptedCardContractNumber), zpk = cipher(r.data?.encryptedZpk), block = cipher(r.data?.encryptedPinBlock, 64)
+  if (!pan || !zpk || !block) throw new MastercardError('getPin', 200, 'NOT_ENCRYPTED', 'The PIN was not returned encrypted to the app key.')
+  return { encryptedCardContractNumber: pan, encryptedZpk: zpk, encryptedPinBlock: block }
+}
+
+/** Order a physical card to the virtual card (POST /cards/{id}/plastics, reissueType REISSUE). A PIN must be set first. */
+export async function orderPhysicalCard(config: ProcessingConfig, cardContractId: Id, cardReference: string): Promise<{ newCardExpiryDate: string | null; newSequenceNumber: string | null }> {
+  const r = await mastercardRequest<Record<string, unknown> | null>(config, 'core', { method: 'POST', path: `/cards/${cardContractId}/plastics`, body: { reissueType: 'REISSUE', newCbsNumber: `${cardReference}-P`.slice(0, 64) }, idempotencyKey: idempotencyKey(cardReference, 'physical') })
+  if (!r.ok) throw new MastercardError('orderPlastic', r.status, r.reasonCode, r.description)
+  const exp = r.data?.newCardExpiryDate, seq = r.data?.newSequenceNumber
+  return { newCardExpiryDate: typeof exp === 'string' ? exp : null, newSequenceNumber: typeof seq === 'string' || typeof seq === 'number' ? String(seq) : null }
+}

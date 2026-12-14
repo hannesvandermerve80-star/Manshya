@@ -30,6 +30,7 @@ import * as migration_20261212_154157_compliance from './20261212_154157_complia
 import * as migration_20261212_155717_teller_cash from './20261212_155717_teller_cash';
 import * as migration_20261213_050847_cash_send_beneficiaries from './20261213_050847_cash_send_beneficiaries';
 import * as migration_20261213_140749_business_directors from './20261213_140749_business_directors';
+import * as migration_20261214_130106_card_physical_order from './20261214_130106_card_physical_order';
 
 export const migrations = [
   {
@@ -191,5 +192,10 @@ export const migrations = [
     up: migration_20261213_140749_business_directors.up,
     down: migration_20261213_140749_business_directors.down,
     name: '20261213_140749_business_directors',
+  },
+  {
+    up: migration_20261214_130106_card_physical_order.up,
+    down: migration_20261214_130106_card_physical_order.down,
+    name: '20261214_130106_card_physical_order'
   },
 ];

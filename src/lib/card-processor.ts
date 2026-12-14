@@ -10,7 +10,7 @@
  *                                   production keys and onboarding product codes, as a separate reviewed adapter.
  */
 import { sandboxConfig } from './mastercard/client'
-import { activateCard, issueSettings, orderCard, parseProcessorRef, processorRefFor, setCardStatus, type CardStatus } from './mastercard/core'
+import { activateCard, getEncryptedCardDetails, getEncryptedPin, getPinPublicKey, issueSettings, orderCard, orderPhysicalCard, parseProcessorRef, processorRefFor, setCardStatus, setPin, type CardStatus, type EncryptedCardDetails, type EncryptedPin } from './mastercard/core'
 
 export type CardNetwork = 'visa' | 'mastercard'
 export const cardNetworks: { label: string; value: CardNetwork }[] = [{ label: 'Visa', value: 'visa' }, { label: 'Mastercard', value: 'mastercard' }]
@@ -31,6 +31,18 @@ export interface CardProcessor {
   issue(input: IssueInput): Promise<IssuedCard>
   /** Mirror a status change at the processor. from is the card's current status. */
   setStatus(processorRef: string, to: 'active' | 'blocked' | 'lost' | 'cancelled', from: string): Promise<void>
+  /**
+   * Cardholder services. Every value that could be used to pay comes back encrypted to a key made on the customer's
+   * device (customerKeyHex), and a new PIN arrives already encrypted to the processor's key: the server only relays.
+   * expiry is YYMM.
+   */
+  cardholder?: {
+    cardDetails(processorRef: string, customerKeyHex: string, expiry: string): Promise<EncryptedCardDetails>
+    pinKey(): Promise<{ keyIndex: string; publicRsaKey: string }>
+    setPin(processorRef: string, input: { keyIndex: string; newPinBlock: string; cardExpiryDate: string }): Promise<void>
+    showPin(processorRef: string, customerKeyHex: string, expiry: string): Promise<EncryptedPin>
+    orderPhysical(processorRef: string, cardReference: string): Promise<{ newCardExpiryDate: string | null; newSequenceNumber: string | null }>
+  }
 }
 
 /** Mastercard Processing Core, sandbox. Available only when its keys and product codes are configured. */
@@ -40,6 +52,11 @@ function mastercardSandbox(): CardProcessor | null {
   const settings = issueSettings()
   if (!settings.ok) return null
   const config = cfg.config
+  const contract = (ref: string) => {
+    const ids = parseProcessorRef(ref)
+    if (!ids) throw new Error('Not a Mastercard Processing card reference.')
+    return ids.cardContractId
+  }
   const firstParsed = (refs: string[]) => refs.map(parseProcessorRef).find(Boolean) ?? null
   return {
     name: 'mastercard-processing-sandbox',
@@ -59,6 +76,13 @@ function mastercardSandbox(): CardProcessor | null {
       // activated (first use) or returned to the active status code.
       if (to === 'active' && from === 'issued') return activateCard(config, ids.cardContractId)
       return setCardStatus(config, ids.cardContractId, to as CardStatus, `Manshya: ${from} to ${to}`)
+    },
+    cardholder: {
+      cardDetails: (ref, key, expiry) => getEncryptedCardDetails(config, contract(ref), key, expiry),
+      pinKey: () => getPinPublicKey(config),
+      setPin: (ref, input) => setPin(config, contract(ref), input),
+      showPin: (ref, key, expiry) => getEncryptedPin(config, contract(ref), key, expiry),
+      orderPhysical: (ref, cardReference) => orderPhysicalCard(config, contract(ref), cardReference),
     },
   }
 }

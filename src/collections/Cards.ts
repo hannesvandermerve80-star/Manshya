@@ -95,6 +95,7 @@ export const Cards: CollectionConfig = {
     { name: 'internationalEnabled', type: 'checkbox', defaultValue: false, access: { create: noField, update: noField } },
     { name: 'contactlessEnabled', type: 'checkbox', defaultValue: true, access: { create: noField, update: noField } },
     { name: 'dailyLimit', type: 'number', min: 1, access: { create: noField, update: noField }, admin: { description: 'Daily card spending limit the customer set, in ngwee. Empty means no card limit beyond the account limits. Applied by the card partner once the card programme is live.' } },
+    { name: 'physicalOrderedAt', type: 'date', access: { create: noField, update: noField }, admin: { readOnly: true, position: 'sidebar', description: 'When the customer ordered the physical card for this virtual card at the card processor.' } },
     { name: 'deliveryNote', type: 'text', maxLength: 200, admin: { description: 'Where and when the card will be collected or delivered. Visible to the customer.' } },
   ],
 }
