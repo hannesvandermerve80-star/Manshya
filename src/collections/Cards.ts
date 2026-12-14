@@ -1,6 +1,6 @@
 import { APIError, type CollectionConfig } from 'payload'
 import { sql } from '@payloadcms/db-sqlite'
-import { getCardProcessor } from '../lib/card-processor'
+import { getCardProcessor, type CardNetwork } from '../lib/card-processor'
 import { hasRole, noField, ownerOrStaff } from './banking-access'
 
 /**
@@ -16,10 +16,40 @@ export const Cards: CollectionConfig = {
       // Every check that can reject this save runs before the token is claimed, so a rejected save leaves no token behind.
       if (data.last4 !== undefined && data.last4 !== null && data.last4 !== '' && !/^\d{4}$/.test(String(data.last4))) throw new APIError('Enter the last 4 digits of the card.', 400)
       if (data.expiry !== undefined && data.expiry !== null && data.expiry !== '' && !/^(0[1-9]|1[0-2])\/\d{2}$/.test(String(data.expiry))) throw new APIError('Enter the expiry as MM/YY.', 400)
+      const processor = getCardProcessor()
+      // With a connected processor, marking a requested card issued orders it there: the processor returns the
+      // reference, last 4 digits and expiry, so staff do not type them.
+      const issuesAtProcessor = Boolean(processor && operation === 'update' && originalDoc && data.status === 'issued' && originalDoc.status === 'requested' && !originalDoc.processorRef && !data.processorRef)
       if (operation === 'update' && originalDoc && req.user?.collection === 'admins') {
-        if (data.status === 'issued' && getCardProcessor() && !(data.processorRef ?? originalDoc.processorRef)) throw new APIError('Enter the card processor reference before marking the card as issued.', 400)
-        if (data.status === 'issued' && !((data.last4 ?? originalDoc.last4) && (data.expiry ?? originalDoc.expiry))) throw new APIError('Enter the last 4 digits and the expiry (MM/YY) before marking the card as issued.', 400)
+        if (data.status === 'issued' && processor && !issuesAtProcessor && !(data.processorRef ?? originalDoc.processorRef)) throw new APIError('Enter the card processor reference before marking the card as issued.', 400)
+        if (data.status === 'issued' && !issuesAtProcessor && !((data.last4 ?? originalDoc.last4) && (data.expiry ?? originalDoc.expiry))) throw new APIError('Enter the last 4 digits and the expiry (MM/YY) before marking the card as issued.', 400)
         if (data.status && !['issued', 'cancelled', 'blocked'].includes(data.status) && data.status !== originalDoc.status) throw new APIError('Staff can set issued, blocked or cancelled. Customers activate their own card.', 400)
+      }
+      if (processor && operation === 'update' && originalDoc) {
+        const failed = (what: string, error: unknown) => {
+          req.payload.logger.error(`[cards] ${processor.name} could not ${what} card ${originalDoc.reference}: ${error instanceof Error ? error.message : 'unknown error'}`)
+          return new APIError(`The card processor did not confirm this (${what}). Nothing was changed. Try again, or call the processor's support desk.`, 502)
+        }
+        if (issuesAtProcessor) {
+          const network = (originalDoc.network ?? 'visa') as CardNetwork
+          if (!processor.networks.includes(network)) throw new APIError(`The connected card programme issues ${processor.networks.join(' and ')} cards only. This card was requested as ${network}.`, 409)
+          const ownerId = typeof originalDoc.owner === 'object' && originalDoc.owner ? originalDoc.owner.id : originalDoc.owner
+          const accountId = typeof originalDoc.account === 'object' && originalDoc.account ? originalDoc.account.id : originalDoc.account
+          const [owner, account, others] = await Promise.all([
+            req.payload.findByID({ collection: 'users', id: ownerId, req, overrideAccess: true, depth: 0 }),
+            req.payload.findByID({ collection: 'accounts', id: accountId, req, overrideAccess: true, depth: 0 }),
+            req.payload.find({ collection: 'cards', req, overrideAccess: true, depth: 0, limit: 50, pagination: false, where: { and: [{ owner: { equals: ownerId } }, { id: { not_equals: originalDoc.id } }, { processorRef: { exists: true } }] } }),
+          ])
+          const refsOf = (docs: typeof others.docs) => docs.map(d => d.processorRef).filter((r): r is string => typeof r === 'string' && r.length > 0)
+          const sameAccount = others.docs.filter(d => String(typeof d.account === 'object' && d.account ? d.account.id : d.account) === String(accountId))
+          try {
+            const issued = await processor.issue({ reference: originalDoc.reference, network, holderName: owner.name || 'Cardholder', accountNumber: account.accountNumber, ownerId, related: { sameAccount: refsOf(sameAccount), sameOwner: refsOf(others.docs) } })
+            data.processorRef = issued.processorRef; data.last4 = issued.last4; data.expiry = issued.expiry
+          } catch (error) { throw failed('issue', error) }
+        } else if (originalDoc.processorRef && data.status && data.status !== originalDoc.status && ['active', 'blocked', 'lost', 'cancelled'].includes(data.status)) {
+          // Every later status change is made at the processor first, so a card blocked in Manshya is blocked there too.
+          try { await processor.setStatus(originalDoc.processorRef, data.status, originalDoc.status ?? 'requested') } catch (error) { throw failed(`set ${data.status} on`, error) }
+        }
       }
       // The processor token is what card payments are authorised against: once set it can never move to another card
       // (or be changed), and no two cards may share it. Applies to every writer, staff or code.

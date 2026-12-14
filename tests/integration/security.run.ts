@@ -2839,6 +2839,55 @@ await check('the general ledger cut-over runs once only', async () => {
     const dupId = await openAccount(payload, meUser, { ...base, type: 'Business', customerId: me.id, directors: [{ fullName: 'A Person', idNumber: '123456781' }, { fullName: 'B Person', idNumber: '123456/78/1' }] }, okPassword)
     assert.equal(dupId.status, 400, 'the same NRC twice is refused')
   })
+  await check('Mastercard Processing (sandbox): staff issue orders the card, every status change is made there first, failures change nothing', async () => {
+    const fakeLib = await import('../helpers/mastercard-fake.mjs') as unknown as { makeKeys: () => Record<string, unknown>; sandboxEnv: (k: unknown) => Record<string, string>; fakeMastercard: (j: unknown, k: unknown, r: unknown) => { fetch: typeof fetch; calls: { method: string; path: string; body: Record<string, unknown> }[] }; sandboxRoutes: (m: string, p: string, b: unknown) => unknown }
+    const jweLib = await import('../../src/lib/mastercard/jwe')
+    const { setMastercardFetch } = await import('../../src/lib/mastercard/client')
+    const keys = fakeLib.makeKeys()
+    const saved: Record<string, string | undefined> = {}
+    const env = { ...fakeLib.sandboxEnv(keys), CARD_PROCESSOR: 'mastercard-processing-sandbox', NODE_ENV: 'test' }
+    for (const [k, v] of Object.entries(env)) { saved[k] = process.env[k]; process.env[k] = v }
+    let down = false
+    const fake = fakeLib.fakeMastercard(jweLib, keys, (m: string, p: string, b: unknown) => down ? { status: 503, body: { Errors: { Error: [{ ReasonCode: 'SERVICE_UNAVAILABLE', Description: 'Down.' }] } } } : fakeLib.sandboxRoutes(m, p, b))
+    setMastercardFetch(fake.fetch)
+    try {
+      const holder = await mkUser('mccard'), acc = await mkAccount(holder.id as number, 89)
+      const ops = await mkAdmin('operations', 'mc-ops')
+      const asOps = { ...ops, collection: 'admins' } as never
+      const mkCard = (network: string, n: string) => payload.create({ collection: 'cards', overrideAccess: true, depth: 0, data: { reference: `CARD-MC${n}-${run}`.slice(0, 40), owner: holder.id, account: acc.id, status: 'requested', network } as never })
+      // A Visa request cannot be issued by a Mastercard-only programme.
+      const visa = await mkCard('visa', 'V')
+      await assert.rejects(payload.update({ collection: 'cards', id: visa.id, overrideAccess: false, user: asOps, depth: 0, data: { status: 'issued' } as never }), /issues mastercard cards only/)
+      // Staff mark a Mastercard request issued: no digits typed; the processor supplies reference, last 4 and expiry.
+      const card = await mkCard('mastercard', 'A')
+      const issued = await payload.update({ collection: 'cards', id: card.id, overrideAccess: false, user: asOps, depth: 0, data: { status: 'issued' } as never })
+      assert.equal(issued.status, 'issued'); assert.equal(issued.last4, '5330'); assert.equal(issued.expiry, '04/30')
+      assert.match(String(issued.processorRef), /^mpc:40000\.60001\.70001:CARD-MCA/)
+      assert.deepEqual(fake.calls.map(c => `${c.method} ${c.path.split('/core')[1]}`), ['POST /clients', 'POST /accounts', 'POST /cards', 'GET /cards/70001'])
+      assert.equal((fake.calls[0].body as { clientNumber: string }).clientNumber, `MNS_${holder.id}`)
+      // A second card on the same account reuses the customer's client and account contract.
+      fake.calls.length = 0
+      const second = await mkCard('mastercard', 'B')
+      await payload.update({ collection: 'cards', id: second.id, overrideAccess: false, user: asOps, depth: 0, data: { status: 'issued' } as never })
+      assert.deepEqual(fake.calls.map(c => `${c.method} ${c.path.split('/core')[1]}`), ['POST /cards', 'GET /cards/70001'])
+      // The customer activates and blocks (as the banking actions do): Mastercard first.
+      fake.calls.length = 0
+      await payload.update({ collection: 'cards', id: card.id, overrideAccess: true, depth: 0, data: { status: 'active' } as never })
+      await payload.update({ collection: 'cards', id: card.id, overrideAccess: true, depth: 0, data: { status: 'blocked' } as never })
+      assert.deepEqual(fake.calls.map(c => [c.path.split('/core')[1], c.body]), [['/cards/70001/active', { activated: true }], ['/cards/70001/status', { statusCode: '05', reason: 'Manshya: active to blocked' }]])
+      // Mastercard unavailable: the change is refused and nothing changes in Manshya.
+      down = true
+      await assert.rejects(payload.update({ collection: 'cards', id: card.id, overrideAccess: true, depth: 0, data: { status: 'active' } as never }), /did not confirm/)
+      assert.equal((await payload.findByID({ collection: 'cards', id: card.id, overrideAccess: true, depth: 0 })).status, 'blocked')
+      const third = await mkCard('mastercard', 'C')
+      await assert.rejects(payload.update({ collection: 'cards', id: third.id, overrideAccess: false, user: asOps, depth: 0, data: { status: 'issued' } as never }), /did not confirm/)
+      const after = await payload.findByID({ collection: 'cards', id: third.id, overrideAccess: true, depth: 0 })
+      assert.equal(after.status, 'requested'); assert.ok(!after.processorRef && !after.last4, 'a failed order records nothing')
+    } finally {
+      setMastercardFetch(null)
+      for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
+    }
+  })
   await check('money goes to someone else only through a saved beneficiary; own accounts need none', async () => {
     const asUser = { ...sender, collection: 'users' } as never
     await assert.rejects(transferTarget(payload, asUser, { toAccountNumber: oAcc.accountNumber }), /beneficiary first/)
