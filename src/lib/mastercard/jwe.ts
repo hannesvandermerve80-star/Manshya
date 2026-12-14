@@ -29,8 +29,11 @@ export function decryptJwe(jwe: string, privateKey: KeyObject): string {
   const header = JSON.parse(Buffer.from(protectedHeader, 'base64url').toString('utf8')) as { alg?: string; enc?: string }
   if (header.alg !== 'RSA-OAEP-256' || header.enc !== 'A256GCM') throw new Error('Unsupported JWE algorithms.')
   const cek = privateDecrypt({ key: privateKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' }, Buffer.from(encryptedKey, 'base64url'))
-  const decipher = createDecipheriv('aes-256-gcm', cek, Buffer.from(iv, 'base64url'))
+  // A256GCM: 96-bit IV and a full 128-bit tag. A shorter tag is refused, never accepted as authentication.
+  const ivBytes = Buffer.from(iv, 'base64url'), tagBytes = Buffer.from(tag, 'base64url')
+  if (ivBytes.length !== 12 || tagBytes.length !== 16 || cek.length !== 32) throw new Error('Invalid JWE.')
+  const decipher = createDecipheriv('aes-256-gcm', cek, ivBytes, { authTagLength: 16 })
   decipher.setAAD(Buffer.from(protectedHeader, 'ascii'))
-  decipher.setAuthTag(Buffer.from(tag, 'base64url'))
+  decipher.setAuthTag(tagBytes)
   return Buffer.concat([decipher.update(Buffer.from(ciphertext, 'base64url')), decipher.final()]).toString('utf8')
 }

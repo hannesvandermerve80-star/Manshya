@@ -49,6 +49,8 @@ test('JWE: RSA-OAEP-256 + A256GCM round trip, kid is the public key fingerprint,
   assert.equal(decryptJwe(jwe, certKey), '{"balanceAmount":1001.11}')
   const parts = jwe.split('.'); parts[3] = Buffer.from('tampered').toString('base64url')
   assert.throws(() => decryptJwe(parts.join('.'), certKey))
+  const short = jwe.split('.'); short[4] = Buffer.from(short[4], 'base64url').subarray(0, 4).toString('base64url')
+  assert.throws(() => decryptJwe(short.join('.'), certKey), /Invalid JWE/, 'a truncated authentication tag is refused')
 })
 
 const env = { MASTERCARD_PROCESSING: 'sandbox', MASTERCARD_CONSUMER_KEY: 'ck', MASTERCARD_SIGNING_KEY: signingKey.export({ type: 'pkcs8', format: 'pem' }), MASTERCARD_ENCRYPTION_CERT: certPem, MASTERCARD_DECRYPTION_KEY: certKeyPem, NODE_ENV: 'test' }
