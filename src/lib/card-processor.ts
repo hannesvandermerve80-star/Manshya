@@ -63,9 +63,11 @@ function mastercardSandbox(): CardProcessor | null {
   }
 }
 
-const adapters: Record<string, () => CardProcessor | null> = { 'mastercard-processing-sandbox': mastercardSandbox }
+/** The adapter CARD_PROCESSOR names, or null. A fixed list: an unknown name never selects anything. */
 export function getCardProcessor(): CardProcessor | null {
-  const name = (process.env.CARD_PROCESSOR ?? '').trim().toLowerCase()
-  return name ? adapters[name]?.() ?? null : null
+  switch ((process.env.CARD_PROCESSOR ?? '').trim().toLowerCase()) {
+    case 'mastercard-processing-sandbox': return mastercardSandbox()
+    default: return null
+  }
 }
 export const cardProgramme = () => ({ connected: getCardProcessor() !== null })
