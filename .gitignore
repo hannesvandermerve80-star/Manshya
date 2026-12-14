@@ -29,3 +29,7 @@ logs/
 /application-documents/
 /media/
 /job-application-documents
+
+# Mastercard Developers key files (private keys). Never commit them.
+/.mastercard/
+*.p12
