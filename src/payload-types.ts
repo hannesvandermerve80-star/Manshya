@@ -929,6 +929,10 @@ export interface Card {
    */
   dailyLimit?: number | null;
   /**
+   * When the customer ordered the physical card for this virtual card at the card processor.
+   */
+  physicalOrderedAt?: string | null;
+  /**
    * Where and when the card will be collected or delivered. Visible to the customer.
    */
   deliveryNote?: string | null;
@@ -3184,6 +3188,7 @@ export interface CardsSelect<T extends boolean = true> {
   internationalEnabled?: T;
   contactlessEnabled?: T;
   dailyLimit?: T;
+  physicalOrderedAt?: T;
   deliveryNote?: T;
   createdBy?: T;
   updatedBy?: T;

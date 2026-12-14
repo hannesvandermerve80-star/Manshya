@@ -60,12 +60,50 @@ To run the app against the sandbox, start it with the variables from `.env.maste
 | `MASTERCARD_ACCOUNT_PRODUCT_CODE`, `MASTERCARD_CARD_PRODUCT_CODE` | Products. The sandbox uses the documented examples; live codes come from onboarding. |
 | `MASTERCARD_CLIENT_PREFIX` (default `MNS_`), `MASTERCARD_CLIENT_TYPE` (default `PR`), `MASTERCARD_CURRENCY` (default `ZMW`) | Optional settings |
 
+## Cardholder services
+
+These appear on an active Mastercard card in the app (Set PIN also on an issued card). Each one needs the App PIN, is limited to 10 requests a minute per customer, and is refused for any card the customer does not own.
+
+| Service | Mastercard Processing call | What Manshya's server sees |
+|---|---|---|
+| Card details (number, expiry, CVC2) | `GET /cards/{id}` with `Customer-Public-Rsa-Key`, `POST /cards/{id}/card-verification-codes/searches` | Ciphertext only. A response with the number or CVC2 in clear is refused, not forwarded. |
+| Show PIN | `POST /cards/{id}/pins/searches` with `Customer-Public-Rsa-Key` | Ciphertext only: the card number and ZPK encrypted to the device key, and the PIN block under the ZPK. |
+| Set PIN | `GET /public-keys?data_type_to_secure=PIN_BLOCK`, then `PUT /cards/{id}/pin` with `Key-Index` | An ISO 9564 format 1 PIN block already encrypted to Mastercard Processing's key. |
+| Order physical card | `POST /cards/{id}/plastics` with `reissueType: REISSUE` | Nothing secret. The card's PIN must be set first. |
+
+How the device side works (`src/lib/card-crypto.ts`):
+
+- For each request the app makes a one-time RSA-2048 key pair with WebCrypto and sends the public key as hex X.509 DER, in capitals.
+- It decrypts with RSA PKCS #1 v1.5, which Mastercard Processing uses and WebCrypto does not offer, and then with TDES-CBC (zero IV, double-length key as K1 K2 K1).
+- It reads the PIN from the ISO 9564 format 0 block using the card number.
+- Values stay on screen for 30 seconds. Nothing is stored or logged on the device or the server.
+
+A physical order is claimed with one conditional database update (`cards.physical_ordered_at`) before Mastercard is called, so a second plastic is never ordered. If Mastercard refuses the order, the claim is released. The Mastercard request also carries an idempotency key derived from the card reference. Migration `20261214_130106_card_physical_order` adds the column. It is additive and safe to retry, and rolling it back is refused once any physical card has been ordered.
+
+## STIP balance
+
+If Manshya cannot answer an authorisation, Mastercard Processing decides it against the account's STIP balance.
+
+What the job sends:
+
+- For every account with a Mastercard Processing card (issued, active or blocked), it sends the spendable balance: balance minus active holds, never below zero.
+- An account that is not active gets zero.
+
+When it runs:
+
+- After scheduled transfers and interest, in the 15-minute scheduler.
+- When `POST /banking-jobs/sync-stip` is called with `CRON_SECRET`.
+
+The job only reads the ledger and moves no money.
+
+The STIP balance can be up to 15 minutes old. Mastercard Processing uses it only while Manshya is unreachable.
+
+Until the Debit keys (`MASTERCARD_DEBIT_ENCRYPTION_CERT` and `MASTERCARD_DEBIT_DECRYPTION_KEY`) are configured, the job does nothing. The credentials download did not include a Debit client-encryption certificate, so add one to the Mastercard Developers project for the Debit service and run `scripts/mastercard-sandbox-keys.sh` again.
+
 ## Not built yet
 
-- **Showing card details to the cardholder.** This is Mastercard's "Display card details" flow: the app generates a key pair, and Mastercard encrypts the PAN and CVC2 to the app's public key, so Manshya's server never sees them.
-- **PIN management.**
-- **Physical cards.**
-- **Pushing the STIP balance after each ledger posting.** This needs the Debit client-encryption certificate.
+- Live issuing: this needs a signed Mastercard Processing contract, production keys and production product codes, and it will be added as a separate reviewed adapter.
+- The device crypto has been tested only against a local fake that follows the published sandbox samples. Run the sandbox check against the real sandbox once before relying on it.
 
 ## Key expiry
 
