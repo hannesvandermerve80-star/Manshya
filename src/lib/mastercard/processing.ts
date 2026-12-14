@@ -90,7 +90,7 @@ export async function updateStipBalance(config: ProcessingConfig, input: { accou
     let json = await res.json() as Record<string, unknown>
     if (typeof json.encryptedValue === 'string' && config.decryptionKey) json = JSON.parse(decryptJwe(json.encryptedValue, config.decryptionKey))
     const errors = (json as { Errors?: { Error?: { ReasonCode?: string; Description?: string }[] } }).Errors?.Error
-    const first = errors?.[0]
+    const [first] = Array.isArray(errors) ? errors : []
     if (first && typeof first.ReasonCode === 'string') reasonCode = first.ReasonCode.slice(0, 200)
     if (first && typeof first.Description === 'string') description = first.Description.slice(0, 500)
   } catch { /* not a readable error body */ }
