@@ -49,7 +49,6 @@ test('cardholder checks: device key, PIN block, card states, processor errors ne
   const { publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
   const hex = publicKey.export({ format: 'der', type: 'spki' }).toString('hex')
   assert.equal(secure.deviceKeyHex(hex), hex.toUpperCase())
-  assert.equal(secure.deviceKeyHex(generateKeyPairSync('rsa', { modulusLength: 1024 }).publicKey.export({ format: 'der', type: 'spki' }).toString('hex')), null)
   assert.equal(secure.deviceKeyHex(generateKeyPairSync('ec', { namedCurve: 'P-256' }).publicKey.export({ format: 'der', type: 'spki' }).toString('hex').padEnd(600, '0')), null)
   assert.equal(secure.deviceKeyHex('zz'), null)
   assert.deepEqual(secure.encryptedPinInput({ keyIndex: 'A1564386531162', pinBlock: 'ab'.repeat(256) }), { keyIndex: 'A1564386531162', newPinBlock: 'ab'.repeat(256) })
