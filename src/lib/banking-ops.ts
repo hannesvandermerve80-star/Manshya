@@ -6,6 +6,7 @@ import { rateLimitSubject } from './rate-limit'
 import { cardNetworks, cardProgramme, getCardProcessor } from './card-processor'
 import { cardSecureError, cardSecureProblem, deviceKeyHex, encryptedPinInput, isCardSecureAction } from './card-secure'
 import { MastercardError, yymmFromExpiry } from './mastercard/core'
+import { allowedCurrencies, currencyOf, isCurrency, jurisdictionOf } from './currency'
 import { claimPhysicalOrder, releasePhysicalOrder } from './card-physical'
 import { atmHash } from './atm'
 import { APIError, type Payload } from 'payload'
@@ -17,7 +18,7 @@ import { appAuth } from './app-auth'
 import { readJsonObject } from './request-security'
 import { addNotification, emailAlert } from './alerts'
 import { checkOtp, otpRequired, sendOtp, verifyOtp } from './otp'
-import { createHeldRequest, generateAccountNumber, heldAmountFor, isBankingLive, limits, loanOutstanding, postLoanRepayment, raiseFlag, requireBankingLive, riskLimits } from './ledger'
+import { createHeldRequest, fxQuoteFor, generateAccountNumber, heldAmountFor, isBankingLive, limits, loanOutstanding, postLoanRepayment, raiseFlag, requireBankingLive, riskLimits } from './ledger'
 import { formatMoney, isValidAccountNumber, maskName, parseKwacha } from './money'
 import { checkBankDetails } from './banks'
 import { payoutInstruction, replaceBeneficiary, retireBeneficiary, savedBeneficiary, transferTarget, createSchedule } from './beneficiaries'
@@ -65,7 +66,7 @@ export async function spendingAccount(payload: Payload, user: User, accountNumbe
 }
 
 export const readOperations = ['beneficiaries', 'cards', 'notifications', 'bills', 'schedules', 'loans', 'profile-info', 'confirmation-letter', 'cashouts']
-export const postOperations = ['reset-request', 'reset-confirm', 'open-savings', 'savings-update', 'savings-lock', 'beneficiary-save', 'beneficiary-delete', 'bill-pay', 'loan-apply', 'schedule-create', 'schedule-cancel', 'card-request', 'card-action', 'notifications-read', 'prefs-save', 'address-save', 'contact-change-send', 'contact-change-verify', 'commitment-accept', 'cash-send', 'atm-lookup', 'atm-approve', 'cashout-cancel', 'loan-repay', 'proof-of-payment', 'account-open', 'card-secure']
+export const postOperations = ['reset-request', 'reset-confirm', 'open-savings', 'savings-update', 'savings-lock', 'beneficiary-save', 'beneficiary-delete', 'bill-pay', 'loan-apply', 'schedule-create', 'schedule-cancel', 'card-request', 'card-action', 'notifications-read', 'prefs-save', 'address-save', 'contact-change-send', 'contact-change-verify', 'commitment-accept', 'cash-send', 'atm-lookup', 'atm-approve', 'cashout-cancel', 'loan-repay', 'proof-of-payment', 'account-open', 'card-secure', 'fx-quote']
 
 export async function handleRead(operation: string, payload: Payload, user: User) {
   const own = { owner: { equals: user.id } }
@@ -299,7 +300,7 @@ export async function handlePost(operation: string, request: Request, payload: P
     const nickname = text(body.nickname, 60)
     if (nickname.length < 2) return json({ error: 'Give your savings account a name.', errors: { nickname: 'Required.' } }, 400)
     const target = body.target === undefined || body.target === '' ? null : parseKwacha(body.target)
-    if (body.target !== undefined && body.target !== '' && !target) return json({ error: 'Enter your savings goal in kwacha.', errors: { target: 'Enter a valid amount.' } }, 400)
+    if (body.target !== undefined && body.target !== '' && !target) return json({ error: 'Enter your savings goal, for example 5,000.00.', errors: { target: 'Enter a valid amount.' } }, 400)
     const targetDate = typeof body.targetDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.targetDate) ? `${body.targetDate}T00:00:00+02:00` : null
     if (operation === 'savings-update') {
       const number = text(body.accountNumber, 20)
@@ -308,11 +309,15 @@ export async function handlePost(operation: string, request: Request, payload: P
       await payload.update({ collection: 'accounts', id: account.id, overrideAccess: true, depth: 0, context: { ledger: true }, data: { nickname, savingsTarget: target, targetDate } })
       return json({ ok: true })
     }
+    // A Savings plan in the customer's home currency, or another currency their country allows (one per currency).
+    const allowed = allowedCurrencies(jurisdictionOf(user.jurisdiction))
+    const currency = body.currency === undefined || body.currency === '' ? allowed[0] : body.currency
+    if (!isCurrency(currency) || !allowed.includes(currency)) return json({ error: 'Choose a currency.', errors: { currency: 'Not available for your country.' } }, 400)
     const mine = await activeAccounts(payload, user)
     if (!mine.some(a => a.type !== 'Savings')) return json({ error: 'Your everyday account must be active before you can open a savings account.' }, 409)
-    if ((await payload.count({ collection: 'accounts', overrideAccess: true, where: { and: [owner, { type: { equals: 'Savings' } }, { status: { not_in: ['closed', 'declined'] } }] } })).totalDocs >= 1) return json({ error: 'You already have a Savings plan. Each customer can have one of each account type.' }, 409)
+    if ((await payload.find({ collection: 'accounts', overrideAccess: true, depth: 0, limit: 20, pagination: false, where: { and: [owner, { type: { equals: 'Savings' } }, { status: { not_in: ['closed', 'declined'] } }] } })).docs.some(a => currencyOf(a.currency) === currency)) return json({ error: 'You already have a Savings plan. Each customer can have one of each account type.' }, 409)
     const primary = mine[0]
-    const created = await payload.create({ collection: 'accounts', overrideAccess: true, depth: 0, context: { ledger: true }, data: { accountNumber: await generateAccountNumber(payload), owner: user.id, application: typeof primary.application === 'number' ? primary.application : undefined, type: 'Savings', status: 'active', activatedAt: new Date().toISOString(), balance: 0, nickname, savingsTarget: target, targetDate } })
+    const created = await payload.create({ collection: 'accounts', overrideAccess: true, depth: 0, context: { ledger: true }, data: { accountNumber: await generateAccountNumber(payload), owner: user.id, currency, application: typeof primary.application === 'number' ? primary.application : undefined, type: 'Savings', status: 'active', activatedAt: new Date().toISOString(), balance: 0, nickname, savingsTarget: target, targetDate } })
     await addNotification(payload, undefined, user.id, 'Savings account opened', `Your savings account “${nickname}” (${created.accountNumber}) is open.`, 'account')
     return json({ ok: true, accountNumber: created.accountNumber })
   }
@@ -513,6 +518,20 @@ export async function handlePost(operation: string, request: Request, payload: P
       await set(patch, 'Card settings changed', 'Your card tap to pay, online, international and limit settings were updated.')
     } else return json({ error: 'Unknown card action.' }, 400)
     return json({ ok: true })
+  }
+  if (operation === 'fx-quote') {
+    // What a transfer between currencies would cost and deliver, at the approved rate now. Moves nothing: the transfer
+    // itself reads the rate again under the ledger lock, and that is the rate recorded.
+    rateLimitSubject(`user:${user.id}`, 'fx-quote', 30)
+    const amount = parseKwacha(body.amount)
+    if (!amount) return json({ error: 'Enter a valid amount.', errors: { amount: 'Enter a valid amount.' } }, 400)
+    const from = (await payload.find({ collection: 'accounts', overrideAccess: false, user, depth: 0, limit: 1, where: { and: [owner, { accountNumber: { equals: text(body.fromAccountNumber, 20) } }] } })).docs[0]
+    const to = (await payload.find({ collection: 'accounts', overrideAccess: true, depth: 0, limit: 1, select: { currency: true, status: true }, where: { accountNumber: { equals: text(body.toAccountNumber, 20) } } })).docs[0]
+    if (!from || !to || to.status !== 'active') return json({ error: 'Account not found.' }, 404)
+    const fromCurrency = currencyOf(from.currency), toCurrency = currencyOf(to.currency)
+    if (fromCurrency === toCurrency) return json({ ok: true, sameCurrency: true, currency: fromCurrency })
+    const q = await fxQuoteFor(payload, undefined, fromCurrency, toCurrency, amount)
+    return json({ ok: true, sameCurrency: false, from: q.from, to: q.to, rate: q.rate, sendAmount: q.sendAmount, fee: q.fee, debitAmount: q.debitAmount, receiveAmount: q.receiveAmount })
   }
   if (operation === 'card-secure') {
     // Card number, CVC2 and PIN: only the card's owner, after their App PIN, and only ever as ciphertext for a key made

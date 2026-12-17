@@ -1,6 +1,6 @@
 # Manshya: dual-country (South Africa and Zambia) upgrade, Phases 1 to 3
 
-Status, 17 December 2026: this document is the assessment only. No code or data has changed for the dual-country upgrade.
+Status, 17 December 2026: Phases 1 to 3 assessed. Phase 4 (multi-currency ledger) is described in `multi-currency.md`.
 Phases 4 to 10 start only after the owner approves the migration strategy in section 4.
 
 Labels used below: **Built** (working code with tests), **Sandbox** (works against a test provider only), **Pending external** (needs a provider contract or credentials), **Needs regulatory approval** (needs a licence or a regulator's decision, which software cannot supply).

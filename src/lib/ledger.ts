@@ -7,6 +7,9 @@ import { cassetteValueNgwee, compareAndSetBalance, depositAccountFor, ensureChar
 import { looksLikeStructuring, requireOutflowAllowed } from './compliance'
 import { startOfLusakaDay } from './atm'
 export { cashAccountOfPosting } from './gl'
+import { CHART, CODES_BY_CURRENCY } from './gl'
+import { currencyOf, moneySetting, type Currency } from './currency'
+import { quote, rateMaxAgeHours } from './fx-rates'
 export { maskName }
 
 /**
@@ -123,9 +126,10 @@ export async function returnHeldInSuspense(payload: Payload, req: Partial<Payloa
   return n.totalDocs > 0
 }
 
-export const limits = () => ({
-  perTransfer: Math.round(Number(process.env.TRANSFER_LIMIT_ZMW || 20000) * 100),
-  perDay: Math.round(Number(process.env.TRANSFER_DAILY_LIMIT_ZMW || 50000) * 100),
+/** Transfer limits per currency (TRANSFER_LIMIT_ZMW / _ZAR, TRANSFER_DAILY_LIMIT_ZMW / _ZAR, in major units). Rand defaults are placeholders. */
+export const limits = (currency: Currency = 'ZMW') => ({
+  perTransfer: moneySetting('TRANSFER_LIMIT', currency, { ZMW: 20_000, ZAR: 15_000 }),
+  perDay: moneySetting('TRANSFER_DAILY_LIMIT', currency, { ZMW: 50_000, ZAR: 40_000 }),
   minimum: 100,
 })
 
@@ -150,6 +154,8 @@ type Entry = {
   reference: string
   counterpartyAccount?: string
   counterpartyName?: string
+  /** On both legs of a transfer between currencies: the rate, amounts and fee, kept on the transaction record. */
+  fx?: { rate: string; rateReference: string; sentAmount: number; sentCurrency: Currency; fee: number; receivedAmount: number; receivedCurrency: Currency }
   /** Deposits may fund an approved account and activate it; everything else needs an active account. */
   allowApproved?: boolean
   /** The general ledger account on the other side of the customer's deposit account. */
@@ -207,6 +213,10 @@ async function post(payload: Payload, req: Partial<PayloadRequest>, entry: Entry
   const okStatus = account.status === 'active' || (entry.allowApproved === true && account.status === 'approved')
   if (!okStatus) throw new APIError(entry.direction === 'credit' ? 'This account cannot receive money right now.' : 'This account is not active.', 409)
   if (!Number.isSafeInteger(entry.amount) || entry.amount <= 0) throw new APIError('Enter a valid amount.', 400)
+  // The posting is in the account's currency. Accounts a currency does not have (kwacha cash, loans, cards for a rand
+  // account) refuse it here, before anything changes; writeJournal checks the same again.
+  const currency = currencyOf(account.currency)
+  if ([entry.contra, ...(entry.extraLines ?? []).map(l => l.code)].some(code => code in CHART && !CODES_BY_CURRENCY[currency].has(code))) throw new APIError('This service is available for kwacha accounts only.', 409)
   if (entry.direction === 'debit' && account.lockedUntil && new Date(account.lockedUntil) > new Date()) throw new APIError(`This account is locked as a fixed deposit until ${new Date(account.lockedUntil).toLocaleDateString('en-ZM', { timeZone: 'Africa/Lusaka', day: 'numeric', month: 'long', year: 'numeric' })}.`, 409)
   const balance = account.balance ?? 0
   const next = entry.direction === 'credit' ? balance + entry.amount : balance - entry.amount
@@ -245,15 +255,16 @@ async function post(payload: Payload, req: Partial<PayloadRequest>, entry: Entry
       reference: entry.reference, account: account.id, owner, type: entry.type, direction: entry.direction, amount: entry.amount,
       balanceAfter: next, narrative: entry.narrative, groupId: entry.groupId, status: 'posted',
       counterpartyAccount: entry.counterpartyAccount, counterpartyName: entry.counterpartyName, relatedReference: entry.relatedReference,
+      ...(entry.fx ? { fx: entry.fx } : {}),
     },
   }).then(async row => {
     await writeJournal(payload, req, { reference: `JE-${row.id}`, groupId: entry.groupId, narrative: entry.narrative, source: entry.type, transaction: row.id, lines: [customerSide, contraSide, ...(entry.extraLines ?? [])] })
     const title = titles[entry.type]
-    await addNotification(payload, req as PayloadRequest, owner, title, `${entry.direction === 'credit' ? '+' : '−'}${formatMoney(entry.amount)}. ${entry.narrative}. New balance ${formatMoney(next)}.`, 'money')
+    await addNotification(payload, req as PayloadRequest, owner, title, `${entry.direction === 'credit' ? '+' : '−'}${formatMoney(entry.amount, currency)}. ${entry.narrative}. New balance ${formatMoney(next, currency)}.`, 'money')
     if (entry.direction === 'debit') {
       const user = await payload.findByID({ collection: 'users', id: owner, req, depth: 0, overrideAccess: true })
       const threshold = user.lowBalanceThreshold ?? 10000
-      if (balance >= threshold && next < threshold) await addNotification(payload, req as PayloadRequest, owner, 'Low balance', `Your balance on account ${account.accountNumber} is ${formatMoney(next)}, below your alert level of ${formatMoney(threshold)}.`, 'money')
+      if (balance >= threshold && next < threshold) await addNotification(payload, req as PayloadRequest, owner, 'Low balance', `Your balance on account ${account.accountNumber} is ${formatMoney(next, currency)}, below your alert level of ${formatMoney(threshold, currency)}.`, 'money')
     }
     return row
   })
@@ -359,12 +370,13 @@ async function capturableHold(payload: Payload, req: Partial<PayloadRequest>, ho
 async function payoutAllowed(payload: Payload, req: Partial<PayloadRequest>, accountId: number | string, amount: number, capturedHold: number | string | undefined) {
   const account = await payload.findByID({ collection: 'accounts', id: accountId, req: req as PayloadRequest, depth: 0, overrideAccess: true })
   const owner = typeof account.owner === 'object' ? account.owner.id : account.owner
-  await requireOutflowAllowed(payload, req, owner, amount, capturedHold)
+  const currency = currencyOf(account.currency)
+  await requireOutflowAllowed(payload, req, owner, amount, capturedHold, currency)
   // Monitoring sees payouts posted later too: cash codes, ATM cash, and requests paid on a later day than they were
   // made. A request reserved today was already monitored when it was made, so it is not counted again.
   const hold = capturedHold !== undefined ? await payload.findByID({ collection: 'holds', id: capturedHold, req: req as PayloadRequest, depth: 0, overrideAccess: true }) : null
   const monitoredToday = hold !== null && hold.createdAt >= startOfLusakaDay()
-  if (!monitoredToday && await looksLikeStructuring(payload, req, owner, amount, riskLimits().largeAmount, capturedHold)) await raiseFlag(payload, req, account.id, 'structuring', `Several payments out today just under ${formatMoney(riskLimits().largeAmount)}; latest a payout of ${formatMoney(amount)}`)
+  if (!monitoredToday && await looksLikeStructuring(payload, req, owner, amount, riskLimits(currency).largeAmount, capturedHold, currency)) await raiseFlag(payload, req, account.id, 'structuring', `Several payments out today just under ${formatMoney(riskLimits(currency).largeAmount, currency)}; latest a payout of ${formatMoney(amount, currency)}`)
 }
 
 /** How long a customer's withdrawal or bill payment request keeps its funds reserved while it waits for staff. */
@@ -379,10 +391,15 @@ export async function createHeldRequest<C extends 'withdrawal-requests' | 'bill-
   requireBankingLive()
   return inLedgerTransaction(payload, undefined, async req => {
     const ownerId = input.data.owner as number | string
+    const account = await payload.findByID({ collection: 'accounts', id: input.accountId, req: req as PayloadRequest, depth: 0, overrideAccess: true, select: { currency: true } })
+    const currency = currencyOf(account.currency)
+    // Bill payments go to Zambian billers: kwacha only. Withdrawals are checked for their channel by the caller.
+    if (input.collection === 'bill-payments' && currency !== 'ZMW') throw new APIError('This service is available for kwacha accounts only.', 409)
     // KYC level limits and open compliance checks, decided in the same transaction as the reservation.
-    await requireOutflowAllowed(payload, req, ownerId, input.amount)
-    const structuring = await looksLikeStructuring(payload, req, ownerId, input.amount, riskLimits().largeAmount)
-    if (structuring) await raiseFlag(payload, req, input.accountId, 'structuring', `Several payments out today just under ${formatMoney(riskLimits().largeAmount)}; latest ${formatMoney(input.amount)} (${input.reference})`, input.reference)
+    await requireOutflowAllowed(payload, req, ownerId, input.amount, undefined, currency)
+    const large = riskLimits(currency).largeAmount
+    const structuring = await looksLikeStructuring(payload, req, ownerId, input.amount, large, undefined, currency)
+    if (structuring) await raiseFlag(payload, req, input.accountId, 'structuring', `Several payments out today just under ${formatMoney(large, currency)}; latest ${formatMoney(input.amount, currency)} (${input.reference})`, input.reference)
     const hold = await placeHold(payload, req, { accountId: input.accountId, amount: input.amount, sourceReference: input.reference, expiresAt: new Date(Date.now() + requestHoldDays() * 86_400_000), source: input.collection === 'withdrawal-requests' ? 'withdrawal' : 'bill-payment' })
     return payload.create({ collection: input.collection, req: req as PayloadRequest, depth: 0, overrideAccess: true, data: { ...input.data, reference: input.reference, account: input.accountId, amount: input.amount, hold: hold.id, status: 'pending' } as never })
   })
@@ -520,8 +537,8 @@ export async function raiseFlag(payload: Payload, req: Partial<PayloadRequest>, 
   catch (error) { console.error('[risk] flag not saved:', error instanceof Error ? error.message : error) }
 }
 /** First payments to a recipient you have not paid before are capped until the recipient has been a saved beneficiary for the cooling-off period. */
-export const coolingOff = () => ({ newRecipientLimit: Math.round(Number(process.env.NEW_RECIPIENT_LIMIT_ZMW || 2000) * 100), hours: Number(process.env.COOLING_OFF_HOURS || 24) })
-export const riskLimits = () => ({ largeAmount: Math.round(Number(process.env.RISK_LARGE_AMOUNT_ZMW || 10000) * 100), burstCount: Number(process.env.RISK_BURST_COUNT || 5) })
+export const coolingOff = (currency: Currency = 'ZMW') => ({ newRecipientLimit: moneySetting('NEW_RECIPIENT_LIMIT', currency, { ZMW: 2_000, ZAR: 1_500 }), hours: Number(process.env.COOLING_OFF_HOURS || 24) })
+export const riskLimits = (currency: Currency = 'ZMW') => ({ largeAmount: moneySetting('RISK_LARGE_AMOUNT', currency, { ZMW: 10_000, ZAR: 7_500 }), burstCount: Number(process.env.RISK_BURST_COUNT || 5) })
 
 /**
  * Instant transfer. Between a customer's own accounts it is free and unlimited; to another Manshya customer it
@@ -533,8 +550,7 @@ export async function postTransfer(payload: Payload, input: { fromAccountNumber:
   const { fromAccountNumber, toAccountNumber, amount, narrative, idempotencyKey, ownerId } = input
   if (!isValidAccountNumber(toAccountNumber)) throw new APIError('Check the account number. It does not look right.', 400)
   if (fromAccountNumber === toAccountNumber) throw new APIError('You cannot send money to the same account.', 400)
-  const max = limits()
-  if (amount < max.minimum) throw new APIError(`The minimum transfer is ${formatMoney(max.minimum)}.`, 400)
+  if (!Number.isSafeInteger(amount) || amount < limits().minimum) throw new APIError(`The minimum transfer is ${formatMoney(limits().minimum)}.`, 400)
   return inLedgerTransaction(payload, undefined, async req => {
     const existing = await payload.find({ collection: 'transactions', req, depth: 0, limit: 1, overrideAccess: true, where: { reference: { in: [`TRF-${idempotencyKey}-OUT`, `OWN-${idempotencyKey}-OUT`] } } })
     if (existing.docs[0]) return { transaction: existing.docs[0], repeated: true, own: existing.docs[0].type === 'own-transfer-out', counterparty: { ownerId: 0, accountNumber: toAccountNumber } }
@@ -545,44 +561,71 @@ export async function postTransfer(payload: Payload, input: { fromAccountNumber:
     if (!from || idOf(from.owner) !== Number(ownerId)) throw new APIError('Account not found.', 404)
     if (!to || to.status !== 'active') throw new APIError('That account cannot receive money. Check the account number with the recipient.', 404)
     const own = idOf(to.owner) === Number(ownerId)
+    // Each side keeps its own currency. Between currencies the customer sends `amount` in theirs, pays the fee on top
+    // in theirs, and the recipient gets the converted amount in theirs, at an approved rate read under the ledger lock.
+    const fromCurrency = currencyOf(from.currency), toCurrency = currencyOf(to.currency)
+    const max = limits(fromCurrency)
+    const fx = fromCurrency === toCurrency ? null : await fxQuoteFor(payload, req, fromCurrency, toCurrency, amount)
+    const debit = fx ? fx.debitAmount : amount
+    const credit = fx ? fx.receiveAmount : amount
+    const fxEntry = fx ? { rate: fx.rate, rateReference: fx.rateReference, sentAmount: fx.sendAmount, sentCurrency: fromCurrency, fee: fx.fee, receivedAmount: fx.receiveAmount, receivedCurrency: toCurrency } : undefined
+    // Leg journals: same currency through clearing (1950); across currencies through FX position (1970), with the fee to FX income (4300).
+    const contra: GlCode = fx ? '1970' : '1950'
+    const feeLines: JournalLine[] = fx && fx.fee > 0 ? [{ code: '1970', side: 'debit', amount: fx.fee }, { code: '4300', side: 'credit', amount: fx.fee }] : []
+    const money = (n: number, c: Currency) => formatMoney(n, c)
+    const fxNote = fx ? ` (${money(fx.sendAmount, fromCurrency)} at ${fx.rate}${fx.fee ? `, fee ${money(fx.fee, fromCurrency)}` : ''} = ${money(fx.receiveAmount, toCurrency)})` : ''
     const toOwner = typeof to.owner === 'object' ? to.owner : null
     const fromOwner = typeof from.owner === 'object' ? from.owner : null
     const groupId = randomUUID()
     const clean = narrative.trim().slice(0, 80)
     const label = (a: typeof from) => a.nickname || `${a.type} ${a.accountNumber}`
     if (own) {
-      const out = await post(payload, req, { accountId: from.id, direction: 'debit', amount, type: 'own-transfer-out', contra: '1950', groupId, reference: `OWN-${idempotencyKey}-OUT`, narrative: `To your ${label(to)}${clean ? `: ${clean}` : ''}`, counterpartyAccount: to.accountNumber, counterpartyName: 'You' })
-      await post(payload, req, { accountId: to.id, direction: 'credit', amount, type: 'own-transfer-in', contra: '1950', groupId, reference: `OWN-${idempotencyKey}-IN`, narrative: `From your ${label(from)}${clean ? `: ${clean}` : ''}`, counterpartyAccount: from.accountNumber, counterpartyName: 'You' })
+      const out = await post(payload, req, { accountId: from.id, direction: 'debit', amount: debit, type: 'own-transfer-out', contra, extraLines: feeLines, fx: fxEntry, groupId, reference: `OWN-${idempotencyKey}-OUT`, narrative: `To your ${label(to)}${fxNote}${clean ? `: ${clean}` : ''}`, counterpartyAccount: to.accountNumber, counterpartyName: 'You' })
+      await post(payload, req, { accountId: to.id, direction: 'credit', amount: credit, type: 'own-transfer-in', contra, fx: fxEntry, groupId, reference: `OWN-${idempotencyKey}-IN`, narrative: `From your ${label(from)}${fxNote}${clean ? `: ${clean}` : ''}`, counterpartyAccount: from.accountNumber, counterpartyName: 'You' })
       return { transaction: out, repeated: false, own: true, counterparty: { ownerId: Number(ownerId), accountNumber: to.accountNumber } }
     }
     if (from.type === 'Savings') throw new APIError('Money in a savings account can only be moved to your own accounts. Move it to your everyday account first.', 409)
-    if (amount > max.perTransfer) throw new APIError(`The limit for one transfer is ${formatMoney(max.perTransfer)}.`, 400)
+    if (debit > max.perTransfer) throw new APIError(`The limit for one transfer is ${money(max.perTransfer, fromCurrency)}.`, 400)
     const startOfDay = new Date(); startOfDay.setUTCHours(-2, 0, 0, 0) // Africa/Lusaka midnight (UTC+2)
     if (startOfDay.getTime() > Date.now()) startOfDay.setUTCDate(startOfDay.getUTCDate() - 1)
     const today = await payload.find({ collection: 'transactions', req, depth: 0, limit: 500, pagination: false, overrideAccess: true, where: { and: [{ account: { equals: from.id } }, { type: { equals: 'transfer-out' } }, { createdAt: { greater_than_equal: startOfDay.toISOString() } }] } })
     const sent = today.docs.reduce((sum, row) => sum + row.amount, 0)
-    if (sent + amount > max.perDay) throw new APIError(`This would exceed your daily transfer limit of ${formatMoney(max.perDay)}.`, 409)
+    if (sent + debit > max.perDay) throw new APIError(`This would exceed your daily transfer limit of ${money(max.perDay, fromCurrency)}.`, 409)
     // KYC level limits and open compliance checks apply to money leaving the customer (not to own-account moves).
-    await requireOutflowAllowed(payload, req, ownerId, amount)
-    const risk = riskLimits()
-    const structuring = await looksLikeStructuring(payload, req, ownerId, amount, risk.largeAmount)
-    const cool = coolingOff()
-    if (amount > cool.newRecipientLimit) {
+    await requireOutflowAllowed(payload, req, ownerId, debit, undefined, fromCurrency)
+    const risk = riskLimits(fromCurrency)
+    const structuring = await looksLikeStructuring(payload, req, ownerId, debit, risk.largeAmount, undefined, fromCurrency)
+    const cool = coolingOff(fromCurrency)
+    if (debit > cool.newRecipientLimit) {
       const paidBefore = await payload.count({ collection: 'transactions', req, overrideAccess: true, where: { and: [{ account: { equals: from.id } }, { type: { equals: 'transfer-out' } }, { counterpartyAccount: { equals: to.accountNumber } }] } })
       if (paidBefore.totalDocs === 0) {
         const saved = await payload.find({ collection: 'beneficiaries', req, depth: 0, limit: 1, overrideAccess: true, where: { and: [{ owner: { equals: Number(ownerId) } }, { accountNumber: { equals: to.accountNumber } }, { removedAt: { exists: false } }, { createdAt: { less_than_equal: new Date(Date.now() - cool.hours * 3_600_000).toISOString() } }] } })
-        if (!saved.docs[0]) throw new APIError(`For your protection, the first payment to a new recipient is limited to ${formatMoney(cool.newRecipientLimit)}. To send more, save them as a beneficiary and wait ${cool.hours} hours, or send a smaller amount first.`, 409)
+        if (!saved.docs[0]) throw new APIError(`For your protection, the first payment to a new recipient is limited to ${money(cool.newRecipientLimit, fromCurrency)}. To send more, save them as a beneficiary and wait ${cool.hours} hours, or send a smaller amount first.`, 409)
       }
     }
-    const out = await post(payload, req, { accountId: from.id, direction: 'debit', amount, type: 'transfer-out', contra: '1950', groupId, reference: `TRF-${idempotencyKey}-OUT`, narrative: clean ? `Transfer to ${to.accountNumber}: ${clean}` : `Transfer to ${to.accountNumber}`, counterpartyAccount: to.accountNumber, counterpartyName: maskName(toOwner?.name) })
-    await post(payload, req, { accountId: to.id, direction: 'credit', amount, type: 'transfer-in', contra: '1950', groupId, reference: `TRF-${idempotencyKey}-IN`, narrative: clean ? `Transfer from ${from.accountNumber}: ${clean}` : `Transfer from ${from.accountNumber}`, counterpartyAccount: from.accountNumber, counterpartyName: maskName(fromOwner?.name) })
-    if (structuring) await raiseFlag(payload, req, from.id, 'structuring', `Several transfers today just under ${formatMoney(risk.largeAmount)}; latest ${formatMoney(amount)} to ${to.accountNumber}`, out.reference)
-    if (amount >= risk.largeAmount) await raiseFlag(payload, req, from.id, 'large-transfer', `${formatMoney(amount)} sent to ${to.accountNumber}`, out.reference)
+    const out = await post(payload, req, { accountId: from.id, direction: 'debit', amount: debit, type: 'transfer-out', contra, extraLines: feeLines, fx: fxEntry, groupId, reference: `TRF-${idempotencyKey}-OUT`, narrative: `Transfer to ${to.accountNumber}${fxNote}${clean ? `: ${clean}` : ''}`, counterpartyAccount: to.accountNumber, counterpartyName: maskName(toOwner?.name) })
+    await post(payload, req, { accountId: to.id, direction: 'credit', amount: credit, type: 'transfer-in', contra, fx: fxEntry, groupId, reference: `TRF-${idempotencyKey}-IN`, narrative: `Transfer from ${from.accountNumber}${fxNote}${clean ? `: ${clean}` : ''}`, counterpartyAccount: from.accountNumber, counterpartyName: maskName(fromOwner?.name) })
+    if (structuring) await raiseFlag(payload, req, from.id, 'structuring', `Several transfers today just under ${money(risk.largeAmount, fromCurrency)}; latest ${money(debit, fromCurrency)} to ${to.accountNumber}`, out.reference)
+    if (debit >= risk.largeAmount) await raiseFlag(payload, req, from.id, 'large-transfer', `${money(debit, fromCurrency)} sent to ${to.accountNumber}${fxNote}`, out.reference)
     if (today.docs.length + 1 >= risk.burstCount) await raiseFlag(payload, req, from.id, 'rapid-transfers', `${today.docs.length + 1} transfers sent today from ${from.accountNumber}`, out.reference)
     return { transaction: out, repeated: false, own: false, counterparty: { ownerId: idOf(to.owner), accountNumber: to.accountNumber } }
   })
 }
 
+
+/**
+ * The approved customer rate for one direction, newest first, if it was approved within FX_RATE_MAX_AGE_HOURS, and
+ * the conversion of `amount` at it. Read inside the ledger transaction so the rate used is the rate recorded.
+ */
+export async function fxQuoteFor(payload: Payload, req: Partial<PayloadRequest> | undefined, from: Currency, to: Currency, amount: number) {
+  const since = new Date(Date.now() - rateMaxAgeHours() * 3_600_000).toISOString()
+  const rate = (await payload.find({ collection: 'fx-rates', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, sort: '-decidedAt', where: { and: [{ from: { equals: from } }, { to: { equals: to } }, { status: { equals: 'approved' } }, { decidedAt: { greater_than_equal: since } }] } })).docs[0]
+  if (!rate) throw new APIError(`Transfers from ${from} to ${to} are not available right now. Try again later.`, 409)
+  let q
+  try { q = quote({ from, to, rate: rate.rate, feeBps: rate.feeBps ?? 0, feeMinimum: rate.feeMinimum ?? 0 }, amount) } catch { throw new APIError('Enter a valid amount.', 400) }
+  if (q.receiveAmount <= 0) throw new APIError('This amount is too small to convert.', 400)
+  return { ...q, rateReference: rate.reference ?? String(rate.id) }
+}
 
 /** Interest credited to a savings account. The reference is unique per account and month, so a repeat run cannot pay twice. */
 export async function postInterest(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { accountId: number | string; accountNumber: string; period: string; amount: number; ratePct: number }) {
@@ -819,7 +862,7 @@ export async function ensureAtmCashOpening(payload: Payload) {
 export async function ledgerReport(payload: Payload) {
   const read = async (req: Partial<PayloadRequest>) => {
     const r = req as PayloadRequest
-    const [tb, rec] = [await trialBalance(payload, r), await reconcile(payload, r)]
+    const [tb, tbZar, rec] = [await trialBalance(payload, r, 'ZMW'), await trialBalance(payload, r, 'ZAR'), await reconcile(payload, r)]
     const atms: { id: number | string; terminalId: string; displayName?: string | null; status?: string | null; cash?: { notes20?: number | null; notes50?: number | null; notes100?: number | null } | null; lastCount?: { at?: string | null; difference: number } }[] = []
     for (let page = 1; ; page++) {
       const res = await payload.find({ collection: 'atms', req: r, depth: 0, limit: 200, page, overrideAccess: true, sort: 'terminalId', select: { terminalId: true, displayName: true, status: true, cash: true } })
@@ -831,7 +874,7 @@ export async function ledgerReport(payload: Payload) {
       if (last) a.lastCount = { at: last.decidedAt, difference: last.differenceNgwee ?? 0 }
     }
     const pendingCashEvents = (await payload.count({ collection: 'atm-cash-events', req: r, overrideAccess: true, where: { status: { equals: 'pending' } } })).totalDocs
-    return { tb, rec, atms, pendingCashEvents }
+    return { tb, tbZar, rec, atms, pendingCashEvents }
   }
   return ledgerTransactionsReady(payload) ? inLedgerTransaction(payload, undefined, read) : read({})
 }
@@ -890,6 +933,8 @@ export async function placeHold(payload: Payload, req: Partial<PayloadRequest>, 
   if (!Number.isSafeInteger(input.amount) || input.amount <= 0) throw new APIError('Enter a valid amount.', 400)
   const account = await payload.findByID({ collection: 'accounts', id: input.accountId, req: req as PayloadRequest, depth: 0, overrideAccess: true })
   if (account.status !== 'active') throw new APIError('This account is not active.', 409)
+  // Card payments and Cash Send are kwacha only: refuse the reservation, so nothing is held that could never be paid.
+  if ((input.source === 'card' || input.source === 'cash-send') && currencyOf(account.currency) !== 'ZMW') throw new APIError('This service is available for kwacha accounts only.', 409)
   if (account.lockedUntil && new Date(account.lockedUntil) > new Date()) throw new APIError('This account is locked.', 409)
   const available = (account.balance ?? 0) - await heldAmount(payload, req, account.id)
   if (input.amount > available) throw new APIError('Insufficient funds.', 409)

@@ -1,5 +1,6 @@
 import { APIError, type Payload, type PayloadRequest } from 'payload'
 import { startOfLusakaDay } from './atm'
+import { currencyOf, formatAmount, moneySetting, type Currency } from './currency'
 
 /**
  * Compliance controls:
@@ -15,12 +16,22 @@ import { startOfLusakaDay } from './atm'
 export const kycLevels = ['basic', 'standard', 'enhanced'] as const
 export type KycLevel = (typeof kycLevels)[number]
 
-const zmw = (name: string, fallback: number) => { const n = Number(process.env[name]); return Math.round((Number.isFinite(n) && n > 0 ? n : fallback) * 100) }
-export const kycLimits = (level: KycLevel) => ({
-  basic: { perTransaction: zmw('KYC_BASIC_PER_TX_ZMW', 1_000), daily: zmw('KYC_BASIC_DAILY_ZMW', 2_000) },
-  standard: { perTransaction: zmw('KYC_STANDARD_PER_TX_ZMW', 20_000), daily: zmw('KYC_STANDARD_DAILY_ZMW', 50_000) },
-  enhanced: { perTransaction: zmw('KYC_ENHANCED_PER_TX_ZMW', 200_000), daily: zmw('KYC_ENHANCED_DAILY_ZMW', 500_000) },
+/**
+ * KYC limits per level and currency, in major units in the environment (KYC_BASIC_PER_TX_ZMW, KYC_BASIC_PER_TX_ZAR, ...)
+ * and in minor units here. A customer's rand and kwacha outflows are limited separately, each against its own currency's
+ * limits. The rand defaults are placeholders for compliance to set.
+ */
+export const kycLimits = (level: KycLevel, currency: Currency = 'ZMW') => ({
+  basic: { perTransaction: moneySetting('KYC_BASIC_PER_TX', currency, { ZMW: 1_000, ZAR: 750 }), daily: moneySetting('KYC_BASIC_DAILY', currency, { ZMW: 2_000, ZAR: 1_500 }) },
+  standard: { perTransaction: moneySetting('KYC_STANDARD_PER_TX', currency, { ZMW: 20_000, ZAR: 15_000 }), daily: moneySetting('KYC_STANDARD_DAILY', currency, { ZMW: 50_000, ZAR: 40_000 }) },
+  enhanced: { perTransaction: moneySetting('KYC_ENHANCED_PER_TX', currency, { ZMW: 200_000, ZAR: 150_000 }), daily: moneySetting('KYC_ENHANCED_DAILY', currency, { ZMW: 500_000, ZAR: 400_000 }) },
 }[level])
+
+/** The customer's accounts in one currency (any status): outflow totals and patterns are counted per currency. */
+async function accountIdsIn(payload: Payload, req: Partial<PayloadRequest> | undefined, ownerId: number | string, currency: Currency) {
+  const res = await payload.find({ collection: 'accounts', req: req as PayloadRequest, depth: 0, limit: 50, pagination: false, overrideAccess: true, select: { currency: true }, where: { owner: { equals: ownerId } } })
+  return res.docs.filter(a => currencyOf(a.currency) === currency).map(a => a.id)
+}
 
 /** Postings that take money out of the customer's hands (moving money between their own accounts is not an outflow). */
 const outflowTypes = ['transfer-out', 'withdrawal', 'payment', 'card-purchase'] as const
@@ -30,13 +41,15 @@ const outflowTypes = ['transfer-out', 'withdrawal', 'payment', 'card-purchase'] 
  * for outflows started today and not yet expired (card authorisations, withdrawal requests, bill payments, Cash Send). A held amount that is later
  * posted is counted once: the hold closes when it is captured.
  */
-export async function outflowToday(payload: Payload, req: Partial<PayloadRequest> | undefined, ownerId: number | string, excludeHoldId?: number | string) {
+export async function outflowToday(payload: Payload, req: Partial<PayloadRequest> | undefined, ownerId: number | string, excludeHoldId?: number | string, currency: Currency = 'ZMW') {
   const since = startOfLusakaDay()
   let total = 0
+  const ids = await accountIdsIn(payload, req, ownerId, currency)
+  if (!ids.length) return 0
   for (const [collection, where] of [
-    ['transactions', { and: [{ owner: { equals: ownerId } }, { direction: { equals: 'debit' } }, { type: { in: [...outflowTypes] } }, { createdAt: { greater_than_equal: since } }] }],
+    ['transactions', { and: [{ owner: { equals: ownerId } }, { account: { in: ids } }, { direction: { equals: 'debit' } }, { type: { in: [...outflowTypes] } }, { createdAt: { greater_than_equal: since } }] }],
     // An expired hold reserves nothing (it can no longer be spent or captured), so it no longer counts as outflow.
-    ['holds', { and: [{ owner: { equals: ownerId } }, { status: { equals: 'active' } }, { createdAt: { greater_than_equal: since } }, { expiresAt: { greater_than: new Date().toISOString() } }, ...(excludeHoldId !== undefined ? [{ id: { not_equals: excludeHoldId } }] : [])] }],
+    ['holds', { and: [{ owner: { equals: ownerId } }, { account: { in: ids } }, { status: { equals: 'active' } }, { createdAt: { greater_than_equal: since } }, { expiresAt: { greater_than: new Date().toISOString() } }, ...(excludeHoldId !== undefined ? [{ id: { not_equals: excludeHoldId } }] : [])] }],
   ] as const) {
     for (let page = 1; ; page++) {
       const res = await payload.find({ collection, req: req as PayloadRequest, depth: 0, limit: 200, page, sort: 'id', overrideAccess: true, select: { amount: true }, where: where as never })
@@ -53,7 +66,7 @@ export type OutflowRefusal = { code: 'kyc_per_transaction' | 'kyc_daily' | 'comp
  * Whether the customer may move this amount out now. Returns the reason it may not, or null. Call inside the ledger
  * transaction that moves or reserves the money, so two outflows cannot both pass the daily check on the same headroom.
  */
-export async function outflowRefusal(payload: Payload, req: Partial<PayloadRequest> | undefined, ownerId: number | string, amount: number, excludeHoldId?: number | string): Promise<OutflowRefusal | null> {
+export async function outflowRefusal(payload: Payload, req: Partial<PayloadRequest> | undefined, ownerId: number | string, amount: number, excludeHoldId?: number | string, currency: Currency = 'ZMW'): Promise<OutflowRefusal | null> {
   const user = await payload.findByID({ collection: 'users', id: ownerId, req: req as PayloadRequest, depth: 0, overrideAccess: true })
   // An open match blocks outflows, and so does a confirmed one (until compliance freezes the accounts, the block stays).
   // The customer is also screened live against the active list here, so a screening that failed part-way (a name
@@ -70,15 +83,15 @@ export async function outflowRefusal(payload: Payload, req: Partial<PayloadReque
   const again = await payload.count({ collection: 'screening-hits', req: req as PayloadRequest, overrideAccess: true, where: { and: [{ user: { equals: ownerId } }, { status: { in: ['open', 'confirmed'] } }] } })
   if (again.totalDocs > 0) return { code: 'compliance_review', message: 'Payments out of your account are on hold while we complete a routine compliance check. Please contact us.' }
   const level = (kycLevels as readonly string[]).includes(String(user.kycLevel)) ? user.kycLevel as KycLevel : 'basic'
-  const limit = kycLimits(level)
-  if (amount > limit.perTransaction) return { code: 'kyc_per_transaction', message: `This is more than your verification level allows in one payment (K${(limit.perTransaction / 100).toLocaleString('en-ZM')}). Contact us to upgrade your verification.` }
-  if (await outflowToday(payload, req, ownerId, excludeHoldId) + amount > limit.daily) return { code: 'kyc_daily', message: `This would take you over your daily limit for your verification level (K${(limit.daily / 100).toLocaleString('en-ZM')}). Contact us to upgrade your verification.` }
+  const limit = kycLimits(level, currency)
+  if (amount > limit.perTransaction) return { code: 'kyc_per_transaction', message: `This is more than your verification level allows in one payment (${formatAmount(limit.perTransaction, currency)}). Contact us to upgrade your verification.` }
+  if (await outflowToday(payload, req, ownerId, excludeHoldId, currency) + amount > limit.daily) return { code: 'kyc_daily', message: `This would take you over your daily limit for your verification level (${formatAmount(limit.daily, currency)}). Contact us to upgrade your verification.` }
   return null
 }
 
 /** Refuse (403) an outflow the customer's KYC level or an open compliance check does not allow. */
-export async function requireOutflowAllowed(payload: Payload, req: Partial<PayloadRequest> | undefined, ownerId: number | string, amount: number, excludeHoldId?: number | string) {
-  const refusal = await outflowRefusal(payload, req, ownerId, amount, excludeHoldId)
+export async function requireOutflowAllowed(payload: Payload, req: Partial<PayloadRequest> | undefined, ownerId: number | string, amount: number, excludeHoldId?: number | string, currency: Currency = 'ZMW') {
+  const refusal = await outflowRefusal(payload, req, ownerId, amount, excludeHoldId, currency)
   if (refusal) throw new APIError(refusal.message, 403)
 }
 
@@ -88,13 +101,15 @@ export async function requireOutflowAllowed(payload: Payload, req: Partial<Paylo
  * Several outflows today, each at least 80% of the large-amount threshold but below it, look like splitting a large
  * payment to stay under monitoring. Returns true when this outflow makes the third such one today.
  */
-export async function looksLikeStructuring(payload: Payload, req: Partial<PayloadRequest> | undefined, ownerId: number | string, amount: number, largeAmount: number, excludeHoldId?: number | string) {
+export async function looksLikeStructuring(payload: Payload, req: Partial<PayloadRequest> | undefined, ownerId: number | string, amount: number, largeAmount: number, excludeHoldId?: number | string, currency: Currency = 'ZMW') {
   const low = Math.ceil(largeAmount * 0.8)
   if (amount < low || amount >= largeAmount) return false
+  const ids = await accountIdsIn(payload, req, ownerId, currency)
+  if (!ids.length) return false
   const res = await payload.count({ collection: 'transactions', req: req as PayloadRequest, overrideAccess: true,
-    where: { and: [{ owner: { equals: ownerId } }, { direction: { equals: 'debit' } }, { type: { in: [...outflowTypes] } }, { amount: { greater_than_equal: low } }, { amount: { less_than: largeAmount } }, { createdAt: { greater_than_equal: startOfLusakaDay() } }] } })
+    where: { and: [{ owner: { equals: ownerId } }, { account: { in: ids } }, { direction: { equals: 'debit' } }, { type: { in: [...outflowTypes] } }, { amount: { greater_than_equal: low } }, { amount: { less_than: largeAmount } }, { createdAt: { greater_than_equal: startOfLusakaDay() } }] } })
   const held = await payload.count({ collection: 'holds', req: req as PayloadRequest, overrideAccess: true,
-    where: { and: [{ owner: { equals: ownerId } }, { status: { equals: 'active' } }, { amount: { greater_than_equal: low } }, { amount: { less_than: largeAmount } }, { createdAt: { greater_than_equal: startOfLusakaDay() } }, ...(excludeHoldId !== undefined ? [{ id: { not_equals: excludeHoldId } }] : [])] } })
+    where: { and: [{ owner: { equals: ownerId } }, { account: { in: ids } }, { status: { equals: 'active' } }, { amount: { greater_than_equal: low } }, { amount: { less_than: largeAmount } }, { createdAt: { greater_than_equal: startOfLusakaDay() } }, ...(excludeHoldId !== undefined ? [{ id: { not_equals: excludeHoldId } }] : [])] } })
   return res.totalDocs + held.totalDocs + 1 >= 3
 }
 

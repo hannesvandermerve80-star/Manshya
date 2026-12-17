@@ -189,6 +189,7 @@ export interface Config {
     beneficiaries: Beneficiary;
     'gl-accounts': GlAccount;
     'journal-entries': JournalEntry;
+    'fx-rates': FxRate;
     leaders: Leader;
     vacancies: Vacancy;
     'job-applications': JobApplication;
@@ -241,6 +242,7 @@ export interface Config {
     beneficiaries: BeneficiariesSelect<false> | BeneficiariesSelect<true>;
     'gl-accounts': GlAccountsSelect<false> | GlAccountsSelect<true>;
     'journal-entries': JournalEntriesSelect<false> | JournalEntriesSelect<true>;
+    'fx-rates': FxRatesSelect<false> | FxRatesSelect<true>;
     leaders: LeadersSelect<false> | LeadersSelect<true>;
     vacancies: VacanciesSelect<false> | VacanciesSelect<true>;
     'job-applications': JobApplicationsSelect<false> | JobApplicationsSelect<true>;
@@ -361,13 +363,16 @@ export interface Account {
    */
   savingsTarget?: number | null;
   targetDate?: string | null;
-  currency?: string | null;
+  /**
+   * Set when the account is opened and never changed.
+   */
+  currency?: ('ZMW' | 'ZAR') | null;
   /**
    * Approving the application sets this to approved. The first confirmed deposit makes it active.
    */
   status?: ('pending-approval' | 'approved' | 'active' | 'frozen' | 'closed' | 'declined') | null;
   /**
-   * In ngwee (100 ngwee = K1). Changed only by ledger postings.
+   * In minor units of the account currency (ngwee or cents). Changed only by ledger postings.
    */
   balance?: number | null;
   balanceDisplay?: string | null;
@@ -408,6 +413,10 @@ export interface Account {
  */
 export interface User {
   id: number;
+  /**
+   * The country whose rules apply to this customer (KYC, limits, reporting, which currencies they may hold). Set at onboarding.
+   */
+  jurisdiction?: ('ZM' | 'ZA') | null;
   /**
    * Verification level: sets the customer's per-payment and daily outflow limits. Changed by compliance on the staff queue.
    */
@@ -499,7 +508,9 @@ export interface Admin {
   /**
    * Controls what this employee can do. Only a super admin can change it. Accounts created before roles existed keep full access.
    */
-  role?: ('super-admin' | 'operations' | 'teller' | 'compliance' | 'support' | 'hr') | null;
+  role?:
+    | ('super-admin' | 'operations' | 'teller' | 'compliance' | 'support' | 'hr' | 'treasury' | 'finance' | 'audit')
+    | null;
   createdBy?:
     | ({
         relationTo: 'users';
@@ -645,6 +656,33 @@ export interface Transaction {
   counterpartyAccount?: string | null;
   counterpartyName?: string | null;
   relatedReference?: string | null;
+  /**
+   * Set on both legs of a transfer between currencies.
+   */
+  fx?: {
+    /**
+     * 1 unit of the sending currency = this many units of the receiving currency.
+     */
+    rate?: string | null;
+    /**
+     * The approved exchange rate used.
+     */
+    rateReference?: string | null;
+    /**
+     * Amount sent, in minor units of the sending currency (before the fee).
+     */
+    sentAmount?: number | null;
+    sentCurrency?: string | null;
+    /**
+     * Fee in minor units of the sending currency.
+     */
+    fee?: number | null;
+    /**
+     * Amount received, in minor units of the receiving currency.
+     */
+    receivedAmount?: number | null;
+    receivedCurrency?: string | null;
+  };
   groupId?: string | null;
   status?: 'posted' | null;
   createdBy?:
@@ -2024,20 +2062,87 @@ export interface JournalEntry {
   source: string;
   narrative?: string | null;
   transaction?: (number | null) | Transaction;
+  /**
+   * Every line of a journal is in this currency (minor units: ngwee or cents).
+   */
+  currency: 'ZMW' | 'ZAR';
   lines: {
     account: number | GlAccount;
     code: string;
     /**
-     * Ngwee
+     * Minor units of the journal currency
      */
     debit?: number | null;
     /**
-     * Ngwee
+     * Minor units of the journal currency
      */
     credit?: number | null;
     customerAccount?: (number | null) | Account;
     id?: string | null;
   }[];
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * Rates used to convert money between rand and kwacha accounts. A second treasury officer must approve each rate.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "fx-rates".
+ */
+export interface FxRate {
+  id: number;
+  reference?: string | null;
+  /**
+   * Customers send this currency.
+   */
+  from: 'ZAR' | 'ZMW';
+  /**
+   * Recipients get this currency.
+   */
+  to: 'ZAR' | 'ZMW';
+  /**
+   * 1 unit of "from" = this many units of "to". Up to 8 decimals.
+   */
+  rate: string;
+  /**
+   * 100 basis points = 1% of the amount sent, charged in the sending currency on top.
+   */
+  feeBps: number;
+  /**
+   * In the sending currency (for example 10.00).
+   */
+  feeMinimumMajor?: number | null;
+  /**
+   * Minimum fee in minor units (cents or ngwee).
+   */
+  feeMinimum?: number | null;
+  /**
+   * Where the rate comes from, for example the dealing bank and the time quoted.
+   */
+  source: string;
+  status?: ('proposed' | 'approved' | 'rejected') | null;
+  decisionNote?: string | null;
+  proposedBy?: (number | null) | Admin;
+  decidedBy?: (number | null) | Admin;
+  decidedAt?: string | null;
   createdBy?:
     | ({
         relationTo: 'users';
@@ -2897,6 +3002,10 @@ export interface PayloadLockedDocument {
         value: number | JournalEntry;
       } | null)
     | ({
+        relationTo: 'fx-rates';
+        value: number | FxRate;
+      } | null)
+    | ({
         relationTo: 'leaders';
         value: number | Leader;
       } | null)
@@ -3081,6 +3190,17 @@ export interface TransactionsSelect<T extends boolean = true> {
   counterpartyAccount?: T;
   counterpartyName?: T;
   relatedReference?: T;
+  fx?:
+    | T
+    | {
+        rate?: T;
+        rateReference?: T;
+        sentAmount?: T;
+        sentCurrency?: T;
+        fee?: T;
+        receivedAmount?: T;
+        receivedCurrency?: T;
+      };
   groupId?: T;
   status?: T;
   createdBy?: T;
@@ -3603,6 +3723,7 @@ export interface AtmCashEventsSelect<T extends boolean = true> {
  * via the `definition` "users_select".
  */
 export interface UsersSelect<T extends boolean = true> {
+  jurisdiction?: T;
   kycLevel?: T;
   kycReviewedBy?: T;
   kycReviewedAt?: T;
@@ -3794,6 +3915,7 @@ export interface JournalEntriesSelect<T extends boolean = true> {
   source?: T;
   narrative?: T;
   transaction?: T;
+  currency?: T;
   lines?:
     | T
     | {
@@ -3804,6 +3926,29 @@ export interface JournalEntriesSelect<T extends boolean = true> {
         customerAccount?: T;
         id?: T;
       };
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "fx-rates_select".
+ */
+export interface FxRatesSelect<T extends boolean = true> {
+  reference?: T;
+  from?: T;
+  to?: T;
+  rate?: T;
+  feeBps?: T;
+  feeMinimumMajor?: T;
+  feeMinimum?: T;
+  source?: T;
+  status?: T;
+  decisionNote?: T;
+  proposedBy?: T;
+  decidedBy?: T;
+  decidedAt?: T;
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;
@@ -4324,6 +4469,7 @@ export interface CollectionQueryWidget {
       | 'beneficiaries'
       | 'gl-accounts'
       | 'journal-entries'
+      | 'fx-rates'
       | 'leaders'
       | 'vacancies'
       | 'job-applications'
@@ -4388,6 +4534,7 @@ export interface ActivityWidget {
           | 'beneficiaries'
           | 'gl-accounts'
           | 'journal-entries'
+          | 'fx-rates'
           | 'leaders'
           | 'vacancies'
           | 'job-applications'

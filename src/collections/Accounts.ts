@@ -1,3 +1,4 @@
+import { allowedCurrencies, CURRENCY_INFO, currencyOf, isCurrency, JURISDICTION_INFO, jurisdictionOf } from '../lib/currency'
 import { APIError, type CollectionConfig } from 'payload'
 import type { FieldAccess } from 'payload'
 import { hasRole, hasRoleField, noField, ownerOrStaff } from './banking-access'
@@ -23,13 +24,20 @@ export const Accounts: CollectionConfig = {
   hooks: {
     beforeChange: [async ({ data, originalDoc, req, operation }) => {
       if (operation === 'create') {
-        // A customer can hold at most three accounts: one Everyday, one Savings plan and one Business account.
+        // One currency per account, for life, from the currencies the customer's country allows. Per currency a
+        // customer can hold at most three accounts: one Everyday, one Savings plan and one Business account.
         const owner = typeof data.owner === 'object' ? (data.owner as { id: number }).id : data.owner
+        if (data.currency !== undefined && !isCurrency(data.currency)) throw new APIError('Choose rand (ZAR) or kwacha (ZMW).', 400)
+        const currency = currencyOf(data.currency)
+        data.currency = currency
         if (owner) {
-          const held = await req.payload.find({ collection: 'accounts', req, overrideAccess: true, depth: 0, limit: 10, pagination: false, where: { and: [{ owner: { equals: owner } }, { status: { not_in: ['closed', 'declined'] } }] } })
+          const user = await req.payload.findByID({ collection: 'users', id: owner, req, overrideAccess: true, depth: 0, select: { jurisdiction: true } })
+          if (!allowedCurrencies(jurisdictionOf(user.jurisdiction)).includes(currency)) throw new APIError(`${CURRENCY_INFO[currency].name} accounts are not available to customers in ${JURISDICTION_INFO[jurisdictionOf(user.jurisdiction)].country}.`, 409)
+          const held = (await req.payload.find({ collection: 'accounts', req, overrideAccess: true, depth: 0, limit: 20, pagination: false, where: { and: [{ owner: { equals: owner } }, { status: { not_in: ['closed', 'declined'] } }] } })).docs.filter(a => currencyOf(a.currency) === currency)
           const type = (data.type as string) ?? 'Everyday'
-          if (held.docs.some(a => a.type === type)) throw new APIError(`You already have ${type === 'Savings' ? 'a Savings plan' : `an ${type} account`}. Each customer can have one of each type.`, 409)
-          if (held.totalDocs >= MAX_ACCOUNTS) throw new APIError('You already have three accounts: Everyday, Savings plan and Business. That is the most we offer.', 409)
+          const inCurrency = currency === 'ZMW' ? '' : ` in ${currency}`
+          if (held.some(a => a.type === type)) throw new APIError(`You already have ${type === 'Savings' ? 'a Savings plan' : `an ${type} account`}${inCurrency}. Each customer can have one of each type per currency.`, 409)
+          if (held.length >= MAX_ACCOUNTS) throw new APIError(`You already have three accounts${inCurrency}: Everyday, Savings plan and Business. That is the most we offer.`, 409)
         }
         return data
       }
@@ -66,9 +74,9 @@ export const Accounts: CollectionConfig = {
     { name: 'lockedUntil', type: 'date', access: { create: noField, update: noField }, admin: { readOnly: true, description: 'Set by the customer (fixed deposit). Money cannot leave this account before this date. It can be extended but never shortened.' } },
     { name: 'savingsTarget', type: 'number', min: 0, access: { create: noField }, admin: { description: 'Ngwee. Optional savings goal.' } },
     { name: 'targetDate', type: 'date', access: { create: noField } },
-    { name: 'currency', type: 'text', defaultValue: 'ZMW', access: { create: noField, update: noField }, admin: { readOnly: true } },
+    { name: 'currency', type: 'select', defaultValue: 'ZMW', index: true, options: [{ label: 'Zambian kwacha (ZMW)', value: 'ZMW' }, { label: 'South African rand (ZAR)', value: 'ZAR' }], access: { create: noField, update: noField }, admin: { readOnly: true, position: 'sidebar', description: 'Set when the account is opened and never changed.' } },
     { name: 'status', type: 'select', defaultValue: 'pending-approval', options: [...accountStatuses], index: true, admin: { position: 'sidebar', description: 'Approving the application sets this to approved. The first confirmed deposit makes it active.' } },
-    { name: 'balance', type: 'number', defaultValue: 0, access: { create: noField, update: noField }, admin: { readOnly: true, description: 'In ngwee (100 ngwee = K1). Changed only by ledger postings.' } },
+    { name: 'balance', type: 'number', defaultValue: 0, access: { create: noField, update: noField }, admin: { readOnly: true, description: 'In minor units of the account currency (ngwee or cents). Changed only by ledger postings.' } },
     { name: 'balanceDisplay', type: 'text', virtual: true, access: { create: noField, update: noField }, admin: { readOnly: true }, hooks: { afterRead: [({ siblingData }) => formatMoney(Number(siblingData?.balance ?? 0))] } },
     { name: 'commitmentAcceptedAt', type: 'date', access: { create: noField, update: noField }, admin: { readOnly: true, description: 'When the customer accepted that the founding commitment fee is non-refundable and that they cannot transact before we are licensed.' } },
     { name: 'commitmentTermsVersion', type: 'text', access: { create: noField, update: noField }, admin: { readOnly: true } },

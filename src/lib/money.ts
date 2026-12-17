@@ -1,6 +1,8 @@
 /** Money is stored as whole ngwee (1 kwacha = 100 ngwee) so balances never suffer floating point drift. */
+import { formatAmount } from './currency'
 export const CURRENCY = 'ZMW'
-export const formatMoney = (minor: number) => `K ${(minor / 100).toLocaleString('en-ZM', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+/** An amount in minor units with its currency symbol. Kwacha unless a currency is given. */
+export const formatMoney = (minor: number, currency?: unknown) => formatAmount(minor, currency)
 
 /** Parse a kwacha amount typed by a person ("1,250.50") into ngwee. Returns null if invalid. */
 export function parseKwacha(input: unknown): number | null {

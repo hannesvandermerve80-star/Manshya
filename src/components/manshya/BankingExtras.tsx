@@ -4,7 +4,7 @@ import { formatMoney } from '@/lib/money'
 import { CardSecure } from './CardSecure'
 import { AmountField, amountProblem, api, ApiError, Banner, card, Field, PasswordField, primary, secondary, SelectField, when, Row } from './banking-ui'
 
-export type AccountLite = { accountNumber: string; type: string; nickname: string | null; status: string; balance: number; held?: number; savingsTarget: number | null; targetDate: string | null; lockedUntil?: string | null }
+export type AccountLite = { accountNumber: string; type: string; nickname: string | null; status: string; balance: number; held?: number; currency?: string; savingsTarget: number | null; targetDate: string | null; lockedUntil?: string | null }
 export type Beneficiary = { id: number; name: string; kind: 'manshya' | 'bank-account' | 'mobile-money'; accountNumber: string | null; holderName: string | null; details: string | null }
 const msg = (e: unknown) => e instanceof Error ? e.message : 'Something went wrong. Please try again.'
 const errs = (e: unknown) => e instanceof ApiError ? e.errors : {}

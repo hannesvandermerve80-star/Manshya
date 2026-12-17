@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseKwacha, luhnCheckDigit, isValidAccountNumber, formatMoney, maskName } from '../src/lib/money.ts'
+import './helpers/ts-resolve.mjs'
+const { parseKwacha, luhnCheckDigit, isValidAccountNumber, formatMoney, maskName } = await import('../src/lib/money.ts')
 
 test('parseKwacha converts to whole ngwee and rejects bad input', () => {
   assert.equal(parseKwacha('250.50'), 25050)

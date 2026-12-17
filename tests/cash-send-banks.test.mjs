@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import './helpers/ts-resolve.mjs'
 import { banks, banksIn, checkBankDetails, countries } from '../src/lib/banks.ts'
 import { isCashCodeFormat, newCashCode, withdrawalPinProblem, cashSendHours } from '../src/lib/cash-code.ts'
 

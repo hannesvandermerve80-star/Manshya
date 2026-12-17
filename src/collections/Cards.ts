@@ -1,3 +1,4 @@
+import { currencyOf } from '../lib/currency'
 import { APIError, type CollectionConfig } from 'payload'
 import { sql } from '@payloadcms/db-sqlite'
 import { getCardProcessor, type CardNetwork } from '../lib/card-processor'
@@ -13,6 +14,12 @@ export const Cards: CollectionConfig = {
   access: { create: () => false, read: ownerOrStaff, update: hasRole('operations'), delete: () => false },
   hooks: {
     beforeChange: [async ({ data, operation, originalDoc, req }) => {
+      // Cards are kwacha only in this release: a card is never linked to a rand account.
+      if (operation === 'create' && data.account !== undefined && data.account !== null) {
+        const accountId = typeof data.account === 'object' ? (data.account as { id: number }).id : data.account
+        const account = await req.payload.findByID({ collection: 'accounts', id: accountId, req, depth: 0, overrideAccess: true, select: { currency: true } })
+        if (currencyOf(account.currency) !== 'ZMW') throw new APIError('Debit cards are available for kwacha accounts only.', 409)
+      }
       // Every check that can reject this save runs before the token is claimed, so a rejected save leaves no token behind.
       if (data.last4 !== undefined && data.last4 !== null && data.last4 !== '' && !/^\d{4}$/.test(String(data.last4))) throw new APIError('Enter the last 4 digits of the card.', 400)
       if (data.expiry !== undefined && data.expiry !== null && data.expiry !== '' && !/^(0[1-9]|1[0-2])\/\d{2}$/.test(String(data.expiry))) throw new APIError('Enter the expiry as MM/YY.', 400)

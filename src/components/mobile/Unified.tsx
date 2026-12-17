@@ -6,7 +6,7 @@ import { PayQr } from '../manshya/ScanPay'
 import Image from 'next/image'
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import { formatMoney } from '@/lib/money'
-import { api, Banner, Field, PasswordField, primary, secondary } from '../manshya/banking-ui'
+import { api, Banner, Field, PasswordField, primary, secondary, SelectField } from '../manshya/banking-ui'
 import { accountName, accountTypeName, Locked, noFilters, Statements, Transactions, type Account, type Data, type Filters } from '../manshya/AccountDashboard'
 import { Cards, ForgotPassword, Loans, Notifications, Savings, Scheduled, Settings } from '../manshya/BankingExtras'
 import CashSend from '../manshya/CashSend'
@@ -155,7 +155,7 @@ export function Signed({ userId, name, lockable, onLockChanged, onSignOut }: { u
     const items: [string, string, IconName][] = [['pay', 'Pay a beneficiary', 'send'], ['own', 'Between your accounts', 'transact'], ['beneficiaries', 'Beneficiaries', 'users'], ['scheduled', 'Scheduled payments', 'calendar']]
     const available = account.balance - (account.held ?? 0)
     body = <div className="page">{sub ? <><Back label="Transfers" onClick={() => setSub(null)} /><div className="one-form">{
-      sub === 'pay' ? (savings ? <Banner>Savings can only go to your own accounts.</Banner> : gate(<><PayBeneficiary accountNumber={account.accountNumber} available={available} onDone={refresh} onAddBeneficiary={() => setSub('beneficiaries')} onProof={setProof} />{proof && <ProofOfPayment reference={proof} onClose={() => setProof(null)} />}</>))
+      sub === 'pay' ? (savings ? <Banner>Savings can only go to your own accounts.</Banner> : gate(<><PayBeneficiary accountNumber={account.accountNumber} currency={account.currency} available={available} onDone={refresh} onAddBeneficiary={() => setSub('beneficiaries')} onProof={setProof} />{proof && <ProofOfPayment reference={proof} onClose={() => setProof(null)} />}</>))
       : sub === 'own' ? gate(<OwnTransfer accounts={data.accounts} from={account as Account} onDone={refresh} />)
       : sub === 'beneficiaries' ? <BeneficiaryManager />
       : everyday(<Scheduled account={account} ownAccounts={data.accounts} />)}</div></>
@@ -167,7 +167,9 @@ export function Signed({ userId, name, lockable, onLockChanged, onSignOut }: { u
     const subPage = (n: ReactNode) => <div className="page"><Back label="Accounts" onClick={() => setSub(null)} /><Switcher /><div className="one-form">{n}</div></div>
     const statusText = (st: string) => st === 'active' ? 'Active' : st === 'approved' ? 'Approved' : st === 'pending-approval' ? 'Pending approval' : st.charAt(0).toUpperCase() + st.slice(1)
     const flow = data.cashflow ?? [], maxFlow = Math.max(1, ...flow.flatMap(f => [f.income, f.spending]))
-    const held = data.accounts.filter(x => !['closed', 'declined'].includes(x.status)), has = (t: string) => held.some(x => x.type === t)
+    // Per currency a customer may hold one of each type; with more than one currency allowed, the server decides what is still open.
+    const currencies = data.allowedCurrencies?.length ? data.allowedCurrencies : ['ZMW']
+    const held = data.accounts.filter(x => !['closed', 'declined'].includes(x.status)), has = (t: string) => currencies.length === 1 && held.some(x => x.type === t)
     const canOpen = held.some(x => ['approved', 'active'].includes(x.status))
     const openers: { type: 'Everyday' | 'Savings' | 'Business'; title: string }[] = [{ type: 'Everyday', title: 'Everyday account' }, { type: 'Savings', title: 'Savings plan' }, { type: 'Business', title: 'Business account' }]
     const missing = openers.filter(o => !has(o.type))
@@ -181,11 +183,11 @@ export function Signed({ userId, name, lockable, onLockChanged, onSignOut }: { u
     else if (sub === 'commitment' && cm && commitShown) body = <div className="page"><Back label="Accounts" onClick={() => setSub(null)} />
       <div className="content-card one-balance commit-balance"><small>COMMITMENT ACCOUNT · ZMW</small><strong>{cm.paidAt ? money(cm.feeNgwee) : 'Not paid yet'}</strong><span>{cm.paidAt ? 'Received' : `Fee ${money(cm.feeNgwee)}`} · ••••{account.accountNumber.slice(-4)}</span></div>
       <CommitmentPanel c={cm} accountNumber={account.accountNumber} onDone={refresh} /></div>
-    else if (sub?.startsWith('open-')) body = <div className="page"><Back label="Accounts" onClick={() => setSub(null)} /><OpenAccountForm type={sub === 'open-Business' ? 'Business' : 'Everyday'} customerId={userId} onDone={refresh} /></div>
+    else if (sub?.startsWith('open-')) body = <div className="page"><Back label="Accounts" onClick={() => setSub(null)} /><OpenAccountForm type={sub === 'open-Business' ? 'Business' : 'Everyday'} customerId={userId} currencies={data.allowedCurrencies ?? ['ZMW']} onDone={refresh} /></div>
     else if (!picked) body = <div className="page"><PageHead title="Your accounts" />
       <div className="account-list">{commitShown && cm && <button className="commit-row" onClick={() => { setSub('commitment'); window.scrollTo({ top: 0 }) }}><span className="account-icon"><Icon name="security" /></span><span className="account-meta"><strong>Commitment account</strong><small>{cm.paidAt ? `${money(cm.feeNgwee)} founding fee · non-refundable` : 'Founding fee · non-refundable'}</small></span><em className={`account-status ${cmState}`}>{cmLabel}</em><Icon name="arrow" /></button>}{data.accounts.map(x => <button key={x.accountNumber} onClick={() => { choose(x.accountNumber); setSub(x.accountNumber); window.scrollTo({ top: 0 }) }}>
         <span className="account-icon"><Icon name={x.type === 'Savings' ? 'save' : 'accounts'} /></span>
-        <span className="account-meta"><strong>{accountTypeName(x)}</strong><small>{x.accountNumber}</small></span>
+        <span className="account-meta"><strong>{accountTypeName(x)}</strong><small>{x.accountNumber}{x.currency && x.currency !== 'ZMW' ? ` · ${x.currency}` : ''}</small></span>
         <em className={`account-status ${x.status}`}>{statusText(x.status)}</em><Icon name="arrow" /></button>)}</div>
       <Tiles items={accountActions} onPick={setSub} />
       <section className="content-card open-card"><div className="section-head"><div><span>{held.length} OF 3 ACCOUNTS</span><h2>Open another account</h2></div></div>
@@ -197,8 +199,8 @@ export function Signed({ userId, name, lockable, onLockChanged, onSignOut }: { u
     </div>
     else if (account.accountNumber !== picked.accountNumber) body = <div className="page"><Back label="Accounts" onClick={() => setSub(null)} /><div role="status" className="content-card">Loading account…</div></div>
     else body = <div className="page"><Back label="Accounts" onClick={() => setSub(null)} />
-      <div className="content-card one-balance"><small>{accountTypeName(account).toUpperCase()} · ZMW · AVAILABLE</small><strong>{money(account.balance - (account.held ?? 0))}</strong>{(account.held ?? 0) > 0 && <span>{money(account.held ?? 0)} reserved for pending payments · Balance {money(account.balance)}</span>}<span>Account <b>{account.accountNumber}</b> · {statusText(account.status)}</span>
-        <div className="one-balance-actions"><button className="app-button primary" onClick={() => go('transfers', 'pay')}><Icon name="send" size={16} /> Pay someone</button><button className="app-button secondary" onClick={() => go('accounts', 'cash-send')}><Icon name="cash" size={16} /> Cash Send</button><button className="app-button secondary" onClick={() => go('accounts', 'receive')}><Icon name="receive" size={16} /> Receive</button></div></div>
+      <div className="content-card one-balance"><small>{accountTypeName(account).toUpperCase()} · {account.currency || 'ZMW'} · AVAILABLE</small><strong>{formatMoney(account.balance - (account.held ?? 0), account.currency)}</strong>{(account.held ?? 0) > 0 && <span>{formatMoney(account.held ?? 0, account.currency)} reserved for pending payments · Balance {formatMoney(account.balance, account.currency)}</span>}<span>Account <b>{account.accountNumber}</b> · {statusText(account.status)}</span>
+        <div className="one-balance-actions"><button className="app-button primary" onClick={() => go('transfers', 'pay')}><Icon name="send" size={16} /> Pay someone</button>{(account.currency ?? 'ZMW') === 'ZMW' && <button className="app-button secondary" onClick={() => go('accounts', 'cash-send')}><Icon name="cash" size={16} /> Cash Send</button>}<button className="app-button secondary" onClick={() => go('accounts', 'receive')}><Icon name="receive" size={16} /> Receive</button></div></div>
       <section className="content-card"><div className="section-head"><div><span>DOCUMENTS</span><h2>Get a document</h2></div></div>
         <div className="one-doc-buttons"><button className={`app-button ${doc === 'statement' ? 'primary' : 'secondary'}`} aria-pressed={doc === 'statement'} onClick={() => { setProof(null); setDoc(doc === 'statement' ? null : 'statement') }}>Bank statement</button><button className={`app-button ${doc === 'letter' ? 'primary' : 'secondary'}`} aria-pressed={doc === 'letter'} onClick={() => { setProof(null); setDoc(doc === 'letter' ? null : 'letter') }}>Proof of account</button></div></section>
       <div className="one-form">{doc === 'statement' && <Statements account={account as Account} />}{doc === 'letter' && <ConfirmationLetter />}{proof && <ProofOfPayment reference={proof} onClose={() => setProof(null)} />}
@@ -266,7 +268,8 @@ function Footer({ installEvent, onSignOut }: { installEvent: { prompt: () => Pro
  * A Business account also needs the business name and registration number, and can list the company's other
  * directors (the customer is the first director).
  */
-function OpenAccountForm({ type, customerId, onDone }: { type: 'Everyday' | 'Business'; customerId: number | string; onDone: () => Promise<void> }) {
+function OpenAccountForm({ type, customerId, currencies, onDone }: { type: 'Everyday' | 'Business'; customerId: number | string; currencies: string[]; onDone: () => Promise<void> }) {
+  const [currency, setCurrency] = useState(currencies[0] ?? 'ZMW')
   const [businessName, setBusinessName] = useState(''), [registrationNumber, setRegistrationNumber] = useState(''), [password, setPassword] = useState('')
   const [directors, setDirectors] = useState<Director[]>([])
   const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [fe, setFe] = useState<Record<string, string>>({}), [done, setDone] = useState('')
@@ -277,7 +280,7 @@ function OpenAccountForm({ type, customerId, onDone }: { type: 'Everyday' | 'Bus
     if (type === 'Business') { const { errors } = checkDirectors(directors); if (Object.keys(errors).length) { setFe(errors); return } }
     setBusy(true); setFe({})
     try {
-      const r = await api<{ message: string; directors?: number }>('account-open', { type, businessName, registrationNumber, password, customerId, ...(type === 'Business' ? { directors } : {}) })
+      const r = await api<{ message: string; directors?: number }>('account-open', { type, currency, businessName, registrationNumber, password, customerId, ...(type === 'Business' ? { directors } : {}) })
       // Only a server that saved every director may confirm the request; otherwise staff must be told.
       if (type === 'Business' && directors.length && r.directors !== directors.length) { setPassword(''); await onDone(); setErr('Your account was requested, but the other directors were not saved. Call +260 955 548 500 so we can add them.'); return }
       setDone(r.message); setPassword(''); await onDone()
@@ -288,6 +291,7 @@ function OpenAccountForm({ type, customerId, onDone }: { type: 'Everyday' | 'Bus
   return <form onSubmit={submit} noValidate className="content-card one-form-stack">
     <h2>{type === 'Business' ? 'Open a Business account' : 'Open an Everyday account'}</h2>
     {err && <Banner tone="error">{err}</Banner>}
+    {currencies.length > 1 && <SelectField id="oa-currency" label="Currency" value={currency} onChange={setCurrency} error={fe.currency}>{currencies.map(c => <option key={c} value={c}>{c === 'ZAR' ? 'South African rand (ZAR)' : 'Zambian kwacha (ZMW)'}</option>)}</SelectField>}
     {type === 'Business' && <>
       <Field id="oa-name" label="Business name" value={businessName} onChange={setBusinessName} error={fe.businessName} />
       <Field id="oa-reg" label="Registration number" value={registrationNumber} onChange={setRegistrationNumber} error={fe.registrationNumber} />

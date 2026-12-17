@@ -38,13 +38,14 @@ export const JournalEntries: CollectionConfig = {
     { access: ledgerOnly, name: 'source', type: 'text', required: true, index: true, maxLength: 40, admin: { description: 'The posting type that created this journal.' } },
     { access: ledgerOnly, name: 'narrative', type: 'text', maxLength: 200 },
     { access: ledgerOnly, name: 'transaction', type: 'relationship', relationTo: 'transactions', index: true },
+    { access: ledgerOnly, name: 'currency', type: 'select', required: true, defaultValue: 'ZMW', index: true, options: ['ZMW', 'ZAR'], admin: { description: 'Every line of a journal is in this currency (minor units: ngwee or cents).' } },
     {
       name: 'lines', type: 'array', required: true, minRows: 2,
       fields: [
         { access: ledgerOnly, name: 'account', type: 'relationship', relationTo: 'gl-accounts', required: true },
         { access: ledgerOnly, name: 'code', type: 'text', required: true, index: true, maxLength: 8 },
-        { access: ledgerOnly, name: 'debit', type: 'number', min: 0, defaultValue: 0, admin: { description: 'Ngwee' } },
-        { access: ledgerOnly, name: 'credit', type: 'number', min: 0, defaultValue: 0, admin: { description: 'Ngwee' } },
+        { access: ledgerOnly, name: 'debit', type: 'number', min: 0, defaultValue: 0, admin: { description: 'Minor units of the journal currency' } },
+        { access: ledgerOnly, name: 'credit', type: 'number', min: 0, defaultValue: 0, admin: { description: 'Minor units of the journal currency' } },
         { access: ledgerOnly, name: 'customerAccount', type: 'relationship', relationTo: 'accounts' },
       ],
     },
