@@ -2940,6 +2940,96 @@ await check('the general ledger cut-over runs once only', async () => {
       for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
     }
   })
+  await check('Multi-currency: rand and kwacha are separate books; a cross-currency transfer uses an approved rate and balances in each currency', async () => {
+    const { quote } = await import('../../src/lib/fx-rates')
+    const { trialBalance, reconcile: rec } = await import('../../src/lib/gl')
+    const comp = await import('../../src/lib/compliance')
+    const { createHeldRequest } = await import('../../src/lib/ledger')
+    // Refused deliberately (4xx) and for the stated reason.
+    const deniedWith = async (p: Promise<unknown>, reason: RegExp) => {
+      try { await p } catch (e) {
+        const err = e as { status?: number; message?: string }
+        assert.ok(typeof err.status === 'number' && err.status >= 400 && err.status < 500, `unexpected error: ${err.status} ${err.message}`)
+        assert.match(String(err.message), reason)
+        return
+      }
+      throw new Error(`was allowed, expected a refusal matching ${reason}`)
+    }
+    const savedEnv = { zm: process.env.ACCOUNT_CURRENCIES_ZM }
+    const asStaff = (a: { id: number | string }) => ({ ...a, collection: 'admins' }) as never
+    const t1 = await mkAdmin('treasury', 'fx-maker'), t2 = await mkAdmin('treasury', 'fx-checker'), ops = await mkAdmin('operations', 'fx-ops')
+    // A Zambian customer may not hold rand until it is allowed for Zambia; then they may.
+    const zm = await mkUser('fxzm')
+    const zmw = await mkAccount(zm.id as number, 973)
+    await deniedWith(payload.create({ collection: 'accounts', overrideAccess: true, data: { accountNumber: mkAccountNumber(974), owner: zm.id, status: 'approved', type: 'Savings', currency: 'ZAR' } as never }), /not available to customers in Zambia/)
+    process.env.ACCOUNT_CURRENCIES_ZM = 'ZMW,ZAR'
+    try {
+      const zar = await payload.create({ collection: 'accounts', overrideAccess: true, data: { accountNumber: mkAccountNumber(974), owner: zm.id, status: 'approved', type: 'Everyday', currency: 'ZAR' } as never })
+      assert.equal(zar.currency, 'ZAR')
+      // One account of each type per currency: a second rand Everyday is refused; the kwacha Everyday is separate.
+      await deniedWith(payload.create({ collection: 'accounts', overrideAccess: true, data: { accountNumber: mkAccountNumber(975), owner: zm.id, status: 'approved', type: 'Everyday', currency: 'ZAR' } as never }), /already have an Everyday account in ZAR/)
+      // Rand money in by bank transfer lands in the rand book; kwacha cash cannot touch a rand account.
+      await deniedWith(postDeposit(payload, undefined, { accountId: zar.id, amount: 10_000, method: 'cash', externalReference: `fx-cash-${run}` }), /kwacha accounts only/)
+      assert.equal(await balance(zar.id as number), 0, 'refused cash moved no money')
+      await postDeposit(payload, undefined, { accountId: zar.id, amount: 500_000, method: 'bank-transfer', externalReference: `fx-zar-${run}` })
+      await postDeposit(payload, undefined, { accountId: zmw.id, amount: 20_000, method: 'cash', externalReference: `fx-zmw-${run}` })
+      const dep = (await payload.find({ collection: 'journal-entries', overrideAccess: true, depth: 0, where: { 'lines.customerAccount': { equals: zar.id } } })).docs
+      assert.ok(dep.length >= 1 && dep.every(j => j.currency === 'ZAR'), 'rand deposit journal not in ZAR')
+      // Rand services that need kwacha partners are refused before anything is reserved.
+      await deniedWith(payload.create({ collection: 'cards', overrideAccess: true, data: { reference: `CARD-ZAR-${run}`.slice(0, 40), owner: zm.id, account: zar.id, status: 'requested', network: 'visa' } as never }), /kwacha accounts only/)
+      await deniedWith(payload.create({ collection: 'loan-applications', overrideAccess: true, data: { reference: `LN-ZAR-${run}`, owner: zm.id, account: zar.id, amount: 100_000, termMonths: 6, purpose: 'other', status: 'pending' } as never }), /kwacha accounts only/)
+      await deniedWith(createHeldRequest(payload, { collection: 'bill-payments', accountId: zar.id, amount: 1_000, reference: `BP-ZAR-${run}`, data: { owner: zm.id } }), /kwacha accounts only/)
+
+      // No approved rate yet: a transfer between currencies is refused and nothing moves.
+      const send = (amount: number, key: string, to = zmw.accountNumber) => postTransfer(payload, { fromAccountNumber: zar.accountNumber, toAccountNumber: to, amount, narrative: 'fx', idempotencyKey: key, ownerId: zm.id as number })
+      await deniedWith(send(100_000, `fx-none-${run}`), /not available right now/)
+      // Maker-checker: a treasury officer proposes, the same officer cannot approve, a non-treasury officer cannot either.
+      const proposed = await payload.create({ collection: 'fx-rates', overrideAccess: false, user: asStaff(t1), data: { from: 'ZAR', to: 'ZMW', rate: '1.3625', feeBps: 50, feeMinimumMajor: 10, source: `Test dealing bank ${run}` } as never })
+      assert.equal(proposed.status, 'proposed'); assert.equal(proposed.feeMinimum, 1_000)
+      await deniedWith(payload.update({ collection: 'fx-rates', id: proposed.id, overrideAccess: false, user: asStaff(t1), data: { status: 'approved' } as never }), /different treasury officer/)
+      await denied(payload.update({ collection: 'fx-rates', id: proposed.id, overrideAccess: false, user: asStaff(ops), data: { status: 'approved' } as never }))
+      await deniedWith(send(100_000, `fx-pending-${run}`), /not available right now/)
+      const approved = await payload.update({ collection: 'fx-rates', id: proposed.id, overrideAccess: false, user: asStaff(t2), data: { status: 'approved', rate: '99' } as never })
+      assert.equal(approved.status, 'approved'); assert.equal(approved.rate, '1.3625', 'the rate cannot change at approval')
+      await deniedWith(payload.update({ collection: 'fx-rates', id: proposed.id, overrideAccess: false, user: asStaff(t1), data: { status: 'rejected', decisionNote: 'changed my mind' } as never }), /already been decided/)
+      await denied(payload.delete({ collection: 'fx-rates', id: proposed.id, overrideAccess: false, user: asStaff(t2) }))
+
+      // R1,000.00 at 1.3625, fee 0.5% with a R10.00 minimum: fee R10.00 (0.5% is R5.00), debit R1,010.00, credit K1,362.50.
+      const expected = { fee: 1_000, debitAmount: 101_000, receiveAmount: 136_250 }
+      const q = quote({ from: 'ZAR', to: 'ZMW', rate: '1.3625', feeBps: 50, feeMinimum: 1_000 }, 100_000)
+      assert.deepEqual({ fee: q.fee, debitAmount: q.debitAmount, receiveAmount: q.receiveAmount }, expected)
+      const before = { zar: await balance(zar.id as number), zmw: await balance(zmw.id as number) }
+      const r = await send(100_000, `fx-ok-${run}`)
+      assert.equal(await balance(zar.id as number), before.zar - expected.debitAmount)
+      assert.equal(await balance(zmw.id as number), before.zmw + expected.receiveAmount)
+      assert.equal(r.transaction.fx?.rate, '1.3625'); assert.equal(r.transaction.fx?.receivedAmount, expected.receiveAmount); assert.equal(r.transaction.fx?.rateReference, approved.reference)
+      // Two journals, one per currency, each balanced, joined through FX position (1970); the fee is FX income in rand.
+      const legs = (await payload.find({ collection: 'journal-entries', overrideAccess: true, depth: 0, where: { groupId: { equals: r.transaction.groupId } } })).docs
+      assert.equal(legs.length, 2)
+      const zarLeg = legs.find(j => j.currency === 'ZAR')!, zmwLeg = legs.find(j => j.currency === 'ZMW')!
+      const net = (j: typeof zarLeg, code: string) => (j.lines ?? []).filter(l => l.code === code).reduce((n, l) => n + (l.debit ?? 0) - (l.credit ?? 0), 0)
+      assert.equal(net(zarLeg, '2010'), expected.debitAmount); assert.equal(net(zarLeg, '1970'), -100_000); assert.equal(net(zarLeg, '4300'), -1_000)
+      assert.equal(net(zmwLeg, '1970'), expected.receiveAmount); assert.equal(net(zmwLeg, '2010'), -expected.receiveAmount)
+      // A retried request does not move money twice.
+      const again = await send(100_000, `fx-ok-${run}`)
+      assert.equal(again.repeated, true); assert.equal(await balance(zar.id as number), before.zar - expected.debitAmount)
+      // Each book balances on its own and reconciles against customer balances in its currency.
+      for (const c of ['ZMW', 'ZAR'] as const) { const tb = await trialBalance(payload, undefined, c); assert.equal(tb.totalDebits, tb.totalCredits, `${c} trial balance`) }
+      const recon = await rec(payload)
+      const failed = recon.checks.filter(c => !c.ok && !/cut-over/.test(c.name)).map(c => c.name)
+      assert.deepEqual(failed, [], `reconciliation failed: ${failed.join('; ')}`)
+      assert.ok(recon.checks.some(c => c.name.startsWith('ZAR Everyday')))
+      // KYC outflow is counted per currency: the rand transfer does not use up kwacha headroom.
+      assert.equal(await comp.outflowToday(payload, undefined, zm.id as number, undefined, 'ZMW'), 0)
+      // An approved rate is only usable for FX_RATE_MAX_AGE_HOURS.
+      process.env.FX_RATE_MAX_AGE_HOURS = '1'
+      await payload.db.updateOne({ collection: 'fx-rates', id: proposed.id, data: { decidedAt: new Date(Date.now() - 2 * 3_600_000).toISOString() } as never })
+      await deniedWith(send(100_000, `fx-stale-${run}`), /not available right now/)
+    } finally {
+      delete process.env.FX_RATE_MAX_AGE_HOURS
+      if (savedEnv.zm === undefined) delete process.env.ACCOUNT_CURRENCIES_ZM; else process.env.ACCOUNT_CURRENCIES_ZM = savedEnv.zm
+    }
+  })
   await check('money goes to someone else only through a saved beneficiary; own accounts need none', async () => {
     const asUser = { ...sender, collection: 'users' } as never
     await assert.rejects(transferTarget(payload, asUser, { toAccountNumber: oAcc.accountNumber }), /beneficiary first/)

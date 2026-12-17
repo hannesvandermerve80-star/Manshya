@@ -1,7 +1,7 @@
 'use client'
-import { useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { AmountField, amountNgwee, amountProblem, api, ApiError, Banner, card, Field, PasswordField, primary, secondary, SelectField } from './banking-ui'
-import { formatMoney } from '@/lib/money'
+import { formatMoney, isAmountText } from '@/lib/money'
 import { banksIn, countries, countryName, type CountryCode } from '@/lib/banks'
 import { useLoad } from './BankingExtras'
 
@@ -10,7 +10,7 @@ export type SavedBeneficiary = {
   accountNumber: string | null; holderName: string | null; details: string | null
   country: CountryCode | null; bankCode: string | null; bankName: string | null; bankAccountNumber: string | null; createdAt: string
 }
-type OwnAccount = { accountNumber: string; type: string; nickname: string | null; status: string; balance: number; held?: number }
+type OwnAccount = { accountNumber: string; type: string; nickname: string | null; status: string; balance: number; held?: number; currency?: string }
 
 const kindLabel: Record<SavedBeneficiary['kind'], string> = { manshya: 'Manshya account', 'bank-account': 'Bank account', 'mobile-money': 'Mobile money' }
 const msg = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong. Please try again.')
@@ -22,7 +22,7 @@ export function beneficiaryDetail(b: SavedBeneficiary) {
   if (b.bankAccountNumber) return `${b.bankName} · ${countryName(b.country ?? '')} · ${b.bankAccountNumber}`
   return `Bank · ${b.details ?? ''}` // saved before structured bank details
 }
-const accountLabel = (a: OwnAccount) => `${a.nickname || `${a.type} account`} · ${a.accountNumber}`
+const accountLabel = (a: OwnAccount) => `${a.nickname || `${a.type} account`} · ${a.currency && a.currency !== 'ZMW' ? `${a.currency} · ` : ''}${a.accountNumber}`
 
 /* ---------- beneficiaries ---------- */
 
@@ -100,11 +100,31 @@ function BeneficiaryForm({ existing, onCancel, onSaved }: { existing: SavedBenef
   </form>
 }
 
+/* ---------- conversion between currencies ---------- */
+
+type Quote = { sameCurrency: boolean; from?: string; to?: string; rate?: string; fee?: number; debitAmount?: number; receiveAmount?: number }
+/** What the recipient gets when the two accounts are in different currencies, at the approved rate now. Nothing shows otherwise. */
+export function FxQuote({ from, to, amount }: { from: string; to: string; amount: string }) {
+  const [q, setQ] = useState<Quote | null>(null), [err, setErr] = useState('')
+  useEffect(() => {
+    setQ(null); setErr('')
+    if (!from || !to || !isAmountText(amount)) return
+    const t = setTimeout(() => { api<Quote>('fx-quote', { fromAccountNumber: from, toAccountNumber: to, amount }).then(setQ, e => setErr(msg(e))) }, 400)
+    return () => clearTimeout(t)
+  }, [from, to, amount])
+  if (err) return <Banner tone="error">{err}</Banner>
+  if (!q || q.sameCurrency) return null
+  return <dl className="divide-y divide-[var(--line)] rounded-xl border border-[var(--line)] px-5 text-sm" aria-live="polite">
+    {([['They get', formatMoney(q.receiveAmount ?? 0, q.to)], ['Rate', `1 ${q.from} = ${q.rate} ${q.to}`], ['Fee', formatMoney(q.fee ?? 0, q.from)], ['Total', formatMoney(q.debitAmount ?? 0, q.from)]] as [string, string][]).map(([k, v]) =>
+      <div key={k} className="flex justify-between gap-4 py-2"><dt className="text-[var(--muted)]">{k}</dt><dd className="font-medium">{v}</dd></div>)}
+  </dl>
+}
+
 /* ---------- pay a saved beneficiary ---------- */
 
 type Result = { reference: string; message: string; pending: boolean }
 
-export function PayBeneficiary({ accountNumber, onDone, onAddBeneficiary, onProof }: { accountNumber: string; available: number; onDone: () => Promise<void>; onAddBeneficiary: () => void; onProof?: (reference: string) => void }) {
+export function PayBeneficiary({ accountNumber, currency, onDone, onAddBeneficiary, onProof }: { accountNumber: string; currency?: string; available: number; onDone: () => Promise<void>; onAddBeneficiary: () => void; onProof?: (reference: string) => void }) {
   const { data, error } = useLoad<{ beneficiaries: SavedBeneficiary[] }>('beneficiaries')
   const [chosen, setChosen] = useState<SavedBeneficiary | null>(null), [step, setStep] = useState<'choose' | 'amount' | 'confirm' | 'done'>('choose')
   const [amount, setAmount] = useState(''), [narrative, setNarrative] = useState(''), [password, setPassword] = useState('')
@@ -132,7 +152,7 @@ export function PayBeneficiary({ accountNumber, onDone, onAddBeneficiary, onProo
 
   if (step === 'done' && result && chosen) return <div className={`${card} space-y-4`} role="status">
     <p className={`text-sm font-semibold tracking-[2px] ${result.pending ? 'text-[#8a6512]' : 'text-[var(--green)]'}`}>{result.pending ? 'PAYMENT PENDING' : 'PAYMENT SUCCESSFUL'}</p>
-    <h2 className="text-2xl font-semibold">{formatMoney(ngwee)} to {display(chosen)}</h2>
+    <h2 className="text-2xl font-semibold">{formatMoney(ngwee, currency)} to {display(chosen)}</h2>
     <p className="text-sm text-[var(--muted)]">{result.message}</p>
     <dl className="divide-y divide-[var(--line)] rounded-xl border border-[var(--line)] px-5"><div className="flex justify-between gap-4 py-3 text-sm"><dt className="text-[var(--muted)]">Reference</dt><dd className="font-mono">{result.reference}</dd></div><div className="flex justify-between gap-4 py-3 text-sm"><dt className="text-[var(--muted)]">Status</dt><dd>{result.pending ? 'Reserved; our team pays it out and your history updates' : 'Paid'}</dd></div></dl>
     <div className="flex flex-wrap gap-3">{!result.pending && onProof && <button type="button" className={secondary} onClick={() => onProof(result.reference)}>Proof of payment</button>}<button type="button" className={primary} onClick={reset}>Make another payment</button></div>
@@ -150,7 +170,7 @@ export function PayBeneficiary({ accountNumber, onDone, onAddBeneficiary, onProo
     {step === 'amount' && chosen && <form onSubmit={next} noValidate className={`${card} space-y-5`}>
       <h2 className="text-2xl font-semibold">Pay {display(chosen)}</h2>
       {err && <Banner tone="error">{err}</Banner>}
-      <AmountField id="pb-amount" value={amount} onChange={setAmount} error={fe.amount} />
+      <AmountField id="pb-amount" value={amount} onChange={setAmount} error={fe.amount} currency={currency} />
       {chosen.kind === 'manshya' && <Field id="pb-ref" label="Reference (optional)" value={narrative} onChange={setNarrative} maxLength={80} />}
       <div className="flex flex-wrap gap-3"><button className={primary} disabled={!amount}>Continue</button><button type="button" className={secondary} onClick={reset}>Back</button></div>
     </form>}
@@ -158,13 +178,14 @@ export function PayBeneficiary({ accountNumber, onDone, onAddBeneficiary, onProo
       <h2 className="text-2xl font-semibold">Confirm</h2>
       {err && <Banner tone="error">{err}</Banner>}
       <dl className="divide-y divide-[var(--line)] rounded-xl border border-[var(--line)] px-5">{([
-        ['Pay', display(chosen)], ['Amount', formatMoney(ngwee)],
+        ['Pay', display(chosen)], ['Amount', formatMoney(ngwee, currency)],
         ...(chosen.kind === 'bank-account' && chosen.bankAccountNumber ? [['Bank', `${chosen.bankName} (${countryName(chosen.country ?? '')})`], ['Account number', chosen.bankAccountNumber]] : chosen.kind === 'manshya' ? [['Manshya account', chosen.accountNumber ?? ''], ['Account holder', chosen.holderName ?? '']] : [['Details', beneficiaryDetail(chosen)]]),
         ['From', accountNumber], ['Arrives', chosen.kind === 'manshya' ? 'Instantly' : 'Once our team pays it out'],
         ...(narrative ? [['Reference', narrative]] : []),
       ] as [string, string][]).map(([k, v]) => <div key={k} className="flex flex-wrap justify-between gap-x-6 gap-y-1 py-3 text-sm"><dt className="text-[var(--muted)]">{k}</dt><dd className="font-medium break-words">{v}</dd></div>)}</dl>
+      {chosen.kind === 'manshya' && chosen.accountNumber && <FxQuote from={accountNumber} to={chosen.accountNumber} amount={amount} />}
       <PasswordField id="pb-password" value={password} onChange={setPassword} error={fe.password} />
-      <div className="flex flex-wrap gap-3"><button className={primary} disabled={busy || !password}>{busy ? 'Paying…' : `Pay ${formatMoney(ngwee)}`}</button><button type="button" className={secondary} onClick={() => setStep('amount')} disabled={busy}>Back</button></div>
+      <div className="flex flex-wrap gap-3"><button className={primary} disabled={busy || !password}>{busy ? 'Paying…' : `Pay ${formatMoney(ngwee, currency)}`}</button><button type="button" className={secondary} onClick={() => setStep('amount')} disabled={busy}>Back</button></div>
     </form>}
   </div>
 }
@@ -191,7 +212,8 @@ export function OwnTransfer({ accounts, from, onDone }: { accounts: OwnAccount[]
       <p className="field flex items-center"><span className="mr-2 text-[var(--muted)]">From</span>{accountLabel(from)}</p>
       <SelectField id="ot-to" label="To" value={to} onChange={setTo}>{targets.map(a => <option key={a.accountNumber} value={a.accountNumber}>To {accountLabel(a)}</option>)}</SelectField>
     </div>
-    <AmountField id="ot-amount" value={amount} onChange={setAmount} error={fe.amount} />
+    <AmountField id="ot-amount" value={amount} onChange={setAmount} error={fe.amount} currency={from.currency} />
+    <FxQuote from={from.accountNumber} to={to} amount={amount} />
     <PasswordField id="ot-password" value={password} onChange={setPassword} error={fe.password} />
     <button className={primary} disabled={busy || !amount || !password || !to}>{busy ? 'Moving…' : 'Move'}</button>
   </form>

@@ -42,6 +42,7 @@ import { Adjustments } from './collections/Adjustments'
 import { RiskFlags } from './collections/RiskFlags'
 import { GlAccounts } from './collections/GlAccounts'
 import { JournalEntries } from './collections/JournalEntries'
+import { FxRates } from './collections/FxRates'
 import { ensureAtmCashOpening, ensureGeneralLedger } from './lib/ledger'
 import { ATMCashEvents } from './collections/ATMCashEvents'
 import { Holds } from './collections/Holds'
@@ -78,7 +79,7 @@ if (!onFigma && databaseUrl.startsWith('file:')) {
   fs.mkdirSync(path.dirname(path.resolve(databaseUrl.slice('file:'.length))), { recursive: true })
 }
 
-const menuGroups = ['Banking operations', 'Compliance', 'Branch and teller', 'ATM network', 'Banking applications', 'Customer support', 'Finance', 'Website', 'Careers', 'Administration']
+const menuGroups = ['Banking operations', 'Compliance', 'Branch and teller', 'ATM network', 'Banking applications', 'Customer support', 'Finance', 'Treasury', 'Website', 'Careers', 'Administration']
 function byMenuGroup<T extends { admin?: { group?: unknown } }>(collections: T[]): T[] {
   const rank = (c: T) => { const i = menuGroups.indexOf(String(c.admin?.group ?? 'Administration')); return i === -1 ? menuGroups.length : i }
   return collections.map((c, i) => ({ c, i })).sort((a, b) => rank(a.c) - rank(b.c) || a.i - b.i).map(x => x.c)
@@ -133,7 +134,7 @@ const baseConfig: Omit<Config, 'db' | 'editor' | 'secret'> = {
     supportedLanguages: { 'en': adminLanguage },
   },
   // Menu groups appear in this order (stable within a group): the day-to-day banking work first, administration last.
-  collections: byMenuGroup([Admins, Media, Folders, Tags, Users, Applications, ApplicationDocuments, SupportRequests, OtpChallenges, Accounts, Transactions, Deposits, CommitmentFees, WithdrawalRequests, Notifications, Beneficiaries, BillPayments, Cards, CashOutCodes, ATMs, ATMTransactions, ATMSessions, ATMCashEvents, Holds, CardTransactions, GatewayMessages, SanctionsEntries, ScreeningHits, ComplianceLog, TellerDrawers, TellerTransactions, Leaders, WhatsappSessions, PushSubscriptions, ...careersCollections, Adjustments, RiskFlags, ScheduledTransfers, LoanApplications, GlAccounts, JournalEntries]),
+  collections: byMenuGroup([Admins, Media, Folders, Tags, Users, Applications, ApplicationDocuments, SupportRequests, OtpChallenges, Accounts, Transactions, Deposits, CommitmentFees, WithdrawalRequests, Notifications, Beneficiaries, BillPayments, Cards, CashOutCodes, ATMs, ATMTransactions, ATMSessions, ATMCashEvents, Holds, CardTransactions, GatewayMessages, SanctionsEntries, ScreeningHits, ComplianceLog, TellerDrawers, TellerTransactions, Leaders, WhatsappSessions, PushSubscriptions, ...careersCollections, Adjustments, RiskFlags, ScheduledTransfers, LoanApplications, GlAccounts, JournalEntries, FxRates]),
   onInit: async payload => {
     // First: SQLite in WAL mode with a busy timeout, before anything writes.
     await prepareSqlite(payload, databaseUrl)

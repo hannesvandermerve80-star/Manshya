@@ -45,12 +45,12 @@ export function Field({ id, label, value, onChange, error, hint, type = 'text', 
 export { amountProblem, parseKwacha as amountNgwee } from '@/lib/money'
 
 /** An amount in kwacha: "K" and 0.00 inside a large box, nothing around it. What is typed is kept as typed; a malformed entry shows "Invalid amount" at once. */
-export function AmountField({ id, value, onChange, error, label = 'Amount' }: { id: string; value: string; onChange: (v: string) => void; error?: string; label?: string }) {
+export function AmountField({ id, value, onChange, error, label = 'Amount', currency }: { id: string; value: string; onChange: (v: string) => void; error?: string; label?: string; currency?: string | null }) {
   error = error ?? (value.trim() && !isAmountText(value) ? 'Invalid amount' : undefined)
   return <div>
     <label htmlFor={id} className="sr-only">{label}</label>
     <div className={`flex items-center gap-2 rounded-2xl border bg-[var(--surface)] px-5 transition focus-within:border-[var(--green)] focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--green)_12%,transparent)] ${error ? 'border-[var(--danger)]' : 'border-[var(--line)]'}`}>
-      <span aria-hidden className="text-2xl font-semibold text-[var(--muted)]">K</span>
+      <span aria-hidden className="text-2xl font-semibold text-[var(--muted)]">{currency === 'ZAR' ? 'R' : 'K'}</span>
       <input id={id} value={value} inputMode="decimal" autoComplete="off" placeholder="0.00" aria-invalid={!!error} aria-describedby={error ? `${id}-error` : undefined}
         onChange={e => onChange(e.target.value)}
         className="min-h-16 w-full min-w-0 bg-transparent text-3xl font-semibold tracking-tight outline-none placeholder:text-[var(--line)]" />

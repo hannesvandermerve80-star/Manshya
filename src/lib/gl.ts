@@ -1,5 +1,6 @@
 import { APIError, type Payload, type PayloadRequest } from 'payload'
 import { sql } from '@payloadcms/db-sqlite'
+import { currencies, currencyOf, type Currency } from './currency'
 
 /**
  * General ledger (double entry).
@@ -8,14 +9,19 @@ import { sql } from '@payloadcms/db-sqlite'
  * account from this chart on the other, in the same database transaction as the balance change. A journal whose
  * debits and credits differ is refused, which rolls the whole posting back.
  *
- * Signs: amounts are positive integers in ngwee. Assets and expenses grow with debits; liabilities, equity and
- * income grow with credits.
+ * Signs: amounts are positive integers in the journal currency's minor unit. Assets and expenses grow with debits;
+ * liabilities, equity and income grow with credits.
+ *
+ * Currencies: every journal is in one currency (ZMW or ZAR) and balances in that currency on its own. A journal that
+ * touches a customer account is always in that account's currency; the other journals (cash, cut-over) are kwacha.
+ * Trial balance and reconciliation are per currency: rand and kwacha are never added together. A transfer between
+ * currencies is two journals, one in each currency, joined through Foreign exchange position (1970).
  */
 export type GlType = 'asset' | 'liability' | 'equity' | 'income' | 'expense'
 export type GlCode =
-  | '1010' | '1011' | '1020' | '1030' | '1040' | '1200' | '1900' | '1950' | '1960' | '1965' | '1990'
+  | '1010' | '1011' | '1020' | '1030' | '1040' | '1200' | '1900' | '1950' | '1960' | '1965' | '1970' | '1990'
   | '2010' | '2020' | '2030' | '2300' | '2400'
-  | '4100' | '4200' | '5100'
+  | '4100' | '4200' | '4300' | '5100'
 
 export const CHART: Record<GlCode, { name: string; type: GlType; description: string }> = {
   '1010': { name: 'Cash in vault', type: 'asset', description: 'Notes held at the bank and paid out against cash codes.' },
@@ -28,6 +34,7 @@ export const CHART: Record<GlCode, { name: string; type: GlType; description: st
   '1960': { name: 'ATM cash differences', type: 'asset', description: 'Shortages (debit) and overages (credit) found when ATM cassettes are counted. Operations investigates and clears them.' },
   '1965': { name: 'Teller cash differences', type: 'asset', description: 'Shortages (debit) and overages (credit) found when a teller drawer is counted at close. Operations investigates and clears them.' },
   '1950': { name: 'Internal transfer clearing', type: 'asset', description: 'Both legs of a transfer between Manshya accounts pass through here. Must always net to zero.' },
+  '1970': { name: 'Foreign exchange position', type: 'asset', description: 'Each currency\'s side of transfers between rand and kwacha accounts. Its balance in each currency is the bank\'s open position in that currency, managed by treasury.' },
   '1990': { name: 'Migration suspense', type: 'asset', description: 'Opening balances brought onto the general ledger at cut-over. Operations clears it against bank and cash records.' },
   '2010': { name: 'Customer deposits: Everyday', type: 'liability', description: 'Balances of Everyday accounts.' },
   '2020': { name: 'Customer deposits: Savings', type: 'liability', description: 'Balances of Savings accounts.' },
@@ -36,6 +43,7 @@ export const CHART: Record<GlCode, { name: string; type: GlType; description: st
   '2400': { name: 'Card scheme settlement payable', type: 'liability', description: 'Captured card purchases owed to the card scheme (less card refunds) until the scheme settlement is paid.' },
   '4100': { name: 'Fee income', type: 'income', description: 'Bank charges. Fee refunds are debited here.' },
   '4200': { name: 'Interest income', type: 'income', description: 'Loan interest earned.' },
+  '4300': { name: 'Foreign exchange income', type: 'income', description: 'Fees charged on transfers between currencies, in the currency charged.' },
   '5100': { name: 'Interest expense', type: 'expense', description: 'Interest paid to savers.' },
 }
 
@@ -55,6 +63,15 @@ export function settlementAccountFor(channel: string): GlCode {
   if (c === 'mobile-money' || c === 'mobile money') return '1040'
   if (c === 'bank-transfer' || c === 'bank-account' || c === 'cheque') return '1030'
   throw new APIError(`No general ledger account is set up for the "${channel}" channel.`, 500)
+}
+
+/**
+ * Accounts that may carry each currency. Kwacha uses the whole chart. Rand has no cash, mobile money, loan or card
+ * accounts in this release, so a rand journal can never reach the kwacha notes in ATMs and drawers.
+ */
+export const CODES_BY_CURRENCY: Record<Currency, ReadonlySet<GlCode>> = {
+  ZMW: new Set(Object.keys(CHART) as GlCode[]),
+  ZAR: new Set<GlCode>(['1030', '1900', '1950', '1970', '2010', '2020', '2030', '4100', '4300', '5100']),
 }
 
 export type JournalLine = { code: GlCode; side: 'debit' | 'credit'; amount: number; customerAccount?: number | string }
@@ -107,8 +124,9 @@ export async function cashAccountOfPosting(payload: Payload, req: Partial<Payloa
 }
 
 /** Write one balanced journal. Call only inside a ledger transaction. */
-export async function writeJournal(payload: Payload, req: Partial<PayloadRequest>, input: { reference: string; groupId: string; narrative: string; source: string; transaction?: number | string; lines: JournalLine[] }) {
+export async function writeJournal(payload: Payload, req: Partial<PayloadRequest>, input: { reference: string; groupId: string; narrative: string; source: string; transaction?: number | string; lines: JournalLine[]; currency?: Currency }) {
   assertBalanced(input.lines)
+  const currency = await journalCurrency(payload, req, input.lines, input.currency)
   const lines = await Promise.all(input.lines.map(async l => ({
     account: (await glAccountId(payload, req, l.code)) as number,
     code: l.code,
@@ -118,8 +136,27 @@ export async function writeJournal(payload: Payload, req: Partial<PayloadRequest
   })))
   return payload.create({
     collection: 'journal-entries', req, depth: 0, overrideAccess: true, context: { ledger: true },
-    data: { reference: input.reference, groupId: input.groupId, narrative: input.narrative.slice(0, 200), source: input.source, ...(input.transaction !== undefined ? { transaction: input.transaction as number } : {}), lines },
+    data: { reference: input.reference, groupId: input.groupId, narrative: input.narrative.slice(0, 200), source: input.source, currency, ...(input.transaction !== undefined ? { transaction: input.transaction as number } : {}), lines },
   })
+}
+
+/**
+ * The journal's currency: that of the customer accounts it touches (they must all agree, and agree with any currency
+ * the caller states), else the stated currency, else kwacha. Every line's account must exist in that currency.
+ */
+export async function journalCurrency(payload: Payload, req: Partial<PayloadRequest> | undefined, lines: JournalLine[], stated?: Currency): Promise<Currency> {
+  const found = new Set<Currency>(stated ? [stated] : [])
+  const ids = [...new Set(lines.filter(l => l.customerAccount !== undefined).map(l => String(l.customerAccount)))]
+  for (const id of ids) {
+    const a = await payload.findByID({ collection: 'accounts', id, req, depth: 0, overrideAccess: true, select: { currency: true } })
+    found.add(currencyOf(a.currency))
+  }
+  if (found.size > 1) throw new APIError('A journal cannot mix currencies.', 500)
+  const currency = found.values().next().value ?? 'ZMW'
+  const allowed = CODES_BY_CURRENCY[currency]
+  const outside = lines.find(l => !allowed.has(l.code))
+  if (outside) throw new APIError(currency === 'ZMW' ? `Unknown general ledger account ${outside.code}.` : 'This service is available for kwacha accounts only.', currency === 'ZMW' ? 500 : 409)
+  return currency
 }
 
 /**
@@ -147,11 +184,13 @@ export async function compareAndSetBalance(payload: Payload, req: Partial<Payloa
 export type TrialBalanceRow = { code: GlCode; name: string; type: GlType; debits: number; credits: number; balance: number }
 
 /** Sum every journal line per account. `balance` is in the account's natural direction (debit for assets and expenses). */
-export async function trialBalance(payload: Payload, req?: Partial<PayloadRequest>): Promise<{ rows: TrialBalanceRow[]; totalDebits: number; totalCredits: number }> {
+export async function trialBalance(payload: Payload, req?: Partial<PayloadRequest>, currency: Currency = 'ZMW'): Promise<{ currency: Currency; rows: TrialBalanceRow[]; totalDebits: number; totalCredits: number }> {
   const totals = new Map<string, { debits: number; credits: number }>()
   let page = 1
+  // Journals written before currencies existed were set to kwacha by the currency migration.
+  const where = { currency: { equals: currency } }
   for (;;) {
-    const res = await payload.find({ collection: 'journal-entries', req, depth: 0, limit: 500, page, overrideAccess: true, select: { lines: true } })
+    const res = await payload.find({ collection: 'journal-entries', req, depth: 0, limit: 500, page, overrideAccess: true, select: { lines: true }, where })
     for (const j of res.docs) for (const l of j.lines ?? []) {
       const t = totals.get(l.code) ?? { debits: 0, credits: 0 }
       t.debits += l.debit ?? 0; t.credits += l.credit ?? 0
@@ -161,16 +200,16 @@ export async function trialBalance(payload: Payload, req?: Partial<PayloadReques
     page++
   }
   let totalDebits = 0, totalCredits = 0
-  const rows = (Object.keys(CHART) as GlCode[]).map(code => {
+  const rows = (Object.keys(CHART) as GlCode[]).filter(code => CODES_BY_CURRENCY[currency].has(code)).map(code => {
     const a = CHART[code], t = totals.get(code) ?? { debits: 0, credits: 0 }
     totalDebits += t.debits; totalCredits += t.credits
     const debitNatural = a.type === 'asset' || a.type === 'expense'
     return { code, name: a.name, type: a.type, debits: t.debits, credits: t.credits, balance: debitNatural ? t.debits - t.credits : t.credits - t.debits }
   })
-  return { rows, totalDebits, totalCredits }
+  return { currency, rows, totalDebits, totalCredits }
 }
 
-export type Reconciliation = { ok: boolean; checks: { name: string; expected: number; actual: number; ok: boolean; unit?: 'count' }[] }
+export type Reconciliation = { ok: boolean; checks: { name: string; expected: number; actual: number; ok: boolean; unit?: 'count'; currency?: Currency }[] }
 
 /** Proves the ledgers agree: per product, customer balances equal the deposit liability; clearing nets to zero; the trial balance balances. */
 /**
@@ -179,13 +218,16 @@ export type Reconciliation = { ok: boolean; checks: { name: string; expected: nu
  * (tests, start-up), a posting committing between reads can show a momentary difference.
  */
 export async function reconcile(payload: Payload, req?: Partial<PayloadRequest>): Promise<Reconciliation> {
-  const tb = await trialBalance(payload, req)
-  const glBal = (code: GlCode) => tb.rows.find(r => r.code === code)?.balance ?? 0
-  const sums: Record<string, number> = { Everyday: 0, Savings: 0, Business: 0 }
+  const books = Object.fromEntries(await Promise.all(currencies.map(async c => [c, await trialBalance(payload, req, c)] as const))) as Record<Currency, Awaited<ReturnType<typeof trialBalance>>>
+  const tb = books.ZMW
+  const glBal = (code: GlCode, currency: Currency = 'ZMW') => books[currency].rows.find(r => r.code === code)?.balance ?? 0
+  // Customer balances per currency and product: rand and kwacha are reconciled separately, never added together.
+  const sumsBy: Record<Currency, Record<string, number>> = { ZMW: { Everyday: 0, Savings: 0, Business: 0 }, ZAR: { Everyday: 0, Savings: 0, Business: 0 } }
+  const sums = sumsBy.ZMW
   let page = 1
   for (;;) {
-    const res = await payload.find({ collection: 'accounts', req, depth: 0, limit: 500, page, overrideAccess: true, select: { type: true, balance: true } })
-    for (const a of res.docs) { const t = a.type ?? 'unknown'; sums[t] = (sums[t] ?? 0) + (a.balance ?? 0) }
+    const res = await payload.find({ collection: 'accounts', req, depth: 0, limit: 500, page, overrideAccess: true, select: { type: true, balance: true, currency: true } })
+    for (const a of res.docs) { const t = a.type ?? 'unknown', bucket = sumsBy[currencyOf(a.currency)]; bucket[t] = (bucket[t] ?? 0) + (a.balance ?? 0) }
     if (!res.hasNextPage) break
     page++
   }
@@ -229,7 +271,7 @@ export async function reconcile(payload: Payload, req?: Partial<PayloadRequest>)
     if (!res.hasNextPage) break
     page++
   }
-  const checks: { name: string; expected: number; actual: number; unit?: 'count' }[] = [
+  const checks: { name: string; expected: number; actual: number; unit?: 'count'; currency?: Currency }[] = [
     { name: 'General ledger cut-over committed (GL-CUTOVER journal present)', expected: 1, actual: cutover, unit: 'count' },
     { name: 'ATM cash cut-over committed (ATM-CASH-CUTOVER journal present)', expected: 1, actual: atmCutover, unit: 'count' },
     { name: 'Cash in ATMs (1020) equals the notes in ATM cassettes', expected: cassettes, actual: glBal('1020') },
@@ -241,6 +283,12 @@ export async function reconcile(payload: Payload, req?: Partial<PayloadRequest>)
     { name: 'Savings balances equal GL 2020', expected: sums.Savings, actual: glBal('2020') },
     { name: 'Business balances equal GL 2030', expected: sums.Business, actual: glBal('2030') },
     { name: 'Internal transfer clearing (1950) nets to zero', expected: 0, actual: glBal('1950') },
+    // Rand book: balanced on its own, customer balances equal its deposit accounts, clearing nets to zero.
+    { name: 'ZAR trial balance: total debits equal total credits', expected: books.ZAR.totalDebits, actual: books.ZAR.totalCredits, currency: 'ZAR' },
+    { name: 'ZAR Everyday balances equal GL 2010 (ZAR)', expected: sumsBy.ZAR.Everyday, actual: glBal('2010', 'ZAR'), currency: 'ZAR' },
+    { name: 'ZAR Savings balances equal GL 2020 (ZAR)', expected: sumsBy.ZAR.Savings, actual: glBal('2020', 'ZAR'), currency: 'ZAR' },
+    { name: 'ZAR Business balances equal GL 2030 (ZAR)', expected: sumsBy.ZAR.Business, actual: glBal('2030', 'ZAR'), currency: 'ZAR' },
+    { name: 'ZAR internal transfer clearing (1950) nets to zero', expected: 0, actual: glBal('1950', 'ZAR'), currency: 'ZAR' },
   ]
   const results = checks.map(c => ({ ...c, ok: c.expected === c.actual }))
   return { ok: results.every(c => c.ok), checks: results }

@@ -28,7 +28,7 @@ const refusedReads = ['security'] // 401
 const protectedPosts = ['profile', 'change-password', 'logout-all', 'lookup', 'transfer', 'withdraw', 'otp-send', 'otp-verify', 'save', 'submit', 'upload',
   'open-savings', 'savings-update', 'savings-lock', 'beneficiary-save', 'beneficiary-delete', 'bill-pay', 'loan-apply', 'schedule-create', 'schedule-cancel',
   'card-request', 'card-action', 'notifications-read', 'prefs-save', 'address-save', 'contact-change-send', 'contact-change-verify', 'commitment-accept',
-  'cash-send', 'atm-lookup', 'atm-approve', 'cashout-cancel', 'loan-repay', 'proof-of-payment', 'account-open', 'card-secure']
+  'cash-send', 'atm-lookup', 'atm-approve', 'cashout-cancel', 'loan-repay', 'proof-of-payment', 'account-open', 'card-secure', 'fx-quote']
 // Public by design: account sign-up and sign-in, sign-out, the contact form, and password reset.
 const publicPosts = ['signup', 'login', 'logout', 'support', 'reset-request', 'reset-confirm']
 

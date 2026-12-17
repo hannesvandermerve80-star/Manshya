@@ -36,6 +36,7 @@ export const Users: CollectionConfig = {
     }],
   },
   fields: [
+    { name: 'jurisdiction', type: 'select', defaultValue: 'ZM', index: true, options: [{ label: 'Zambia', value: 'ZM' }, { label: 'South Africa', value: 'ZA' }], access: { create: noField, update: noField }, admin: { position: 'sidebar', description: 'The country whose rules apply to this customer (KYC, limits, reporting, which currencies they may hold). Set at onboarding.' } },
     { name: 'kycLevel', type: 'select', defaultValue: 'standard', options: kycLevels.map(v => ({ label: v[0].toUpperCase() + v.slice(1), value: v })), access: { create: noField, update: noField }, admin: { position: 'sidebar', description: 'Verification level: sets the customer\'s per-payment and daily outflow limits. Changed by compliance on the staff queue.' } },
     { name: 'kycReviewedBy', type: 'relationship', relationTo: 'admins', access: { create: noField, update: noField }, admin: { readOnly: true, position: 'sidebar' } },
     { name: 'kycReviewedAt', type: 'date', access: { create: noField, update: noField }, admin: { readOnly: true, position: 'sidebar' } },

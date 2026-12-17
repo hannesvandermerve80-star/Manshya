@@ -10,6 +10,7 @@ import { validateSupport, type SupportValues, signedInFormProblem } from '@/lib/
 import { otpRequired, sendOtp, verifyOtp, type Channel } from '@/lib/otp'
 import { createHeldRequest, heldAmountFor, isBankingLive, limits, postTransfer, maskName, requireBankingLive } from '@/lib/ledger'
 import { formatMoney, isValidAccountNumber, parseKwacha } from '@/lib/money'
+import { allowedCurrencies, currencyOf, jurisdictionOf } from '@/lib/currency'
 import { handlePost, handlePublic, handleRead, payoutInstruction, postOperations, readOperations, savedBeneficiary, spendingAccount, transferTarget } from '@/lib/banking-ops'
 import { payoutCoolingRefusal } from '@/lib/beneficiaries'
 import { emailAlert } from '@/lib/alerts'
@@ -41,7 +42,7 @@ export async function GET(_request: Request, context: Context) {
         const rows = await payload.find({ collection: 'transactions', overrideAccess: false, user, depth: 0, limit: 5000, pagination: false, sort: 'createdAt', where: { and: [{ account: { equals: account.id } }, { createdAt: { greater_than_equal: `${from}T00:00:00+02:00` } }, { createdAt: { less_than_equal: `${to}T23:59:59+02:00` } }] } })
         if (url.searchParams.get('format') === 'print') {
           const before = from === '1970-01-01' ? null : (await payload.find({ collection: 'transactions', overrideAccess: false, user, depth: 0, limit: 1, sort: '-createdAt', where: { and: [{ account: { equals: account.id } }, { createdAt: { less_than: `${from}T00:00:00+02:00` } }] } })).docs[0]
-          const html = statementHtml({ holder: user.name, accountNumber: account.accountNumber, accountType: account.type ?? 'Everyday', from: from === '1970-01-01' ? null : `${from}T12:00:00+02:00`, to: to === '2999-12-31' ? null : `${to}T12:00:00+02:00`, opening: before?.balanceAfter ?? (rows.docs[0] ? rows.docs[0].balanceAfter + (rows.docs[0].direction === 'credit' ? -rows.docs[0].amount : rows.docs[0].amount) : account.balance ?? 0), rows: rows.docs, generatedAt: new Date() })
+          const html = statementHtml({ holder: user.name, accountNumber: account.accountNumber, accountType: account.type ?? 'Everyday', currency: account.currency, from: from === '1970-01-01' ? null : `${from}T12:00:00+02:00`, to: to === '2999-12-31' ? null : `${to}T12:00:00+02:00`, opening: before?.balanceAfter ?? (rows.docs[0] ? rows.docs[0].balanceAfter + (rows.docs[0].direction === 'credit' ? -rows.docs[0].amount : rows.docs[0].amount) : account.balance ?? 0), rows: rows.docs, generatedAt: new Date() })
           return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'" } })
         }
         const cell = (value: unknown) => { const text = String(value ?? ''); return /^[=+\-@]/.test(text) ? `"'${text.replace(/"/g, '""')}"` : /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text }
@@ -72,7 +73,7 @@ export async function GET(_request: Request, context: Context) {
       const holdLabel: Record<string, string> = { 'cash-send': 'Cash Send', 'bill-payment': 'Bill payment', withdrawal: 'Payout to a beneficiary', card: 'Card payment' }
       const pendingRows = account ? (await payload.find({ collection: 'holds', overrideAccess: false, user, depth: 0, limit: 50, pagination: false, sort: '-createdAt', where: { and: [{ account: { equals: account.id } }, { status: { equals: 'active' } }, { expiresAt: { greater_than: new Date().toISOString() } }] } })).docs : []
       const pending = pendingRows.map(h => ({ reference: h.sourceReference ?? h.reference, label: holdLabel[String(h.source)] ?? 'Pending payment', amount: h.amount, createdAt: h.createdAt, expiresAt: h.expiresAt }))
-      const max = limits()
+      const max = limits(currencyOf(account?.currency))
       // Funds reserved by pending payments (card authorisations, withdrawal requests, bill payments): shown so "available" never includes money that is already spoken for.
       // Holds are read first and balances after: a capture that commits in between lowers the balance and closes its
       // hold together, so the figure shown can only err low (briefly), never show money that is reserved.
@@ -83,10 +84,11 @@ export async function GET(_request: Request, context: Context) {
       return json({
         cashflow, spendTracker,
         live: isBankingLive(), limits: { perTransfer: max.perTransfer, perDay: max.perDay },
+        allowedCurrencies: allowedCurrencies(jurisdictionOf(user.jurisdiction)),
         depositInstructions: process.env.DEPOSIT_INSTRUCTIONS || null,
         commitment: account && account.type !== 'Savings' ? { feeNgwee: commitmentFeeNgwee(), termsVersion: COMMITMENT_TERMS_VERSION, points: commitmentPoints(formatMoney(commitmentFeeNgwee())), phrase: COMMITMENT_PHRASE, acceptedAt: account.commitmentAcceptedAt ?? null, paidAt: account.commitmentPaidAt ?? null, instructions: process.env.COMMITMENT_INSTRUCTIONS || process.env.DEPOSIT_INSTRUCTIONS || null } : null,
-        accounts: accounts.docs.map(a => ({ accountNumber: a.accountNumber, type: a.type, nickname: a.nickname ?? null, status: a.status, balance: a.balance ?? 0, held: held.get(String(a.id)) ?? 0, savingsTarget: a.savingsTarget ?? null, lockedUntil: a.lockedUntil ?? null, targetDate: a.targetDate ?? null })),
-        account: account ? { accountNumber: account.accountNumber, type: account.type, nickname: account.nickname ?? null, status: account.status, balance: account.balance ?? 0, held: held.get(String(account.id)) ?? 0, currency: 'ZMW', activatedAt: account.activatedAt ?? null, savingsTarget: account.savingsTarget ?? null, targetDate: account.targetDate ?? null } : null,
+        accounts: accounts.docs.map(a => ({ accountNumber: a.accountNumber, type: a.type, currency: currencyOf(a.currency), nickname: a.nickname ?? null, status: a.status, balance: a.balance ?? 0, held: held.get(String(a.id)) ?? 0, savingsTarget: a.savingsTarget ?? null, lockedUntil: a.lockedUntil ?? null, targetDate: a.targetDate ?? null })),
+        account: account ? { accountNumber: account.accountNumber, type: account.type, nickname: account.nickname ?? null, status: account.status, balance: account.balance ?? 0, held: held.get(String(account.id)) ?? 0, currency: currencyOf(account.currency), activatedAt: account.activatedAt ?? null, savingsTarget: account.savingsTarget ?? null, targetDate: account.targetDate ?? null } : null,
         transactions: transactions?.docs.map(r => ({ id: r.id, createdAt: r.createdAt, reference: r.reference, type: r.type, direction: r.direction, amount: r.amount, balanceAfter: r.balanceAfter, narrative: r.narrative, counterpartyAccount: r.counterpartyAccount ?? null, counterpartyName: r.counterpartyName ?? null })) ?? [],
         pending,
         totalPages: transactions?.totalPages ?? 0, page,
@@ -197,7 +199,7 @@ export async function POST(request: Request, context: Context) {
         return json({ ok: true, name: maskName(typeof found.owner === 'object' ? found.owner.name : null) })
       }
       const amount = parseKwacha(body.amount)
-      if (!amount) return json({ error: 'Enter an amount in kwacha, for example 250.00.', errors: { amount: 'Enter a valid amount.' } }, 400)
+      if (!amount) return json({ error: 'Enter an amount, for example 250.00.', errors: { amount: 'Enter a valid amount.' } }, 400)
       const password = typeof body.password === 'string' ? body.password : ''
       if (!password || password.length > 128) return json({ error: 'Enter your password to confirm.', errors: { password: 'Required.' } }, 400)
       try { await appAuth.confirmPassword(user.email, password) } catch { return json({ error: 'Your password could not be verified.', errors: { password: 'Incorrect password.' } }, 401) }
@@ -208,16 +210,22 @@ export async function POST(request: Request, context: Context) {
         const target = await transferTarget(payload, user, { beneficiaryId: body.beneficiaryId, toAccountNumber: body.toAccountNumber })
         const to = target.accountNumber
         const result = await postTransfer(payload, { fromAccountNumber: mine.accountNumber, toAccountNumber: to, amount, narrative: typeof body.narrative === 'string' ? body.narrative : '', idempotencyKey: key, ownerId: user.id })
+        // Between currencies the recipient gets the converted amount in their own currency.
+        const sentText = formatMoney(amount, mine.currency)
+        const fx = result.transaction.fx?.rate ? result.transaction.fx : null
+        const gotText = fx ? formatMoney(fx.receivedAmount ?? 0, fx.receivedCurrency) : sentText
+        const fxText = fx ? ` (${gotText} at ${fx.rate}${fx.fee ? `, fee ${formatMoney(fx.fee, fx.sentCurrency)}` : ''})` : ''
         if (!result.repeated && !result.own) {
-          void emailAlert(payload, user.id, 'Money sent', `${formatMoney(amount)} was sent from account ${mine.accountNumber} to ${to}.`)
-          if (result.counterparty.ownerId) void emailAlert(payload, result.counterparty.ownerId, 'Money received', `You received ${formatMoney(amount)} in account ${to}.`)
+          void emailAlert(payload, user.id, 'Money sent', `${sentText}${fxText} was sent from account ${mine.accountNumber} to ${to}.`)
+          if (result.counterparty.ownerId) void emailAlert(payload, result.counterparty.ownerId, 'Money received', `You received ${gotText} in account ${to}.`)
         }
-        return json({ ok: true, reference: result.transaction.reference, repeated: result.repeated, message: result.own ? `${formatMoney(amount)} moved to your account ${to}.` : `${formatMoney(amount)} sent to ${to}.` })
+        return json({ ok: true, reference: result.transaction.reference, repeated: result.repeated, message: result.own ? `${sentText} moved to your account ${to}${fxText}.` : `${sentText} sent to ${to}${fxText}.` })
       }
       // Payouts to another bank or mobile money go only to a saved beneficiary; the instruction is built from it.
       const beneficiary = await savedBeneficiary(payload, user, body.beneficiaryId, ['bank-account', 'mobile-money'])
       if (!beneficiary) return json({ error: 'Choose a saved bank or mobile money beneficiary. Add them under Transfers first.', errors: { beneficiaryId: 'Choose a saved beneficiary.' } }, 400)
       const method = beneficiary.kind as 'bank-account' | 'mobile-money', details = payoutInstruction(beneficiary)
+      if (method === 'mobile-money' && currencyOf(mine.currency) !== 'ZMW') return json({ error: 'Mobile money payouts are available from kwacha accounts only.', errors: { beneficiaryId: 'Choose a bank beneficiary.' } }, 409)
       // The complete instruction must reach staff: never shortened. (Only a beneficiary saved before the detail checks can be this long.)
       if (details.length > 200) return json({ error: 'This beneficiary\'s details are too long to pay out. Edit the beneficiary with the current form, then pay again.', errors: { beneficiaryId: 'Update this beneficiary first.' } }, 409)
       const cooling = payoutCoolingRefusal(beneficiary, amount)
@@ -228,7 +236,7 @@ export async function POST(request: Request, context: Context) {
       const reference = `WD-${randomUUID().slice(0, 8).toUpperCase()}`
       // The amount is reserved now, atomically with the availability check; paying it spends the hold, rejecting releases it.
       await createHeldRequest(payload, { collection: 'withdrawal-requests', accountId: mine.id, amount, reference, data: { owner: user.id, payoutMethod: method, payoutDetails: details } })
-      if (amount >= riskLimits().largeAmount) await raiseFlag(payload, {}, mine.id, 'large-withdrawal', `${formatMoney(amount)} withdrawal requested (${reference})`, reference)
+      if (amount >= riskLimits(currencyOf(mine.currency)).largeAmount) await raiseFlag(payload, {}, mine.id, 'large-withdrawal', `${formatMoney(amount, mine.currency)} withdrawal requested (${reference})`, reference)
       return json({ ok: true, reference, message: messages.withdrawalPending(reference) })
     }
     if (operation === 'otp-send' || operation === 'otp-verify') {

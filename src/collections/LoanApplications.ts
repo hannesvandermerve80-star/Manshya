@@ -1,3 +1,4 @@
+import { currencyOf } from '../lib/currency'
 import { APIError, type CollectionConfig } from 'payload'
 import { hasRoleField, noField, ownerOrStaff, staffField } from './banking-access'
 
@@ -14,7 +15,13 @@ export const LoanApplications: CollectionConfig = {
   // Repayments update the loan from the ledger (context loanRepayment). No other path can change its status.
   access: { create: () => false, read: ownerOrStaff, update: () => false, delete: () => false },
   hooks: {
-    beforeChange: [({ data, operation, originalDoc, context }) => {
+    beforeChange: [async ({ data, operation, originalDoc, context, req }) => {
+      // Loans are kwacha only in this release: never paid into a rand account.
+      if (operation === 'create' && data.account !== undefined && data.account !== null) {
+        const accountId = typeof data.account === 'object' ? (data.account as { id: number }).id : data.account
+        const account = await req.payload.findByID({ collection: 'accounts', id: accountId, req, depth: 0, overrideAccess: true, select: { currency: true } })
+        if (currencyOf(account.currency) !== 'ZMW') throw new APIError('Loans are available for kwacha accounts only.', 409)
+      }
       if (context?.loanRepayment || context?.staffDecision === true || operation !== 'update') return data
       const moved = ['status', 'outstanding', 'totalRepayable', 'monthlyInstalment', 'interestRatePct', 'disbursedBy', 'disbursedAt', 'disbursementTransaction', 'decidedBy', 'decidedAt', 'agreementSigned']
         .some(f => data[f] !== undefined && String(data[f]) !== String(originalDoc?.[f] ?? ''))

@@ -2,14 +2,15 @@ import type { WidgetServerProps } from 'payload'
 import { roleOf, type StaffRole } from '@/collections/banking-access'
 import '../theme.css'
 
-const roleName: Record<StaffRole, string> = { 'super-admin': 'Super admin', operations: 'Operations', teller: 'Teller', compliance: 'Compliance', support: 'Customer support', hr: 'People and careers' }
+const roleName: Record<StaffRole, string> = { 'super-admin': 'Super admin', operations: 'Operations', teller: 'Teller', compliance: 'Compliance', support: 'Customer support', hr: 'People and careers', treasury: 'Treasury', finance: 'Finance', audit: 'Audit' }
 
 type Action = { href: string; label: string; roles: StaffRole[] }
 // The staff pages each role works from; a super admin sees all of them.
 const actions: Action[] = [
   { href: '/staff/queue', label: 'Staff queue', roles: ['operations', 'compliance'] },
   { href: '/staff/teller', label: 'Teller desk', roles: ['teller', 'operations'] },
-  { href: '/staff/reports/ledger', label: 'Ledger and reconciliation', roles: ['operations', 'compliance'] },
+  { href: '/staff/reports/ledger', label: 'Ledger and reconciliation', roles: ['operations', 'compliance', 'finance', 'treasury', 'audit'] },
+  { href: '/admin/collections/fx-rates', label: 'Exchange rates', roles: ['treasury'] },
   { href: '/staff/reports/compliance', label: 'Compliance report', roles: ['compliance'] },
   { href: '/staff/reports/gateway', label: 'Payment gateway', roles: ['operations'] },
   { href: '/staff/reports', label: 'Operations summary', roles: ['operations', 'compliance'] },

@@ -14,24 +14,23 @@ export default async function LedgerReport() {
   const payload = await getPayload({ config })
   const { user } = await payload.auth({ headers: await headers() })
   const role = user?.collection === 'admins' ? roleOf({ user }) : null
-  if (role !== 'super-admin' && role !== 'operations' && role !== 'compliance') {
+  if (!role || !['super-admin', 'operations', 'compliance', 'finance', 'treasury', 'audit'].includes(role)) {
     return <main className="mx-auto max-w-3xl px-5 py-20"><h1 className="text-3xl font-semibold">General ledger</h1><p className="mt-4 text-[var(--muted)]">Sign in to the <a className="underline" href="/admin">admin panel</a> with an operations, compliance or super-admin account, then open this page again.</p></main>
   }
   // One snapshot: no posting can land between the reads, so both sides of every check are from the same moment.
-  const { tb, rec, atms, pendingCashEvents } = await ledgerReport(payload)
+  const { tb, tbZar, rec, atms, pendingCashEvents } = await ledgerReport(payload)
   const atmTotal = atms.reduce((n, a) => n + cassetteValueNgwee(a.cash), 0)
   const gl1020 = tb.rows.find(r => r.code === '1020')?.balance ?? 0
-  const used = tb.rows.filter(r => r.debits || r.credits)
   const groups: [string, string][] = [['asset', 'Assets'], ['liability', 'Liabilities'], ['equity', 'Equity'], ['income', 'Income'], ['expense', 'Expenses']]
   return <main className="mx-auto max-w-5xl px-5 py-14">
     <p className="eyebrow">STAFF · {role.toUpperCase()}</p>
     <h1 className="mt-2 text-4xl font-semibold">General ledger</h1>
-    <p className="mt-3 text-sm text-[var(--muted)]">Every posting writes a balanced double-entry journal in the same database transaction. Amounts in kwacha. <a className="underline" href="/staff/reports">Back to the operations summary</a></p>
+    <p className="mt-3 text-sm text-[var(--muted)]">Every posting writes a balanced double-entry journal in the same database transaction. Kwacha and rand are separate books: each balances and reconciles on its own. <a className="underline" href="/staff/reports">Back to the operations summary</a></p>
 
     <h2 className="mt-10 text-xl font-semibold">Reconciliation</h2>
     <p className={`mt-2 inline-flex rounded-full px-3 py-1 text-sm font-semibold ${rec.ok ? 'bg-[var(--mint)] text-[var(--green)]' : 'bg-[#fde8e8] text-[var(--danger)]'}`}>{rec.ok ? 'All checks pass' : 'Attention needed: a check failed'}</p>
     <ul className="mt-4 divide-y divide-[var(--line)] rounded-2xl border border-[var(--line)]">
-      {rec.checks.map(c => <li key={c.name} className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 text-sm"><span><b className={c.ok ? 'text-[var(--green)]' : 'text-[var(--danger)]'}>{c.ok ? 'PASS' : 'FAIL'}</b> {c.name}</span><span className="tabular-nums text-[var(--muted)]">expected {c.unit === 'count' ? c.expected : formatMoney(c.expected)} · found {c.unit === 'count' ? c.actual : formatMoney(c.actual)}</span></li>)}
+      {rec.checks.map(c => <li key={c.name} className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 text-sm"><span><b className={c.ok ? 'text-[var(--green)]' : 'text-[var(--danger)]'}>{c.ok ? 'PASS' : 'FAIL'}</b> {c.name}</span><span className="tabular-nums text-[var(--muted)]">expected {c.unit === 'count' ? c.expected : formatMoney(c.expected, c.currency)} · found {c.unit === 'count' ? c.actual : formatMoney(c.actual, c.currency)}</span></li>)}
     </ul>
 
     <h2 className="mt-10 text-xl font-semibold">ATM cash</h2>
@@ -47,7 +46,15 @@ export default async function LedgerReport() {
     </div>
     {!atms.length && <p className="mt-4 text-sm text-[var(--muted)]">No ATMs registered.</p>}
 
-    <h2 className="mt-10 text-xl font-semibold">Trial balance</h2>
+    {[tb, tbZar].map(book => <TrialBalance key={book.currency} book={book} groups={groups} />)}
+    <p className="mt-6 text-xs text-[var(--muted)]">Migration suspense (1990) holds opening balances brought onto the ledger at cut-over; operations clears it against bank and cash records. Internal transfer clearing (1950) must always be zero. ATM cash differences (1960) holds count shortages (debit) and overages (credit) until operations investigates and clears them.</p>
+  </main>
+}
+
+function TrialBalance({ book, groups }: { book: Awaited<ReturnType<typeof ledgerReport>>['tb']; groups: [string, string][] }) {
+  const used = book.rows.filter(r => r.debits || r.credits)
+  return <>
+    <h2 className="mt-10 text-xl font-semibold">Trial balance · {book.currency === 'ZAR' ? 'South African rand (ZAR)' : 'Zambian kwacha (ZMW)'}</h2>
     <div className="mt-4 overflow-x-auto rounded-2xl border border-[var(--line)]">
       <table className="w-full min-w-[640px] text-left text-sm">
         <thead className="bg-[var(--soft)]"><tr><th className="p-3">Code</th><th className="p-3">Account</th><th className="p-3 text-right">Debits</th><th className="p-3 text-right">Credits</th><th className="p-3 text-right">Balance</th></tr></thead>
@@ -56,13 +63,12 @@ export default async function LedgerReport() {
             const rows = used.filter(r => r.type === type)
             if (!rows.length) return null
             return [<tr key={type} className="border-t border-[var(--line)] bg-[var(--surface)]"><td colSpan={5} className="p-3 text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">{label}</td></tr>,
-              ...rows.map(r => <tr key={r.code} className="border-t border-[var(--line)]"><td className="p-3 font-mono">{r.code}</td><td className="p-3">{r.name}</td><td className="p-3 text-right tabular-nums">{formatMoney(r.debits)}</td><td className="p-3 text-right tabular-nums">{formatMoney(r.credits)}</td><td className="p-3 text-right font-semibold tabular-nums">{formatMoney(r.balance)}</td></tr>)]
+              ...rows.map(r => <tr key={r.code} className="border-t border-[var(--line)]"><td className="p-3 font-mono">{r.code}</td><td className="p-3">{r.name}</td><td className="p-3 text-right tabular-nums">{formatMoney(r.debits, book.currency)}</td><td className="p-3 text-right tabular-nums">{formatMoney(r.credits, book.currency)}</td><td className="p-3 text-right font-semibold tabular-nums">{formatMoney(r.balance, book.currency)}</td></tr>)]
           })}
-          <tr className="border-t-2 border-[var(--text)] font-semibold"><td className="p-3" colSpan={2}>Totals</td><td className="p-3 text-right tabular-nums">{formatMoney(tb.totalDebits)}</td><td className="p-3 text-right tabular-nums">{formatMoney(tb.totalCredits)}</td><td className="p-3" /></tr>
+          <tr className="border-t-2 border-[var(--text)] font-semibold"><td className="p-3" colSpan={2}>Totals</td><td className="p-3 text-right tabular-nums">{formatMoney(book.totalDebits, book.currency)}</td><td className="p-3 text-right tabular-nums">{formatMoney(book.totalCredits, book.currency)}</td><td className="p-3" /></tr>
         </tbody>
       </table>
     </div>
     {!used.length && <p className="mt-4 text-sm text-[var(--muted)]">No journals yet.</p>}
-    <p className="mt-6 text-xs text-[var(--muted)]">Migration suspense (1990) holds opening balances brought onto the ledger at cut-over; operations clears it against bank and cash records. Internal transfer clearing (1950) must always be zero. ATM cash differences (1960) holds count shortages (debit) and overages (credit) until operations investigates and clears them.</p>
-  </main>
+  </>
 }
