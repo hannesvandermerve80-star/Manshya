@@ -43,6 +43,7 @@ import { RiskFlags } from './collections/RiskFlags'
 import { GlAccounts } from './collections/GlAccounts'
 import { JournalEntries } from './collections/JournalEntries'
 import { FxRates } from './collections/FxRates'
+import { AccountRestrictions } from './collections/AccountRestrictions'
 import { ensureAtmCashOpening, ensureGeneralLedger } from './lib/ledger'
 import { ATMCashEvents } from './collections/ATMCashEvents'
 import { Holds } from './collections/Holds'
@@ -134,7 +135,7 @@ const baseConfig: Omit<Config, 'db' | 'editor' | 'secret'> = {
     supportedLanguages: { 'en': adminLanguage },
   },
   // Menu groups appear in this order (stable within a group): the day-to-day banking work first, administration last.
-  collections: byMenuGroup([Admins, Media, Folders, Tags, Users, Applications, ApplicationDocuments, SupportRequests, OtpChallenges, Accounts, Transactions, Deposits, CommitmentFees, WithdrawalRequests, Notifications, Beneficiaries, BillPayments, Cards, CashOutCodes, ATMs, ATMTransactions, ATMSessions, ATMCashEvents, Holds, CardTransactions, GatewayMessages, SanctionsEntries, ScreeningHits, ComplianceLog, TellerDrawers, TellerTransactions, Leaders, WhatsappSessions, PushSubscriptions, ...careersCollections, Adjustments, RiskFlags, ScheduledTransfers, LoanApplications, GlAccounts, JournalEntries, FxRates]),
+  collections: byMenuGroup([Admins, Media, Folders, Tags, Users, Applications, ApplicationDocuments, SupportRequests, OtpChallenges, Accounts, Transactions, Deposits, CommitmentFees, WithdrawalRequests, Notifications, Beneficiaries, BillPayments, Cards, CashOutCodes, ATMs, ATMTransactions, ATMSessions, ATMCashEvents, Holds, CardTransactions, GatewayMessages, SanctionsEntries, ScreeningHits, ComplianceLog, TellerDrawers, TellerTransactions, Leaders, WhatsappSessions, PushSubscriptions, ...careersCollections, Adjustments, RiskFlags, ScheduledTransfers, LoanApplications, GlAccounts, JournalEntries, FxRates, AccountRestrictions]),
   onInit: async payload => {
     // First: SQLite in WAL mode with a busy timeout, before anything writes.
     await prepareSqlite(payload, databaseUrl)

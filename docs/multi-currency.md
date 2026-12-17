@@ -63,3 +63,6 @@ The following are in later phases:
 - treasury settlement postings
 - rand cash, cards and loans
 - South African onboarding (SA ID, proof of address), which is needed before ZA customers can be onboarded
+
+## Gateway credits and currency (fixed in Phase 5)
+The payment gateway's rails (EFT and mobile money) carry kwacha only. An incoming credit addressed to a rand account goes to suspense (1900, kwacha book) for operations to allocate or send back. It is never credited 1:1 into rand.

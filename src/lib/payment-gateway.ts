@@ -1,3 +1,5 @@
+import { currencyOf } from './currency'
+import { accountRestrictions } from './restrictions'
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 import { APIError, type Payload, type PayloadRequest } from 'payload'
 import { writeJournal, type GlCode } from './gl'
@@ -72,7 +74,11 @@ export async function receiveCredit(payload: Payload, input: CreditInput): Promi
     const account = (await payload.find({ collection: 'accounts', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { accountNumber: { equals: input.accountNumber } } })).docs[0]
     const base = { reference, rail: input.rail, kind: 'credit' as const, providerReference: input.providerReference, fingerprint: print, amount: input.amount, accountNumber: input.accountNumber, payerName: input.payerName, narrative: input.narrative, adapter: input.adapter }
     const narrative = `${input.rail === 'eft' ? 'Bank transfer' : 'Mobile money'} received${input.payerName ? ` from ${input.payerName}` : ''} (${input.providerReference})`
-    if (account && (account.status === 'active' || account.status === 'approved')) {
+    // Usable: open, not held against credits, and a kwacha account (these rails carry kwacha only; a rand account never
+    // receives kwacha at 1:1). Anything else waits in suspense for operations to allocate or send back.
+    const usable = account && (account.status === 'active' || account.status === 'approved') && currencyOf(account.currency) === 'ZMW'
+      && !(await accountRestrictions(payload, req, account.id)).noCredits
+    if (account && usable) {
       const tx = await postGatewayEntry(payload, req, { kind: 'credit', accountId: account.id, amount: input.amount, contra: railAccount(input.rail), reference: `GW-${input.rail}-${input.providerReference}`, narrative })
       await payload.create({ collection: 'gateway-messages', req: req as PayloadRequest, depth: 0, overrideAccess: true, data: { ...base, status: 'posted', account: account.id, transaction: tx.id } })
       return { status: 'posted', reference, repeated: false }

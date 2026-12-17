@@ -3030,6 +3030,67 @@ await check('the general ledger cut-over runs once only', async () => {
       if (savedEnv.zm === undefined) delete process.env.ACCOUNT_CURRENCIES_ZM; else process.env.ACCOUNT_CURRENCIES_ZM = savedEnv.zm
     }
   })
+  await check('Account restrictions: two people to place and to lift; a hold blocks the stated direction only, corrections still post; held or rand accounts never take gateway kwacha', async () => {
+    const gw = await import('../../src/lib/payment-gateway')
+    const { createHeldRequest, postAdjustment: adj } = await import('../../src/lib/ledger')
+    const asStaff = (a: { id: number | string }) => ({ ...a, collection: 'admins' }) as never
+    const refusedWith = async (p: Promise<unknown>, reason: RegExp) => {
+      try { await p } catch (e) { const err = e as { status?: number; message?: string }; assert.ok(typeof err.status === 'number' && err.status >= 400 && err.status < 500, `unexpected error: ${err.status} ${err.message}`); assert.match(String(err.message), reason); return }
+      throw new Error(`was allowed, expected a refusal matching ${reason}`)
+    }
+    const c1 = await mkAdmin('compliance', 'rst-1'), c2 = await mkAdmin('compliance', 'rst-2'), sup = await mkAdmin('support', 'rst-sup')
+    const holder = await mkUser('rst'), other = await mkUser('rst-other')
+    const acc = await mkAccount(holder.id as number, 976), dest = await mkAccount(other.id as number, 977)
+    await postDeposit(payload, undefined, { accountId: acc.id, amount: 50_000, method: 'cash', externalReference: `rst-seed-${run}` })
+    await postDeposit(payload, undefined, { accountId: dest.id, amount: 1_000, method: 'cash', externalReference: `rst-seed2-${run}` })
+    const out = (key: string, amount = 1_000) => postTransfer(payload, { fromAccountNumber: acc.accountNumber!, toAccountNumber: dest.accountNumber!, amount, narrative: 'r', idempotencyKey: `${key}-${run}`, ownerId: holder.id as number })
+    // Support staff cannot place a restriction; reasons are required.
+    await denied(payload.create({ collection: 'account-restrictions', overrideAccess: false, user: asStaff(sup), data: { account: acc.id, kind: 'no-debits', reason: 'Court order 123 of 2026' } as never }))
+    await refusedWith(payload.create({ collection: 'account-restrictions', overrideAccess: false, user: asStaff(c1), data: { account: acc.id, kind: 'no-debits', reason: 'short' } as never }), /reason/)
+    const r = await payload.create({ collection: 'account-restrictions', overrideAccess: false, user: asStaff(c1), data: { account: acc.id, kind: 'no-debits', reason: 'Preservation order pending', legalReference: 'HC 2026/1234', status: 'active' } as never })
+    assert.equal(r.status, 'proposed', 'a new restriction must wait for a second approval')
+    await out('rst-before')  // proposed only: not in force
+    await refusedWith(payload.update({ collection: 'account-restrictions', id: r.id, overrideAccess: false, user: asStaff(c1), data: { status: 'active' } as never }), /different staff member/)
+    const active = await payload.update({ collection: 'account-restrictions', id: r.id, overrideAccess: false, user: asStaff(c2), data: { status: 'active', kind: 'no-credits', reason: 'changed' } as never })
+    assert.equal(active.status, 'active'); assert.equal(active.kind, 'no-debits', 'kind cannot change'); assert.equal(active.reason, 'Preservation order pending', 'reason cannot change')
+    // In force: nothing leaves, money still arrives, a staff correction still posts, a fee does not.
+    const before = await balance(acc.id as number)
+    await refusedWith(out('rst-during'), /restricted/)
+    await refusedWith(createHeldRequest(payload, { collection: 'withdrawal-requests', accountId: acc.id, amount: 1_000, reference: `WD-RST-${run}`.slice(0, 40), data: { owner: holder.id, payoutMethod: 'bank-account', payoutDetails: 'x' } }), /restricted/)
+    await refusedWith(adj(payload, undefined, { accountId: acc.id, kind: 'fee', direction: 'debit', amount: 100, reason: 'Monthly fee' }), /restricted/)
+    assert.equal(await balance(acc.id as number), before, 'nothing left a restricted account')
+    await postDeposit(payload, undefined, { accountId: acc.id, amount: 2_000, method: 'cash', externalReference: `rst-in-${run}` })
+    await adj(payload, undefined, { accountId: acc.id, kind: 'adjustment', direction: 'debit', amount: 500, reason: 'Correct a duplicated deposit' })
+    assert.equal(await balance(acc.id as number), before + 2_000 - 500)
+    // Lifting needs two people too; until then the hold stays in force.
+    await denied(payload.delete({ collection: 'account-restrictions', id: r.id, overrideAccess: false, user: asStaff(c2) }))
+    await refusedWith(payload.update({ collection: 'account-restrictions', id: r.id, overrideAccess: false, user: asStaff(c2), data: { status: 'lifted' } as never }), /not allowed/)
+    await payload.update({ collection: 'account-restrictions', id: r.id, overrideAccess: false, user: asStaff(c2), data: { status: 'lift-proposed', liftReason: 'Order discharged by the court' } as never })
+    await refusedWith(out('rst-lifting'), /restricted/)
+    await refusedWith(payload.update({ collection: 'account-restrictions', id: r.id, overrideAccess: false, user: asStaff(c2), data: { status: 'lifted' } as never }), /different staff member/)
+    const lifted = await payload.update({ collection: 'account-restrictions', id: r.id, overrideAccess: false, user: asStaff(c1), data: { status: 'lifted' } as never })
+    assert.equal(lifted.status, 'lifted'); assert.ok(lifted.liftedBy && lifted.approvedBy && lifted.requestedBy)
+    await out('rst-after')
+    // A no-credits hold sends incoming kwacha from the gateway to suspense, not to the account.
+    const nc = await payload.create({ collection: 'account-restrictions', overrideAccess: false, user: asStaff(c2), data: { account: acc.id, kind: 'no-credits', reason: 'Account under investigation' } as never })
+    await payload.update({ collection: 'account-restrictions', id: nc.id, overrideAccess: false, user: asStaff(c1), data: { status: 'active' } as never })
+    const held = await balance(acc.id as number)
+    const g1 = await gw.receiveCredit(payload, { rail: 'eft', providerReference: `RST-GW-${run}`, accountNumber: acc.accountNumber!, amount: 3_000, currency: 'ZMW', adapter: 'test' })
+    assert.equal(g1.status, 'unmatched'); assert.equal(await balance(acc.id as number), held)
+    await refusedWith(postDeposit(payload, undefined, { accountId: acc.id, amount: 1_000, method: 'cash', externalReference: `rst-in2-${run}` }), /cannot receive/)
+    await out('rst-nc-out')  // money may still leave under a no-credits hold
+    // Gateway rails carry kwacha: a credit to a rand account goes to suspense, never 1:1 into rand.
+    const saved = process.env.ACCOUNT_CURRENCIES_ZM
+    process.env.ACCOUNT_CURRENCIES_ZM = 'ZMW,ZAR'
+    try {
+      const zar = await payload.create({ collection: 'accounts', overrideAccess: true, data: { accountNumber: mkAccountNumber(978), owner: other.id, status: 'approved', type: 'Everyday', currency: 'ZAR' } as never })
+      const g2 = await gw.receiveCredit(payload, { rail: 'eft', providerReference: `RST-ZAR-${run}`, accountNumber: zar.accountNumber!, amount: 3_000, currency: 'ZMW', adapter: 'test' })
+      assert.equal(g2.status, 'unmatched'); assert.equal(await balance(zar.id as number), 0)
+    } finally { if (saved === undefined) delete process.env.ACCOUNT_CURRENCIES_ZM; else process.env.ACCOUNT_CURRENCIES_ZM = saved }
+    const rec = await reconcile(payload)
+    const failed = rec.checks.filter(c => !c.ok && !/cut-over/.test(c.name)).map(c => c.name)
+    assert.deepEqual(failed, [])
+  })
   await check('money goes to someone else only through a saved beneficiary; own accounts need none', async () => {
     const asUser = { ...sender, collection: 'users' } as never
     await assert.rejects(transferTarget(payload, asUser, { toAccountNumber: oAcc.accountNumber }), /beneficiary first/)

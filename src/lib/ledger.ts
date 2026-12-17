@@ -10,6 +10,7 @@ export { cashAccountOfPosting } from './gl'
 import { CHART, CODES_BY_CURRENCY } from './gl'
 import { currencyOf, moneySetting, type Currency } from './currency'
 import { quote, rateMaxAgeHours } from './fx-rates'
+import { accountRestrictions, restrictionRefusal } from './restrictions'
 export { maskName }
 
 /**
@@ -216,6 +217,9 @@ async function post(payload: Payload, req: Partial<PayloadRequest>, entry: Entry
   // The posting is in the account's currency. Accounts a currency does not have (kwacha cash, loans, cards for a rand
   // account) refuse it here, before anything changes; writeJournal checks the same again.
   const currency = currencyOf(account.currency)
+  // A hold staff placed on the account (no debits, no credits, or both) refuses everything but staff corrections.
+  const restricted = restrictionRefusal(await accountRestrictions(payload, req, account.id), entry.direction, entry.type, entry.captureHold !== undefined)
+  if (restricted) throw new APIError(restricted, 409)
   if ([entry.contra, ...(entry.extraLines ?? []).map(l => l.code)].some(code => code in CHART && !CODES_BY_CURRENCY[currency].has(code))) throw new APIError('This service is available for kwacha accounts only.', 409)
   if (entry.direction === 'debit' && account.lockedUntil && new Date(account.lockedUntil) > new Date()) throw new APIError(`This account is locked as a fixed deposit until ${new Date(account.lockedUntil).toLocaleDateString('en-ZM', { timeZone: 'Africa/Lusaka', day: 'numeric', month: 'long', year: 'numeric' })}.`, 409)
   const balance = account.balance ?? 0
@@ -934,6 +938,7 @@ export async function placeHold(payload: Payload, req: Partial<PayloadRequest>, 
   const account = await payload.findByID({ collection: 'accounts', id: input.accountId, req: req as PayloadRequest, depth: 0, overrideAccess: true })
   if (account.status !== 'active') throw new APIError('This account is not active.', 409)
   // Card payments and Cash Send are kwacha only: refuse the reservation, so nothing is held that could never be paid.
+  if ((await accountRestrictions(payload, req, account.id)).noDebits) throw new APIError('Payments out of this account are restricted. Please contact us.', 409)
   if ((input.source === 'card' || input.source === 'cash-send') && currencyOf(account.currency) !== 'ZMW') throw new APIError('This service is available for kwacha accounts only.', 409)
   if (account.lockedUntil && new Date(account.lockedUntil) > new Date()) throw new APIError('This account is locked.', 409)
   const available = (account.balance ?? 0) - await heldAmount(payload, req, account.id)

@@ -7,7 +7,7 @@ import Image from 'next/image'
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import { formatMoney } from '@/lib/money'
 import { api, Banner, Field, PasswordField, primary, secondary, SelectField } from '../manshya/banking-ui'
-import { accountName, accountTypeName, Locked, noFilters, Statements, Transactions, type Account, type Data, type Filters } from '../manshya/AccountDashboard'
+import { accountName, accountTypeName, restrictionText, Locked, noFilters, Statements, Transactions, type Account, type Data, type Filters } from '../manshya/AccountDashboard'
 import { Cards, ForgotPassword, Loans, Notifications, Savings, Scheduled, Settings } from '../manshya/BankingExtras'
 import CashSend from '../manshya/CashSend'
 import Payments from '../manshya/Payments'
@@ -371,6 +371,7 @@ function HomeScreen({ name, lockable, data, account, unread, go, refresh }: { na
     </section>
     {!data.live && <Banner>Money services are not on yet.</Banner>}
     {account.status === 'pending-approval' && <Banner>Awaiting approval. We never ask for your PIN, password or codes.</Banner>}
+    {(account.restrictions?.noDebits || account.restrictions?.noCredits) && <Banner tone="error">{restrictionText(account.restrictions)} Call +260 955 548 500 for help.</Banner>}
     {['frozen', 'closed', 'declined'].includes(account.status) && <Banner tone="error">This account is {account.status}. Call +260 955 548 500 for help.</Banner>}
     {commitShown && !data.commitment!.paidAt && <button className="one-nudge" onClick={() => go('accounts', 'commitment')}><b>Founding commitment fee:</b> {money(data.commitment!.feeNgwee)} <span>Open</span></button>}
     <section className="content-card feature-panel favourites"><div className="section-head"><div><span>FAVOURITES</span><h2>Your shortcuts</h2></div><button className="app-button secondary small" onClick={() => setEditing(e => !e)}>{editing ? 'Done' : 'Edit'}</button></div>
