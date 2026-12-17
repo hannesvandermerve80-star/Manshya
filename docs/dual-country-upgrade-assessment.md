@@ -89,7 +89,7 @@ Software can supply controls, records and reports. It cannot supply a banking li
 ### Step B: database (before production in South Africa)
 Move from SQLite to PostgreSQL with the ledger on serialisable transactions, then rerun the full banking suite and cut-over on PostgreSQL. This is a large change and is best done after Step A on a staging environment.
 
-### Step C: hosting
+### Step C: hosting (owner decision, 17 December 2026: AWS Cape Town, af-south-1)
 Choose the South African provider and region, then set up:
 - staging and production environments
 - managed PostgreSQL with high availability, encryption at rest and point-in-time recovery
