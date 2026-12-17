@@ -3091,6 +3091,18 @@ await check('the general ledger cut-over runs once only', async () => {
     const failed = rec.checks.filter(c => !c.ok && !/cut-over/.test(c.name)).map(c => c.name)
     assert.deepEqual(failed, [])
   })
+  await check('Financial statements: each currency\'s balance sheet balances, and the period figures match the trial balance', async () => {
+    const { financialStatements } = await import('../../src/lib/financial-statements')
+    const end = new Date(Date.now() + 60_000).toISOString()
+    for (const c of ['ZMW', 'ZAR'] as const) {
+      const s = await financialStatements(payload, c, '1970-01-01T00:00:00.000Z', end)
+      assert.equal(s.balanced, true, `${c} balance sheet`)
+      const tb = await trialBalance(payload, undefined, c)
+      const tbOf = (type: string) => tb.rows.filter(r => r.type === type).reduce((n, r) => n + r.balance, 0)
+      assert.equal(s.totalAssets, tbOf('asset')); assert.equal(s.totalLiabilities, tbOf('liability'))
+      assert.equal(s.netIncome, tbOf('income') - tbOf('expense'))
+    }
+  })
   await check('money goes to someone else only through a saved beneficiary; own accounts need none', async () => {
     const asUser = { ...sender, collection: 'users' } as never
     await assert.rejects(transferTarget(payload, asUser, { toAccountNumber: oAcc.accountNumber }), /beneficiary first/)
