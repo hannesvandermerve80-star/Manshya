@@ -90,6 +90,7 @@ export default function AtmKiosk() {
   const [session, setSession] = useState<Session | null>(null), [bal, setBal] = useState<number | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const [qr, setQr] = useState<{ code: string; img: string } | null>(null), [typed, setTyped] = useState(''), [codePin, setCodePin] = useState(''), [askPin, setAskPin] = useState(false), [amount, setAmount] = useState(''), [to, setTo] = useState(''), [toName, setToName] = useState('')
   const [notes, setNotes] = useState<Notes | null>(null), [payRef, setPayRef] = useState(''), [receipt, setReceipt] = useState<Receipt | null>(null), [entries, setEntries] = useState<{ date: string; text: string; direction: string; amount: number }[]>([])
+  const [codeNotes, setCodeNotes] = useState<'any' | 'large' | 'small'>('any')
   const [noteChoice, setNoteChoice] = useState<{ options: { notes: Notes; count: number; label: string }[]; available: number[]; maxNotes: number } | null>(null), [chosen, setChosen] = useState<Notes | null>(null), [custom, setCustom] = useState(false)
   const [dep, setDep] = useState<Notes>({ ...NO_NOTES }), [idle, setIdle] = useState(0), [tKey, setTKey] = useState(() => crypto.randomUUID()), [pairKey, setPairKey] = useState('')
   const last = useRef(Date.now()), device = useRef(getDevice())
@@ -185,8 +186,15 @@ export default function AtmKiosk() {
   async function redeem() {
     if (typed.length === 10 && !askPin) { setError(''); setCodePin(''); setAskPin(true); return }
     setBusy(true); setError('')
-    try { const r = await call<{ reference: string; amount: number; notes: Record<string, number> }>(key, 'cashcode-redeem', { code: typed, pin: codePin }); setTyped(''); setCodePin(''); setAskPin(false); await payOut(r.reference, r.notes, 'Cash Send withdrawal', [], r.amount) }
-    catch (e) { setError(e instanceof Error ? e.message : 'Something went wrong.'); setCodePin(''); if (!(e instanceof Error && /PIN is not correct/.test(e.message))) { setTyped(''); setAskPin(false) } } finally { setBusy(false) }
+    // The recipient's note preference: larger notes (K100, K200), smaller notes (K10 to K50), or any (fewest notes).
+    const denominations = codeNotes === 'large' ? [200, 100] : codeNotes === 'small' ? [50, 20, 10] : undefined
+    try { const r = await call<{ reference: string; amount: number; notes: Record<string, number> }>(key, 'cashcode-redeem', { code: typed, pin: codePin, ...(denominations ? { denominations } : {}) }); setTyped(''); setCodePin(''); setAskPin(false); setCodeNotes('any'); await payOut(r.reference, r.notes, 'Cash Send withdrawal', [], r.amount) }
+    catch (e) {
+      const message = e instanceof Error ? e.message : 'Something went wrong.'
+      // The machine cannot pay in the notes chosen: nothing was used, keep the code and PIN and let them choose other notes.
+      if (/Choose other notes/.test(message)) { setError(`${message} Or choose "Any notes".`); return }
+      setError(message); setCodePin(''); if (!/PIN is not correct/.test(message)) { setTyped(''); setAskPin(false) }
+    } finally { setBusy(false) }
   }
   async function deposit() {
     setBusy(true); setError('')
@@ -252,6 +260,7 @@ export default function AtmKiosk() {
       <section><div className="atm-phone-visual"><div className="atm-phone-frame"><Logo compact /><div className="atm-fake-qr"><i /><i /><i /><i /></div><small>CASH SEND</small></div></div><span className="atm-label">MANSHYA CASH SEND</span><h1>Collect cash without a card.</h1><p>Enter the 10-digit Cash Send code, then the 4-digit withdrawal PIN. The sender gives you both.</p></section>
       {askPin ? <section className="atm-panel"><label>4-DIGIT WITHDRAWAL PIN</label><div className="atm-code-boxes" aria-label="PIN entered">{Array.from({ length: 4 }, (_, i) => <i key={i} className={codePin.length > i ? 'filled' : ''}>{codePin[i] ? '•' : ''}</i>)}</div>{err}
         <Keypad value={codePin} onChange={setCodePin} max={4} />
+        <label>YOUR NOTES</label><div className="atm-amount-grid">{([['any', 'Any notes'], ['large', 'K100 and K200'], ['small', 'K10 to K50']] as const).map(([v, label]) => <button key={v} className={codeNotes === v ? 'selected' : ''} onClick={() => setCodeNotes(v)}>{label}</button>)}</div>
         <button className="atm-primary" disabled={busy || codePin.length !== 4} onClick={() => void redeem()}>{busy ? 'Checking…' : 'Get cash'} <Icon name="arrow" /></button>
         <div className="atm-info"><Icon name="shield" size={19} /><p>After 3 wrong PINs the code is blocked and the money goes back to the sender.</p></div></section>
       : <section className="atm-panel"><label>10-DIGIT CASH SEND CODE</label><div className="atm-code-boxes" aria-label="Code entered">{Array.from({ length: 10 }, (_, i) => <i key={i} className={typed.length > i ? 'filled' : ''}>{typed[i] ? '•' : ''}</i>)}</div>{err}

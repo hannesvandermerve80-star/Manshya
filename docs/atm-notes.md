@@ -25,3 +25,16 @@ Cash Send codes still pay the fewest notes. The code redeem accepts the same `no
 
 ## Migration
 `20261218_073601_atm_notes_10_200` adds the K10 and K200 columns, starting at 0, so no cassette changes value. It runs in one transaction. Rolling it back is refused once any K10 or K200 note is recorded.
+
+## Cash Send at the machine (part 2)
+After the withdrawal PIN, the recipient chooses Any notes (the fewest), K100 and K200, or K10 to K50. If the machine cannot pay the amount in those notes, nothing is used: the code and PIN stay entered, and the recipient chooses again.
+
+## ATM monitoring (part 2)
+`/staff/reports/atm` is for operations, compliance, finance and audit staff. For each terminal it shows:
+- status and link (online within 2 minutes of a heartbeat, late within 15, otherwise offline)
+- notes by denomination, cash value and level (empty, low, or OK)
+- today's payouts and deposits, with counts
+- failed transactions (reversed or declined)
+- payouts still to settle
+
+"Needs attention" lists terminals with payouts to settle, terminals that are offline, low or empty, and terminals in maintenance, most urgent first. Below it is every payout the machine has not confirmed. The figures are worked out in `src/lib/atm-monitoring.ts` and covered by unit tests.
