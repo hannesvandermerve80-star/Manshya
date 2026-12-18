@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto'
 
 /**
  * Time-based one-time codes (RFC 6238, SHA-1, 6 digits, 30 seconds), as used by authenticator apps
@@ -65,21 +65,26 @@ export function otpauthUri(secret: string, account: string, issuer = 'Manshya ba
 }
 
 /** Secrets are stored encrypted (AES-256-GCM) under a key derived from the server secret. */
-function keyFrom(serverSecret: string) {
+const TAG_BYTES = 16
+function derive(serverSecret: string, purpose: string) {
   if (!serverSecret || serverSecret.length < 16) throw new Error('server secret missing')
-  return Buffer.from(hkdfSync('sha256', serverSecret, 'manshya', 'staff-mfa-secret-v1', 32))
+  return Buffer.from(hkdfSync('sha256', serverSecret, 'manshya', purpose, 32))
 }
+const keyFrom = (serverSecret: string) => derive(serverSecret, 'staff-mfa-secret-v1')
 export function sealSecret(secret: string, serverSecret: string): string {
   const iv = randomBytes(12)
-  const c = createCipheriv('aes-256-gcm', keyFrom(serverSecret), iv)
+  const c = createCipheriv('aes-256-gcm', keyFrom(serverSecret), iv, { authTagLength: TAG_BYTES })
   const body = Buffer.concat([c.update(secret, 'utf8'), c.final()])
   return `v1.${iv.toString('base64url')}.${c.getAuthTag().toString('base64url')}.${body.toString('base64url')}`
 }
 export function openSecret(sealed: string, serverSecret: string): string {
   const [v, iv, tag, body] = sealed.split('.')
   if (v !== 'v1' || !iv || !tag || !body) throw new Error('sealed secret malformed')
-  const d = createDecipheriv('aes-256-gcm', keyFrom(serverSecret), Buffer.from(iv, 'base64url'))
-  d.setAuthTag(Buffer.from(tag, 'base64url'))
+  const authTag = Buffer.from(tag, 'base64url')
+  // A shorter tag would weaken GCM's integrity check: insist on the full 16 bytes.
+  if (authTag.length !== TAG_BYTES) throw new Error('sealed secret malformed')
+  const d = createDecipheriv('aes-256-gcm', keyFrom(serverSecret), Buffer.from(iv, 'base64url'), { authTagLength: TAG_BYTES })
+  d.setAuthTag(authTag)
   return Buffer.concat([d.update(Buffer.from(body, 'base64url')), d.final()]).toString('utf8')
 }
 
@@ -91,4 +96,8 @@ export function newRecoveryCodes(count = 10): string[] {
   })
 }
 export const normaliseRecovery = (code: string) => code.toUpperCase().replace(/[^A-Z2-7]/g, '')
-export const recoveryHash = (code: string, serverSecret: string) => createHash('sha256').update(`${keyFrom(serverSecret).toString('hex')}:${normaliseRecovery(code)}`).digest('hex')
+/**
+ * Recovery codes are random (60 bits), not chosen by people, so a keyed MAC is the right protection (a slow password
+ * hash adds nothing): HMAC-SHA-256 under a key of its own, derived from the server secret.
+ */
+export const recoveryHash = (code: string, serverSecret: string) => createHmac('sha256', derive(serverSecret, 'staff-mfa-recovery-v1')).update(normaliseRecovery(code)).digest('hex')
