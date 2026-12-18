@@ -5,7 +5,10 @@ import { appAuth } from '@/lib/app-auth'
 import { isLocked } from '@/lib/app-lock'
 import { applicationFields, validateApplication, type ApplicationValues } from '@/lib/application-validation'
 import { randomUUID } from 'node:crypto'
-import { checkOrigin, rateLimit, readJsonObject, readMultipart } from '@/lib/request-security'
+import { checkOrigin, clientIp, rateLimit, readJsonObject, readMultipart } from '@/lib/request-security'
+import { cookies } from 'next/headers'
+import { DEVICE_COOKIE, deviceFor, newDeviceId, recordFailedSignIn, recordSignIn, requireTrustedDevice, validDeviceId } from '@/lib/devices'
+import { addNotification } from '@/lib/alerts'
 import { validateSupport, type SupportValues, signedInFormProblem } from '@/lib/support-validation'
 import { otpRequired, sendOtp, verifyOtp, type Channel } from '@/lib/otp'
 import { createHeldRequest, heldAmountFor, isBankingLive, limits, postTransfer, maskName, requireBankingLive } from '@/lib/ledger'
@@ -131,9 +134,11 @@ export async function POST(request: Request, context: Context) {
         if (operation === 'signup') {
           await payload.create({ collection: 'users', overrideAccess: false, context: { publicSignup: true }, data: { name, email, password } })
         }
-        await appAuth.login(email, password)
+        const signedIn = await appAuth.login(email, password)
+        if (signedIn) await deviceSignIn(payload, request, signedIn.id as number)
       } catch (error) {
         console.error(`[banking/${operation}]`, error instanceof Error ? error.message : error)
+        if (operation === 'login') await recordFailedSignIn(payload, { email, userAgent: request.headers.get('user-agent'), ip: clientIp(request) }).catch(() => undefined)
         return operation === 'login'
           ? json({ error: 'Email or password is incorrect, or sign-in is temporarily locked. Try again later.' }, 401)
           : json({ error: 'Unable to create this login. If you already registered, please log in.' }, 400)
@@ -163,7 +168,12 @@ export async function POST(request: Request, context: Context) {
       return json({ ok: true, reference: saved.reference })
     }
     if (!user) return json({ error: 'Please sign in to continue.' }, 401)
-    if (postOperations.includes(operation)) return await handlePost(operation, request, payload, user)
+    // A device the customer revoked is signed out on its next request.
+    const deviceId = (await cookies()).get(DEVICE_COOKIE)?.value
+    const device = await deviceFor(payload, user.id, deviceId)
+    if (device?.status === 'revoked') { await appAuth.logout(); return json({ error: 'This device was removed from your account. Sign in again.', signedOut: true }, 401) }
+    if (device && Date.now() - Date.parse(String((device as { lastSeenAt?: string }).lastSeenAt ?? 0)) > 5 * 60_000) await payload.update({ collection: 'devices', id: device.id, overrideAccess: true, depth: 0, data: { lastSeenAt: new Date().toISOString(), lastIp: clientIp(request) ?? undefined } })
+    if (postOperations.includes(operation)) return await handlePost(operation, request, payload, user, deviceId)
     if (operation === 'profile') {
       const body = await readJsonObject(request)
       const name = typeof body.name === 'string' ? body.name.trim() : ''
@@ -188,6 +198,12 @@ export async function POST(request: Request, context: Context) {
       requireBankingLive()
       const body = await readJsonObject(request)
       const mine = await spendingAccount(payload, user, body.fromAccountNumber)
+      // From a new device, money moves only between the customer's own accounts.
+      if (operation === 'withdraw') await requireTrustedDevice(payload, user.id, deviceId)
+      if (operation === 'transfer') {
+        const toNumber = typeof body.toAccountNumber === 'string' ? body.toAccountNumber.replace(/\s/g, '') : ''
+        if (!(await activeOwn(payload, user)).some(a => a.accountNumber === toNumber)) await requireTrustedDevice(payload, user.id, deviceId)
+      }
       if (operation === 'withdraw' && mine.type === 'Savings') return json({ error: 'Withdrawals are paid from your everyday account. Move money out of savings first.' }, 409)
       if (operation === 'lookup') {
         const number = typeof body.accountNumber === 'string' ? body.accountNumber.replace(/\s/g, '') : ''
@@ -310,4 +326,28 @@ export async function POST(request: Request, context: Context) {
     if (operation === 'signup') return json({ error: 'Unable to create this login. If you already registered, please log in.' }, 400)
     return json({ error: 'We could not save your changes. Please try again.' }, 500)
   }
+}
+
+/**
+ * After a password sign-in: give this browser a device id if it has none (httpOnly, two years), record the sign-in,
+ * and alert the customer when the device is new to them. Best effort: a failure here never blocks the sign-in, and an
+ * unrecorded device simply counts as new (limited) until it is recorded.
+ */
+async function deviceSignIn(payload: Awaited<ReturnType<typeof getPayload>>, request: Request, userId: number) {
+  try {
+    const jar = await cookies()
+    let id = jar.get(DEVICE_COOKIE)?.value
+    const secure = process.env.NODE_ENV === 'production' || Boolean(process.env.FIGMA_PUBLIC_URL?.startsWith('https://'))
+    const setId = (v: string) => jar.set(DEVICE_COOKIE, v, { httpOnly: true, secure, sameSite: 'lax', path: '/', maxAge: 2 * 365 * 24 * 3600 })
+    if (!validDeviceId(id)) { id = newDeviceId(); setId(id) }
+    const input = { userId, userAgent: request.headers.get('user-agent'), ip: clientIp(request) }
+    let result
+    try { result = await recordSignIn(payload, { ...input, deviceId: id }) }
+    catch (e) { if (!(e instanceof Error && e.message === 'device-id-in-use')) throw e; id = newDeviceId(); setId(id); result = await recordSignIn(payload, { ...input, deviceId: id }) }
+    if (result.isNew) {
+      const text = `New sign-in on ${result.label}. If this was not you, change your password now and call +260 955 548 500. Payments to others stay limited on this device until it is confirmed.`
+      await addNotification(payload, undefined, userId, 'New sign-in', text, 'security')
+      void emailAlert(payload, userId, 'New sign-in to your Manshya account', text, true)
+    }
+  } catch (error) { console.error('[devices] sign-in not recorded', error instanceof Error ? error.message : error) }
 }

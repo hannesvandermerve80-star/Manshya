@@ -192,6 +192,8 @@ export interface Config {
     'gl-accounts': GlAccount;
     'journal-entries': JournalEntry;
     'fx-rates': FxRate;
+    devices: Device;
+    'login-events': LoginEvent;
     leaders: Leader;
     vacancies: Vacancy;
     'job-applications': JobApplication;
@@ -247,6 +249,8 @@ export interface Config {
     'gl-accounts': GlAccountsSelect<false> | GlAccountsSelect<true>;
     'journal-entries': JournalEntriesSelect<false> | JournalEntriesSelect<true>;
     'fx-rates': FxRatesSelect<false> | FxRatesSelect<true>;
+    devices: DevicesSelect<false> | DevicesSelect<true>;
+    'login-events': LoginEventsSelect<false> | LoginEventsSelect<true>;
     leaders: LeadersSelect<false> | LeadersSelect<true>;
     vacancies: VacanciesSelect<false> | VacanciesSelect<true>;
     'job-applications': JobApplicationsSelect<false> | JobApplicationsSelect<true>;
@@ -2328,6 +2332,82 @@ export interface FxRate {
   createdAt: string;
 }
 /**
+ * Devices customers sign in from. A new device cannot move money to others until confirmed or 24 hours old.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "devices".
+ */
+export interface Device {
+  id: number;
+  user: number | User;
+  idHash: string;
+  label?: string | null;
+  status?: ('new' | 'trusted' | 'revoked') | null;
+  trustedBy?: ('first-device' | 'code' | 'time') | null;
+  trustedAt?: string | null;
+  revokedAt?: string | null;
+  firstSeenAt?: string | null;
+  lastSeenAt?: string | null;
+  firstIp?: string | null;
+  lastIp?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * Customer sign-ins. Failed attempts for unknown emails keep only a keyed hash of the email.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "login-events".
+ */
+export interface LoginEvent {
+  id: number;
+  user?: (number | null) | User;
+  emailHash?: string | null;
+  outcome: 'success' | 'failed';
+  newDevice?: boolean | null;
+  device?: (number | null) | Device;
+  label?: string | null;
+  ip?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
  * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "leaders".
  */
@@ -3175,6 +3255,14 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'fx-rates';
         value: number | FxRate;
+      } | null)
+    | ({
+        relationTo: 'devices';
+        value: number | Device;
+      } | null)
+    | ({
+        relationTo: 'login-events';
+        value: number | LoginEvent;
       } | null)
     | ({
         relationTo: 'leaders';
@@ -4206,6 +4294,44 @@ export interface FxRatesSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "devices_select".
+ */
+export interface DevicesSelect<T extends boolean = true> {
+  user?: T;
+  idHash?: T;
+  label?: T;
+  status?: T;
+  trustedBy?: T;
+  trustedAt?: T;
+  revokedAt?: T;
+  firstSeenAt?: T;
+  lastSeenAt?: T;
+  firstIp?: T;
+  lastIp?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "login-events_select".
+ */
+export interface LoginEventsSelect<T extends boolean = true> {
+  user?: T;
+  emailHash?: T;
+  outcome?: T;
+  newDevice?: T;
+  device?: T;
+  label?: T;
+  ip?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "leaders_select".
  */
 export interface LeadersSelect<T extends boolean = true> {
@@ -4722,6 +4848,8 @@ export interface CollectionQueryWidget {
       | 'gl-accounts'
       | 'journal-entries'
       | 'fx-rates'
+      | 'devices'
+      | 'login-events'
       | 'leaders'
       | 'vacancies'
       | 'job-applications'
@@ -4789,6 +4917,8 @@ export interface ActivityWidget {
           | 'gl-accounts'
           | 'journal-entries'
           | 'fx-rates'
+          | 'devices'
+          | 'login-events'
           | 'leaders'
           | 'vacancies'
           | 'job-applications'

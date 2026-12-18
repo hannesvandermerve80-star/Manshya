@@ -36,6 +36,7 @@ import * as migration_20261217_151138_account_restrictions from './20261217_1511
 import * as migration_20261218_064215_kyc_onboarding from './20261218_064215_kyc_onboarding';
 import * as migration_20261218_071932_kyc_part2 from './20261218_071932_kyc_part2';
 import * as migration_20261218_073601_atm_notes_10_200 from './20261218_073601_atm_notes_10_200';
+import * as migration_20261218_080153_devices_login_events from './20261218_080153_devices_login_events';
 
 export const migrations = [
   {
@@ -226,6 +227,11 @@ export const migrations = [
   {
     up: migration_20261218_073601_atm_notes_10_200.up,
     down: migration_20261218_073601_atm_notes_10_200.down,
-    name: '20261218_073601_atm_notes_10_200'
+    name: '20261218_073601_atm_notes_10_200',
+  },
+  {
+    up: migration_20261218_080153_devices_login_events.up,
+    down: migration_20261218_080153_devices_login_events.down,
+    name: '20261218_080153_devices_login_events'
   },
 ];

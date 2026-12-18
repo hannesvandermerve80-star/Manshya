@@ -7,6 +7,7 @@ import { cardNetworks, cardProgramme, getCardProcessor } from './card-processor'
 import { cardSecureError, cardSecureProblem, deviceKeyHex, encryptedPinInput, isCardSecureAction } from './card-secure'
 import { MastercardError, yymmFromExpiry } from './mastercard/core'
 import { allowedCurrencies, currencyOf, isCurrency, jurisdictionOf } from './currency'
+import { deviceFor, deviceTrusted, newDeviceHours, requireTrustedDevice } from './devices'
 import { claimPhysicalOrder, releasePhysicalOrder } from './card-physical'
 import { atmHash } from './atm'
 import { APIError, type Payload } from 'payload'
@@ -66,7 +67,7 @@ export async function spendingAccount(payload: Payload, user: User, accountNumbe
 }
 
 export const readOperations = ['beneficiaries', 'cards', 'notifications', 'bills', 'schedules', 'loans', 'profile-info', 'confirmation-letter', 'cashouts']
-export const postOperations = ['reset-request', 'reset-confirm', 'open-savings', 'savings-update', 'savings-lock', 'beneficiary-save', 'beneficiary-delete', 'bill-pay', 'loan-apply', 'schedule-create', 'schedule-cancel', 'card-request', 'card-action', 'notifications-read', 'prefs-save', 'address-save', 'contact-change-send', 'contact-change-verify', 'commitment-accept', 'cash-send', 'atm-lookup', 'atm-approve', 'cashout-cancel', 'loan-repay', 'proof-of-payment', 'account-open', 'card-secure', 'fx-quote']
+export const postOperations = ['reset-request', 'reset-confirm', 'open-savings', 'savings-update', 'savings-lock', 'beneficiary-save', 'beneficiary-delete', 'bill-pay', 'loan-apply', 'schedule-create', 'schedule-cancel', 'card-request', 'card-action', 'notifications-read', 'prefs-save', 'address-save', 'contact-change-send', 'contact-change-verify', 'commitment-accept', 'cash-send', 'atm-lookup', 'atm-approve', 'cashout-cancel', 'loan-repay', 'proof-of-payment', 'account-open', 'card-secure', 'fx-quote', 'devices-list', 'device-revoke', 'device-confirm-send', 'device-confirm-verify']
 
 export async function handleRead(operation: string, payload: Payload, user: User) {
   const own = { owner: { equals: user.id } }
@@ -143,7 +144,12 @@ export async function handlePublic(operation: string, request: Request, payload:
   return json({ ok: true })
 }
 
-export async function handlePost(operation: string, request: Request, payload: Payload, user: User) {
+export async function handlePost(operation: string, request: Request, payload: Payload, user: User, deviceId?: string) {
+  // Account takeover protection: from a device the customer has not confirmed (and that is under a day old), nothing
+  // can move money to others, add beneficiaries, change contact details or reveal card details.
+  if ((['beneficiary-save', 'cash-send', 'bill-pay', 'schedule-create', 'contact-change-send', 'contact-change-verify', 'atm-approve'] as const).includes(operation as never)) await requireTrustedDevice(payload, user.id, deviceId)
+  if (operation === 'card-secure') { const body = await request.clone().json().catch(() => ({})) as { action?: string }; if (body.action !== 'pin-key') await requireTrustedDevice(payload, user.id, deviceId) }
+  if (operation === 'devices-list' || operation === 'device-revoke' || operation === 'device-confirm-send' || operation === 'device-confirm-verify') return await handleDevices(operation, request, payload, user, deviceId)
   const body = await readJsonObject(request)
   const owner = { owner: { equals: user.id } }
 
@@ -578,3 +584,36 @@ export async function handlePost(operation: string, request: Request, payload: P
   return json({ error: 'Not found.' }, 404)
 }
 export { raiseFlag, riskLimits, formatMoney }
+
+/**
+ * The customer's devices: list them, revoke one (it is signed out on its next request; revoking the device in use is
+ * refused, sign out instead), and confirm the device in use with a one-time code sent to the verified email address.
+ */
+async function handleDevices(operation: string, request: Request, payload: Payload, user: User, deviceId?: string) {
+  const current = await deviceFor(payload, user.id, deviceId)
+  if (operation === 'devices-list') {
+    const rows = await payload.find({ collection: 'devices', depth: 0, limit: 50, pagination: false, overrideAccess: true, sort: '-lastSeenAt', where: { and: [{ user: { equals: user.id } }, { status: { not_equals: 'revoked' } }] } })
+    return json({ devices: rows.docs.map(d => ({ id: d.id, label: d.label, status: deviceTrusted(d) ? 'trusted' : 'new', lastSeenAt: d.lastSeenAt, firstSeenAt: d.firstSeenAt, current: String(d.id) === String(current?.id) })) })
+  }
+  const body = await readJsonObject(request)
+  if (operation === 'device-revoke') {
+    const target = (await payload.find({ collection: 'devices', depth: 0, limit: 1, overrideAccess: true, where: { and: [{ id: { equals: Number(body.id) } }, { user: { equals: user.id } }] } })).docs[0]
+    if (!target) return json({ error: 'Device not found.' }, 404)
+    if (String(target.id) === String(current?.id)) return json({ error: 'This is the device you are using. Sign out instead.' }, 409)
+    // Only a trusted device can remove another one, so a new device cannot lock the customer out of their own phone.
+    if (!deviceTrusted(current)) return json({ error: 'Remove devices from a device you have confirmed.' }, 403)
+    await payload.update({ collection: 'devices', id: target.id, depth: 0, overrideAccess: true, data: { status: 'revoked', revokedAt: new Date().toISOString() } })
+    await addNotification(payload, undefined, user.id, 'Device removed', `${target.label ?? 'A device'} was removed from your account.`, 'security')
+    return json({ ok: true })
+  }
+  if (!current) return json({ error: 'Sign in again on this device first.' }, 409)
+  if (deviceTrusted(current)) return json({ ok: true, trusted: true })
+  if (!user.email || !user.emailVerifiedAt) return json({ error: `Confirm your email address first, or wait ${newDeviceHours()} hours from your first sign-in on this device.` }, 409)
+  if (operation === 'device-confirm-send') { await sendOtp(payload, user.id, 'email', user.email); return json({ ok: true }) }
+  const code = typeof body.code === 'string' ? body.code.replace(/\s/g, '') : ''
+  if (!/^\d{6}$/.test(code)) return json({ error: 'Enter the 6-digit code.', errors: { code: 'Enter the 6-digit code.' } }, 400)
+  await verifyOtp(payload, user.id, 'email', user.email, code)
+  await payload.update({ collection: 'devices', id: current.id, depth: 0, overrideAccess: true, data: { status: 'trusted', trustedAt: new Date().toISOString(), trustedBy: 'code' } })
+  await addNotification(payload, undefined, user.id, 'Device confirmed', `${(current as { label?: string }).label ?? 'This device'} is now confirmed on your account.`, 'security')
+  return json({ ok: true, trusted: true })
+}
