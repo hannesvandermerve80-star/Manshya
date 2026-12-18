@@ -1,6 +1,6 @@
 import type { CollectionConfig } from 'payload'
 import type { FieldAccess } from 'payload'
-import { hasRole, noField } from './banking-access'
+import { hasRole, noField, LEDGER_READERS } from './banking-access'
 
 /** Only the system (the ledger seeding the chart) may set these fields; nobody may change them. */
 const systemOnly = { create: (({ req }) => req.context?.ledger === true) as FieldAccess, update: noField }
@@ -11,7 +11,7 @@ export const GlAccounts: CollectionConfig = {
   labels: { singular: 'GL account', plural: 'Chart of accounts' },
   admin: { group: 'Finance', useAsTitle: 'code', defaultColumns: ['code', 'name', 'type'], description: 'The bank\'s general ledger accounts. Balances are on Staff reports > General ledger.' },
   access: {
-    read: hasRole('operations', 'compliance'),
+    read: hasRole(...LEDGER_READERS),
     create: ({ req }) => req.context?.ledger === true,
     update: () => false,
     delete: () => false,

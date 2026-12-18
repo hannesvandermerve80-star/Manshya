@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { APIError, type CollectionConfig } from 'payload'
-import { noField, ownerOrStaff, staff, staffField } from './banking-access'
+import { noField, staffField, ownerOrRoles, CUSTOMER_SERVICE, superAdminOnly, hasRole } from './banking-access'
 import { supportTopics, validateSupport } from '../lib/support-validation'
 
 export const SupportRequests: CollectionConfig = {
@@ -8,7 +8,7 @@ export const SupportRequests: CollectionConfig = {
   admin: { group: 'Customer support', useAsTitle: 'reference', defaultColumns: ['reference', 'topic', 'name', 'status', 'createdAt'] },
   access: {
     create: ({ req }) => req.context.publicSupportRequest === true,
-    read: ownerOrStaff, update: staff, delete: staff,
+    read: ownerOrRoles(...CUSTOMER_SERVICE), update: hasRole('support', 'operations', 'compliance'), delete: superAdminOnly,
   },
   hooks: {
     beforeValidate: [({ data, operation, originalDoc, req }) => {

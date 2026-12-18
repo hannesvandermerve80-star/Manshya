@@ -2,7 +2,7 @@ import { currencyOf } from '../lib/currency'
 import { APIError, type CollectionConfig } from 'payload'
 import { sql } from '@payloadcms/db-sqlite'
 import { getCardProcessor, type CardNetwork } from '../lib/card-processor'
-import { hasRole, noField, ownerOrStaff, isStaff } from './banking-access'
+import { hasRole, noField, isStaff, ownerOrRoles, CUSTOMER_SERVICE } from './banking-access'
 
 /**
  * Debit card lifecycle: requested -> issued (staff add the last 4 digits and expiry) -> active (customer activates)
@@ -11,7 +11,7 @@ import { hasRole, noField, ownerOrStaff, isStaff } from './banking-access'
 export const Cards: CollectionConfig = {
   slug: 'cards',
   admin: { group: 'Banking operations', useAsTitle: 'reference', defaultColumns: ['reference', 'owner', 'status', 'last4', 'expiry'] },
-  access: { create: () => false, read: ownerOrStaff, update: hasRole('operations'), delete: () => false },
+  access: { create: () => false, read: ownerOrRoles(...CUSTOMER_SERVICE), update: hasRole('operations'), delete: () => false },
   hooks: {
     beforeChange: [async ({ data, operation, originalDoc, req }) => {
       // Cards are kwacha only in this release: a card is never linked to a rand account.

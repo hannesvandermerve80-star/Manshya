@@ -11,7 +11,7 @@ import { hasRole, noField } from './banking-access'
 export const RiskFlags: CollectionConfig = {
   slug: 'risk-flags',
   admin: { group: 'Banking operations', useAsTitle: 'rule', defaultColumns: ['rule', 'account', 'score', 'status', 'createdAt'] },
-  access: { create: () => false, read: hasRole('compliance', 'operations'), update: hasRole('compliance'), delete: () => false },
+  access: { create: () => false, read: hasRole('compliance', 'operations', 'audit'), update: hasRole('compliance'), delete: () => false },
   hooks: {
     beforeChange: [({ data, originalDoc, operation, req, context }) => {
       if (operation !== 'update' || context?.fraudRelease) return data

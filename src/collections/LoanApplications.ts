@@ -1,6 +1,6 @@
 import { currencyOf } from '../lib/currency'
 import { APIError, type CollectionConfig } from 'payload'
-import { hasRoleField, noField, ownerOrStaff, staffField } from './banking-access'
+import { hasRoleField, noField, staffField, ownerOrRoles, CUSTOMER_SERVICE } from './banking-access'
 
 /**
  * A customer's loan application. Created only by the signed-in customer through the server route.
@@ -13,7 +13,7 @@ export const LoanApplications: CollectionConfig = {
   admin: { group: 'Banking operations', useAsTitle: 'reference', defaultColumns: ['reference', 'owner', 'amount', 'termMonths', 'status', 'createdAt'] },
   // Loan decisions and payouts are made on the staff queue (src/lib/staff-money.ts), each in one ledger transaction.
   // Repayments update the loan from the ledger (context loanRepayment). No other path can change its status.
-  access: { create: () => false, read: ownerOrStaff, update: () => false, delete: () => false },
+  access: { create: () => false, read: ownerOrRoles(...CUSTOMER_SERVICE), update: () => false, delete: () => false },
   hooks: {
     beforeChange: [async ({ data, operation, originalDoc, context, req }) => {
       // Loans are kwacha only in this release: never paid into a rand account.

@@ -13,7 +13,7 @@ export const CommitmentFees: CollectionConfig = {
   slug: 'commitment-fees',
   labels: { singular: 'Commitment fee', plural: 'Commitment fees' },
   admin: { group: 'Banking operations', useAsTitle: 'externalReference', defaultColumns: ['externalReference', 'account', 'amountKwacha', 'method', 'createdAt'], description: 'Non-refundable founding fees paid before launch. These are not deposits and never change a balance.' },
-  access: { create: hasRole('teller', 'operations'), read: hasRole('teller', 'operations', 'compliance', 'support'), update: () => false, delete: () => false },
+  access: { create: hasRole('teller', 'operations'), read: hasRole('teller', 'operations', 'compliance', 'support', 'finance', 'audit'), update: () => false, delete: () => false },
   hooks: {
     beforeChange: [async ({ data, operation, req }) => {
       if (operation !== 'create') return data

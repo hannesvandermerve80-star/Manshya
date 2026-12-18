@@ -1,5 +1,5 @@
 import type { CollectionConfig } from 'payload'
-import { noField, ownerOrStaff } from './banking-access'
+import { noField, ownerOrRoles, CUSTOMER_SERVICE } from './banking-access'
 
 /**
  * Every card message from the card network: authorisations (approved or declined), captures, reversals and refunds.
@@ -9,7 +9,7 @@ import { noField, ownerOrStaff } from './banking-access'
 export const CardTransactions: CollectionConfig = {
   slug: 'card-transactions',
   admin: { group: 'Banking operations', useAsTitle: 'networkReference', defaultColumns: ['networkReference', 'kind', 'merchantName', 'amount', 'status', 'createdAt'], description: 'Card authorisations, captures, reversals and refunds from the card network. Read only.' },
-  access: { create: () => false, read: ownerOrStaff, update: () => false, delete: () => false },
+  access: { create: () => false, read: ownerOrRoles(...CUSTOMER_SERVICE), update: () => false, delete: () => false },
   fields: [
     { name: 'networkReference', access: { create: noField, update: noField }, type: 'text', required: true, unique: true, index: true, admin: { description: 'The network\'s reference for this message; the same reference is never processed twice.' } },
     { name: 'kind', access: { create: noField, update: noField }, type: 'select', required: true, options: [{ label: 'Purchase', value: 'purchase' }, { label: 'Refund', value: 'refund' }] },

@@ -1,0 +1,37 @@
+# Staff roles: who can reach what in the back office
+
+Every staff right also needs a session confirmed with two-step sign-in (docs/staff-mfa.md). A **super admin** can do
+everything a role can. Collections a role cannot read are hidden from its menu. Money is never changed by editing a
+record: all money moves go through the ledger with its own role and two-person rules (unchanged here).
+
+## Customer data (read)
+| Records | Operations | Compliance | Support | Teller | Finance | Treasury | HR | Audit |
+|---|---|---|---|---|---|---|---|---|
+| Customers (users) | ✓ | ✓ | ✓ | ✓ | | | | ✓ |
+| Accounts, transactions | ✓ | ✓ | ✓ | ✓ | ✓ | | | ✓ |
+| Holds | ✓ | ✓ | ✓ | | ✓ | | | ✓ |
+| Applications | ✓ | ✓ | ✓ | | | | | ✓ |
+| ID and address documents | ✓ | ✓ | | | | | | ✓ |
+| Beneficiaries, cards, card transactions, bill payments, withdrawal requests, scheduled transfers, loan applications, notifications | ✓ | ✓ | ✓ | | | | | ✓ |
+| Cash Send codes | ✓ | ✓ | ✓ | ✓ | | | | ✓ |
+| Customer enquiries | ✓ | ✓ | ✓ | | | | | ✓ |
+
+## Changing customer data
+- **Customers:** operations and compliance edit; only a super admin deletes. Operations can create a customer.
+- **Applications:** operations and compliance edit (decisions keep their own checks); only a super admin deletes.
+- **Customer enquiries:** support, operations and compliance answer; only a super admin deletes.
+
+## Finance, ledger and oversight (read)
+- General ledger (chart of accounts, journals): operations, compliance, finance, treasury, audit.
+- Deposits, adjustments, commitment fees, ATM cash events: as before, plus finance and audit.
+- Risk flags, screening matches, compliance log, sanctions list, gateway messages, ATM sessions: as before, plus audit.
+- Staff security events: compliance and audit.
+
+## Site content
+- Site images (media): anyone views; only operations and HR upload, change or delete (before: any signed-in user,
+  customers included).
+- Leadership profiles: operations. Vacancies and job applications: HR. Exchange rates: treasury (maker-checker).
+
+## Unchanged
+Roles are assigned only by a super admin. Staff pages keep their own role checks (staff queue: operations and
+compliance; teller desk: teller and operations; reports as listed on the dashboard).

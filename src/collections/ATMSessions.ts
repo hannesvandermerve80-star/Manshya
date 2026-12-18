@@ -6,7 +6,7 @@ export const ATMSessions: CollectionConfig = {
   slug: 'atm-sessions',
   labels: { singular: 'ATM session', plural: 'ATM sessions' },
   admin: { group: 'ATM network', defaultColumns: ['terminal', 'status', 'owner', 'expiresAt'] },
-  access: { create: () => false, read: hasRole('operations', 'compliance'), update: () => false, delete: () => false },
+  access: { create: () => false, read: hasRole('operations', 'compliance', 'audit'), update: () => false, delete: () => false },
   fields: [
     { name: 'codeHash', type: 'text', required: true, unique: true, index: true },
     { name: 'tokenHash', type: 'text', index: true },

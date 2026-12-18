@@ -1,5 +1,5 @@
 import { APIError, type CollectionConfig, type FieldAccess } from 'payload'
-import { hasRole, noField } from './banking-access'
+import { hasRole, noField, LEDGER_READERS } from './banking-access'
 
 /** Only the ledger may set these fields, and only when the journal is created; nobody may change them. */
 const ledgerOnly = { create: (({ req }) => req.context?.ledger === true) as FieldAccess, update: noField }
@@ -14,7 +14,7 @@ export const JournalEntries: CollectionConfig = {
   labels: { singular: 'Journal entry', plural: 'Journal entries' },
   admin: { group: 'Finance', useAsTitle: 'reference', defaultColumns: ['reference', 'source', 'narrative', 'createdAt'] },
   access: {
-    read: hasRole('operations', 'compliance'),
+    read: hasRole(...LEDGER_READERS),
     create: ({ req }) => req.context?.ledger === true,
     update: () => false,
     delete: () => false,

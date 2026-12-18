@@ -1,5 +1,5 @@
 import type { CollectionConfig } from 'payload'
-import { noField, ownerOrStaff } from './banking-access'
+import { noField, ownerOrRoles, CUSTOMER_SERVICE } from './banking-access'
 
 /**
  * A transfer the customer has scheduled (once, weekly or monthly). Created and cancelled only by the signed-in
@@ -9,7 +9,7 @@ import { noField, ownerOrStaff } from './banking-access'
 export const ScheduledTransfers: CollectionConfig = {
   slug: 'scheduled-transfers',
   admin: { group: 'Banking operations', useAsTitle: 'toAccountNumber', defaultColumns: ['owner', 'toAccountNumber', 'amount', 'frequency', 'nextRunAt', 'status'] },
-  access: { create: () => false, read: ownerOrStaff, update: () => false, delete: () => false },
+  access: { create: () => false, read: ownerOrRoles(...CUSTOMER_SERVICE), update: () => false, delete: () => false },
   fields: [
     { name: 'owner', type: 'relationship', relationTo: 'users', required: true, index: true, access: { create: noField, update: noField } },
     { name: 'account', type: 'relationship', relationTo: 'accounts', required: true, index: true },

@@ -2813,10 +2813,9 @@ await check('the general ledger cut-over runs once only', async () => {
     await payload.update({ collection: 'accounts', id: biz.id, overrideAccess: false, user: { ...ops, collection: 'admins' } as never, depth: 0, data: { directors: [{ fullName: 'Changed By Staff', idNumber: 'YY888888' }] } as never }).catch(() => null)
     const afterOps = await payload.findByID({ collection: 'accounts', id: biz.id, overrideAccess: true, depth: 0 }) as unknown as { directors: { fullName: string }[] }
     assert.deepEqual(afterOps.directors.map(d => d.fullName), ['Mary Banda'], 'field-level protection holds for staff too')
-    // Staff without an approval duty (HR) do not read directors' ID numbers.
+    // Staff without a customer duty (HR) cannot read the account at all, so not its directors' ID numbers either.
     const hr = await mkAdmin('hr', 'hr-dir')
-    const hrView = await payload.findByID({ collection: 'accounts', id: biz.id, overrideAccess: false, user: { ...hr, collection: 'admins' } as never, depth: 0 }) as unknown as { directors?: unknown[] }
-    assert.ok(!hrView.directors?.length, 'HR cannot read directors')
+    await denied(payload.findByID({ collection: 'accounts', id: biz.id, overrideAccess: false, user: { ...hr, collection: 'admins' } as never, depth: 0 }))
     const opsView = await payload.findByID({ collection: 'accounts', id: biz.id, overrideAccess: false, user: { ...ops, collection: 'admins' } as never, depth: 0 }) as unknown as { directors?: unknown[] }
     assert.equal(opsView.directors?.length, 1, 'operations staff, who approve accounts, can')
     const seen = await payload.findByID({ collection: 'accounts', id: biz.id, overrideAccess: false, user: asOwner, depth: 0 }) as unknown as { directors: unknown[] }
@@ -3220,6 +3219,57 @@ await check('the general ledger cut-over runs once only', async () => {
     assert.equal(dep.notes200, 10); assert.equal(dep.notes10, 26)
     const failed = (await reconcile(payload)).checks.filter(c => !c.ok && !/cut-over/.test(c.name)).map(c => c.name)
     assert.deepEqual(failed, [])
+  })
+  await check('Staff roles: each role reaches only the records its job needs; customer data is closed to HR and treasury; only super admins delete customers or applications', async () => {
+    const roles = ['operations', 'teller', 'compliance', 'support', 'hr', 'treasury', 'finance', 'audit', 'super-admin'] as const
+    const staffOf = Object.fromEntries(await Promise.all(roles.map(async r => [r, await mkAdmin(r, `matrix-${r}`)]))) as Record<typeof roles[number], { id: number }>
+    // Which roles may read each collection (super admins always may).
+    const expected: Record<string, string[]> = {
+      users: ['operations', 'compliance', 'support', 'teller', 'audit'],
+      accounts: ['operations', 'compliance', 'support', 'teller', 'finance', 'audit'],
+      transactions: ['operations', 'compliance', 'support', 'teller', 'finance', 'audit'],
+      holds: ['operations', 'compliance', 'support', 'finance', 'audit'],
+      'application-documents': ['operations', 'compliance', 'audit'],
+      applications: ['operations', 'compliance', 'support', 'audit'],
+      beneficiaries: ['operations', 'compliance', 'support', 'audit'],
+      cards: ['operations', 'compliance', 'support', 'audit'],
+      'withdrawal-requests': ['operations', 'compliance', 'support', 'audit'],
+      'support-requests': ['operations', 'compliance', 'support', 'audit'],
+      'journal-entries': ['operations', 'compliance', 'finance', 'treasury', 'audit'],
+      'risk-flags': ['operations', 'compliance', 'audit'],
+      'compliance-log': ['compliance', 'audit'],
+      'staff-security-events': ['compliance', 'audit'],
+      'fx-rates': ['treasury', 'operations', 'compliance', 'finance', 'audit'],
+    }
+    const problems: string[] = []
+    for (const [collection, allowed] of Object.entries(expected)) {
+      for (const role of roles) {
+        const ok = await payload.find({ collection: collection as never, ...as({ ...staffOf[role], collection: 'admins' }), limit: 1, depth: 0 }).then(() => true, () => false)
+        const should = role === 'super-admin' || allowed.includes(role)
+        if (ok !== should) problems.push(`${role} ${ok ? 'can' : 'cannot'} read ${collection}`)
+      }
+    }
+    assert.deepEqual(problems, [])
+    // Writing customer records: only operations and compliance edit customers and applications; nobody but a super
+    // admin deletes them; HR, treasury, finance, audit, teller and support cannot edit a customer.
+    const cust = await mkUser('matrix-cust')
+    for (const role of ['teller', 'support', 'hr', 'treasury', 'finance', 'audit'] as const) {
+      await denied(payload.update({ collection: 'users', id: cust.id, ...as({ ...staffOf[role], collection: 'admins' }), data: { name: 'Changed' } as never }))
+    }
+    await payload.update({ collection: 'users', id: cust.id, ...as({ ...staffOf.operations, collection: 'admins' }), data: { name: 'Changed by ops' } as never })
+    for (const role of ['operations', 'compliance', 'support'] as const) {
+      await denied(payload.delete({ collection: 'users', id: cust.id, ...as({ ...staffOf[role], collection: 'admins' }) }))
+    }
+    // Site images: customers and most staff cannot upload or delete; operations can.
+    await denied(payload.delete({ collection: 'media', where: { id: { equals: -1 } }, ...as({ ...cust, collection: 'users' }) }))
+    await denied(payload.delete({ collection: 'media', where: { id: { equals: -1 } }, ...as({ ...staffOf.finance, collection: 'admins' }) }))
+    await payload.delete({ collection: 'media', where: { id: { equals: -1 } }, ...as({ ...staffOf.operations, collection: 'admins' }) })
+    // Support requests: support answers them; finance cannot.
+    await denied(payload.update({ collection: 'support-requests', where: { id: { equals: -1 } }, ...as({ ...staffOf.finance, collection: 'admins' }), data: { status: 'closed' } as never }))
+    // Customers still read only their own records.
+    const ownAccount = await mkAccount(cust.id as number, 986)
+    const mine = await payload.find({ collection: 'accounts', ...as({ ...cust, collection: 'users' }), depth: 0 })
+    assert.deepEqual(mine.docs.map(d => d.id), [ownAccount.id])
   })
   await check('Staff two-step sign-in: no staff rights until the session is confirmed; set-up, replay, recovery codes, lockout, reset and secrets', async () => {
     const mfa = await import('../../src/lib/staff-mfa-server')

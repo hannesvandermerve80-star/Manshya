@@ -1,13 +1,13 @@
 import path from 'node:path'
 import { APIError, type CollectionConfig } from 'payload'
-import { noField, ownerOrStaff, roleOf, isStaff } from './banking-access'
+import { noField, roleOf, isStaff, ownerOrRoles } from './banking-access'
 
 export const ApplicationDocuments: CollectionConfig = {
   slug: 'application-documents',
   admin: { group: 'Banking applications', useAsTitle: 'filename', defaultColumns: ['filename', 'kind', 'owner', 'createdAt'] },
   access: {
     create: ({ req }) => req.user?.collection === 'users' && req.context.documentUpload === true,
-    read: ownerOrStaff,
+    read: ownerOrRoles('operations', 'compliance', 'audit'),
     // Staff record whether a document checks out (and the date on a proof of address); nothing else is ever changed.
     update: ({ req }) => isStaff(req) && ['super-admin', 'operations', 'compliance'].includes(roleOf(req) ?? ''),
     delete: () => false,

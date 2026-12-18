@@ -11,7 +11,7 @@ import { inLedgerTransaction } from '../lib/ledger'
 export const SanctionsEntries: CollectionConfig = {
   slug: 'sanctions-entries',
   admin: { group: 'Compliance', useAsTitle: 'name', defaultColumns: ['name', 'listSource', 'active', 'updatedAt'], description: 'Names customers are screened against. Changes screen every customer again.' },
-  access: { create: hasRole('compliance'), read: hasRole('compliance'), update: hasRole('compliance'), delete: () => false },
+  access: { create: hasRole('compliance'), read: hasRole('compliance', 'audit'), update: hasRole('compliance'), delete: () => false },
   hooks: {
     afterChange: [async ({ doc, previousDoc, operation, req }) => {
       const screeningChanged = operation === 'create' || doc.name !== previousDoc?.name || doc.aliases !== previousDoc?.aliases || doc.active !== previousDoc?.active
