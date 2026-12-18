@@ -6,6 +6,8 @@ import { verifyAppPin, APP_PIN_LOCKED_MESSAGE } from '@/lib/app-pin'
 import { clearLocked, hashPin, isLocked, pinProblem, setChallenge, setLocked, takeChallenge } from '@/lib/app-lock'
 import { pushPublicKey, pushReady } from '@/lib/push'
 import { checkOrigin, rateLimit, readJsonObject } from '@/lib/request-security'
+import { cookies } from 'next/headers'
+import { DEVICE_COOKIE, requireTrustedDevice } from '@/lib/devices'
 
 export const dynamic = 'force-dynamic'
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'private, no-store' } })
@@ -55,6 +57,8 @@ export async function POST(request: Request, { params }: Context) {
     }
     if (operation === 'pin-set') {
       const problem = pinProblem(body.pin); if (problem) return json({ error: problem }, 400)
+      // A new App PIN or fingerprint only from a device the customer has confirmed (account takeover protection).
+      await requireTrustedDevice(payload, u.id, (await cookies()).get(DEVICE_COOKIE)?.value)
       await confirm()
       await patch(payload, u.id, { appPinHash: hashPin(body.pin as string), appPinFails: 0 }); return json({ ok: true })
     }
@@ -79,6 +83,7 @@ export async function POST(request: Request, { params }: Context) {
     // ---- passkeys: the phone's own fingerprint or face check ----
     const { origin, id: rpID } = rp(request)
     if (operation === 'passkey-register-options') {
+      await requireTrustedDevice(payload, u.id, (await cookies()).get(DEVICE_COOKIE)?.value)
       await confirm()
       const options = await generateRegistrationOptions({ rpName: RP_NAME, rpID, userName: u.email, userDisplayName: u.name, userID: new TextEncoder().encode(String(u.id)), attestationType: 'none', authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'preferred', userVerification: 'required' }, excludeCredentials: passkeys.map(p => ({ id: p.id, transports: p.transports as never })) })
       await setChallenge(options.challenge, 'register', u.id); return json(options)

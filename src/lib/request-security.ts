@@ -37,6 +37,11 @@ export function rateLimit(request: Request, operation: string) {
   if (windows.size > 2000) windows.delete(windows.keys().next().value!)
   if (value.count > limit) throw new APIError('Too many requests. Please wait a few minutes and try again.', 429)
 }
+/** The caller's address as the platform reports it (x-real-ip, else the entry its proxy appended last). */
+export function clientIp(request: Request) {
+  const forwarded = request.headers.get('x-forwarded-for')?.split(',').map(part => part.trim()).filter(Boolean).pop()
+  return (request.headers.get('x-real-ip') || forwarded || '').trim().slice(0, 64) || null
+}
 export async function readBody(request: Request, maxBytes: number) {
   const length = request.headers.get('content-length')
   if (length && (!/^\d+$/.test(length) || Number(length) > maxBytes)) throw new APIError('The request is too large.', 413)

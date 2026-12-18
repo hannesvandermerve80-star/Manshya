@@ -18,6 +18,7 @@ import ProofOfPayment from '../manshya/ProofOfPayment'
 import SupportForm from '../manshya/SupportForm'
 import { Converter, QuoteForm, RateBoard } from '../manshya/FxExchange'
 import { AppSecurity } from '../manshya/app-security'
+import { Devices } from '../manshya/Devices'
 import { Icon, type IconName } from './icons'
 import { migrateFavourites } from './shortcuts'
 
@@ -219,7 +220,7 @@ export function Signed({ userId, name, lockable, onLockChanged, onSignOut }: { u
   } else body = <div className="page"><PageHead title="Profile and security" />
     <div className="one-form"><div className="content-card one-profile"><span className="large-avatar">{initials}</span><div><strong>{name}</strong><small>Account {account.accountNumber}</small><small>We never ask for your PIN, password or codes.</small></div>
       <button className="app-button secondary" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={17} /> {theme === 'dark' ? 'Light' : 'Dark'} mode</button></div>
-      <AppSecurity onChanged={onLockChanged} /><Settings /><Footer installEvent={installEvent} onSignOut={onSignOut} /></div></div>
+      <AppSecurity onChanged={onLockChanged} /><Devices /><Settings /><Footer installEvent={installEvent} onSignOut={onSignOut} /></div></div>
 
   return <>
     <aside className={`sidebar ${collapsed ? 'collapsed' : ''}`}>

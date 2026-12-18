@@ -3218,6 +3218,39 @@ await check('the general ledger cut-over runs once only', async () => {
     const failed = (await reconcile(payload)).checks.filter(c => !c.ok && !/cut-over/.test(c.name)).map(c => c.name)
     assert.deepEqual(failed, [])
   })
+  await check('Devices: first device trusted, a new device is limited until confirmed or a day old, revoked devices are not trusted, sign-ins and failures are logged, nobody edits the records', async () => {
+    const dev = await import('../../src/lib/devices')
+    const u = await mkUser('devices'), other = await mkUser('devices-other')
+    const phone = dev.newDeviceId(), laptop = dev.newDeviceId()
+    const first = await dev.recordSignIn(payload, { userId: u.id as number, deviceId: phone, userAgent: 'Mozilla/5.0 (Linux; Android 14) Chrome/131.0 Mobile', ip: '41.1.1.1' })
+    assert.equal(first.isNew, false, 'the first device is not reported as new'); assert.equal(first.device.status, 'trusted')
+    await dev.requireTrustedDevice(payload, u.id as number, phone)
+    const second = await dev.recordSignIn(payload, { userId: u.id as number, deviceId: laptop, userAgent: 'Mozilla/5.0 (Windows NT 10.0) Chrome/131.0', ip: '102.2.2.2' })
+    assert.equal(second.isNew, true); assert.equal(second.label, 'Chrome on Windows')
+    await denied(dev.requireTrustedDevice(payload, u.id as number, laptop))
+    await denied(dev.requireTrustedDevice(payload, u.id as number, undefined))
+    await denied(dev.requireTrustedDevice(payload, u.id as number, dev.newDeviceId()))
+    // Another customer's device id is never used for this customer.
+    await denied(dev.requireTrustedDevice(payload, other.id as number, phone))
+    await assert.rejects(dev.recordSignIn(payload, { userId: other.id as number, deviceId: phone, userAgent: null, ip: null }), /device-id-in-use/)
+    // A day later the new device is trusted without a code.
+    await payload.update({ collection: 'devices', id: second.device.id, overrideAccess: true, data: { firstSeenAt: new Date(Date.now() - 25 * 3_600_000).toISOString() } as never })
+    await dev.requireTrustedDevice(payload, u.id as number, laptop)
+    // Revoked: never trusted, whatever its age.
+    await payload.update({ collection: 'devices', id: first.device.id, overrideAccess: true, data: { status: 'revoked' } as never })
+    await denied(dev.requireTrustedDevice(payload, u.id as number, phone))
+    // Sign-ins are logged; a failure for an unknown email keeps only a keyed hash.
+    assert.equal((await payload.count({ collection: 'login-events', overrideAccess: true, where: { and: [{ user: { equals: u.id } }, { outcome: { equals: 'success' } }] } })).totalDocs, 2)
+    assert.equal(await dev.recordFailedSignIn(payload, { email: `nobody-${run}@example.com`, userAgent: null, ip: '1.2.3.4' }), null)
+    const unknown = (await payload.find({ collection: 'login-events', overrideAccess: true, sort: '-createdAt', limit: 1 })).docs[0]
+    assert.equal(unknown.user ?? null, null); assert.ok(unknown.emailHash && !String(unknown.emailHash).includes('@'))
+    // Customers and staff cannot create, edit or delete devices or sign-in records.
+    const asUser = { ...u, collection: 'users' } as never
+    await denied(payload.update({ collection: 'devices', id: second.device.id, overrideAccess: false, user: asUser, data: { status: 'trusted' } as never }))
+    await denied(payload.create({ collection: 'devices', overrideAccess: false, user: asUser, data: { user: u.id, idHash: 'x' } as never }))
+    await denied(payload.update({ collection: 'login-events', id: unknown.id, overrideAccess: false, user: asOps1().user, data: { outcome: 'success' } as never }))
+    await denied(payload.delete({ collection: 'login-events', id: unknown.id, overrideAccess: false, user: asOps1().user }))
+  })
   await check('money goes to someone else only through a saved beneficiary; own accounts need none', async () => {
     const asUser = { ...sender, collection: 'users' } as never
     await assert.rejects(transferTarget(payload, asUser, { toAccountNumber: oAcc.accountNumber }), /beneficiary first/)
