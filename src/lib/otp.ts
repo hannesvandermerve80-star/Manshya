@@ -47,5 +47,8 @@ export async function checkOtp(payload: Payload, userId: number, channel: Channe
 export async function verifyOtp(payload: Payload, userId: number, channel: Channel, destination: string, code: string) {
   await checkOtp(payload, userId, channel, destination, code)
   const now = new Date().toISOString()
-  await payload.update({ collection: 'users', id: userId, overrideAccess: true, depth: 0, data: channel === 'email' ? { emailVerifiedAt: now } : { phoneVerifiedAt: now, verifiedPhone: destination } })
+  // A verified number replaced by a different one is a contact change (fraud scoring watches the days after one).
+  const before = channel === 'phone' ? (await payload.findByID({ collection: 'users', id: userId, overrideAccess: true, depth: 0, select: { verifiedPhone: true } })).verifiedPhone : null
+  const changed = channel === 'phone' && Boolean(before) && before !== destination
+  await payload.update({ collection: 'users', id: userId, overrideAccess: true, depth: 0, data: (channel === 'email' ? { emailVerifiedAt: now } : { phoneVerifiedAt: now, verifiedPhone: destination, ...(changed ? { contactChangedAt: now } : {}) }) as never })
 }

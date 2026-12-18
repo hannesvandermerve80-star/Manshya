@@ -39,7 +39,7 @@ export const sensitiveActions = ['transfer-to-others', 'withdraw', 'beneficiary-
 export type SensitiveAction = (typeof sensitiveActions)[number]
 export const NEW_DEVICE_MESSAGE = `For your safety, this is limited on a new device. Confirm this device with a code under Security, or wait ${newDeviceHours()} hours.`
 
-type Found = { id: number | string; status?: string | null; firstSeenAt?: string | null; user?: unknown }
+type Found = { id: number | string; status?: string | null; firstSeenAt?: string | null; trustedBy?: string | null; user?: unknown }
 const ownerId = (d: Found) => String(typeof d.user === 'object' && d.user ? (d.user as { id: number | string }).id : d.user)
 
 /** The device a request comes from, for this customer; null when the cookie is missing or the device is someone else's. */

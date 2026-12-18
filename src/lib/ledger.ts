@@ -12,6 +12,7 @@ import { currencyOf, moneySetting, type Currency } from './currency'
 import { quote, rateMaxAgeHours } from './fx-rates'
 import { cashFields, cassetteOf, DENOMINATIONS, type NoteKey } from './atm'
 import { accountRestrictions, restrictionRefusal } from './restrictions'
+import { assessOutflow, flagForReview, refuseBlocked, type Assessment, type FraudContext } from './fraud'
 export { maskName }
 
 /**
@@ -392,9 +393,9 @@ export const requestHoldDays = () => { const n = Number(process.env.REQUEST_HOLD
  * availability check, the hold and the request commit together, so two requests (or a request and a card payment or
  * transfer) can never both count the same money. Staff paying it out spend the hold; rejecting it releases the hold.
  */
-export async function createHeldRequest<C extends 'withdrawal-requests' | 'bill-payments'>(payload: Payload, input: { collection: C; accountId: number | string; amount: number; reference: string; data: Record<string, unknown> }) {
+export async function createHeldRequest<C extends 'withdrawal-requests' | 'bill-payments'>(payload: Payload, input: { collection: C; accountId: number | string; amount: number; reference: string; data: Record<string, unknown>; fraud?: FraudContext }) {
   requireBankingLive()
-  return inLedgerTransaction(payload, undefined, async req => {
+  const result = await inLedgerTransaction(payload, undefined, async req => {
     const ownerId = input.data.owner as number | string
     const account = await payload.findByID({ collection: 'accounts', id: input.accountId, req: req as PayloadRequest, depth: 0, overrideAccess: true, select: { currency: true } })
     const currency = currencyOf(account.currency)
@@ -405,9 +406,14 @@ export async function createHeldRequest<C extends 'withdrawal-requests' | 'bill-
     const large = riskLimits(currency).largeAmount
     const structuring = await looksLikeStructuring(payload, req, ownerId, input.amount, large, undefined, currency)
     if (structuring) await raiseFlag(payload, req, input.accountId, 'structuring', `Several payments out today just under ${formatMoney(large, currency)}; latest ${formatMoney(input.amount, currency)} (${input.reference})`, input.reference)
+    const verdict = input.fraud ? await assessOutflow(payload, req, { ownerId, accountId: input.accountId, amount: input.amount, currency, available: await availableBalance(payload, req, input.accountId), context: input.fraud }) : null
+    if (verdict?.decision === 'block') return { blocked: verdict }
     const hold = await placeHold(payload, req, { accountId: input.accountId, amount: input.amount, sourceReference: input.reference, expiresAt: new Date(Date.now() + requestHoldDays() * 86_400_000), source: input.collection === 'withdrawal-requests' ? 'withdrawal' : 'bill-payment' })
+    if (verdict) await flagForReview(payload, req, verdict, input.reference)
     return payload.create({ collection: input.collection, req: req as PayloadRequest, depth: 0, overrideAccess: true, data: { ...input.data, reference: input.reference, account: input.accountId, amount: input.amount, hold: hold.id, status: 'pending' } as never })
   })
+  if (result && typeof result === 'object' && 'blocked' in result) return refuseBlocked(payload, result.blocked as Assessment)
+  return result
 }
 
 /** Release the funds a rejected or failed request reserved. No money moves; releasing a closed hold changes nothing. */
@@ -550,13 +556,13 @@ export const riskLimits = (currency: Currency = 'ZMW') => ({ largeAmount: moneyS
  * is subject to the transfer limits. Savings accounts can only send to the customer's own accounts.
  * `idempotencyKey` makes a retried request safe.
  */
-export async function postTransfer(payload: Payload, input: { fromAccountNumber: string; toAccountNumber: string; amount: number; narrative: string; idempotencyKey: string; ownerId: number | string }) {
+export async function postTransfer(payload: Payload, input: { fromAccountNumber: string; toAccountNumber: string; amount: number; narrative: string; idempotencyKey: string; ownerId: number | string; fraud?: FraudContext }) {
   requireBankingLive()
   const { fromAccountNumber, toAccountNumber, amount, narrative, idempotencyKey, ownerId } = input
   if (!isValidAccountNumber(toAccountNumber)) throw new APIError('Check the account number. It does not look right.', 400)
   if (fromAccountNumber === toAccountNumber) throw new APIError('You cannot send money to the same account.', 400)
   if (!Number.isSafeInteger(amount) || amount < limits().minimum) throw new APIError(`The minimum transfer is ${formatMoney(limits().minimum)}.`, 400)
-  return inLedgerTransaction(payload, undefined, async req => {
+  const result = await inLedgerTransaction(payload, undefined, async req => {
     const existing = await payload.find({ collection: 'transactions', req, depth: 0, limit: 1, overrideAccess: true, where: { reference: { in: [`TRF-${idempotencyKey}-OUT`, `OWN-${idempotencyKey}-OUT`] } } })
     if (existing.docs[0]) return { transaction: existing.docs[0], repeated: true, own: existing.docs[0].type === 'own-transfer-out', counterparty: { ownerId: 0, accountNumber: toAccountNumber } }
     const [from, to] = await Promise.all(['from', 'to'].map(async side => {
@@ -608,15 +614,20 @@ export async function postTransfer(payload: Payload, input: { fromAccountNumber:
         if (!saved.docs[0]) throw new APIError(`For your protection, the first payment to a new recipient is limited to ${money(cool.newRecipientLimit, fromCurrency)}. To send more, save them as a beneficiary and wait ${cool.hours} hours, or send a smaller amount first.`, 409)
       }
     }
+    // Fraud scoring (Phase 8): decided in this transaction; a stopped payment posts nothing.
+    const verdict = input.fraud ? await assessOutflow(payload, req, { ownerId, accountId: from.id, amount: debit, currency: fromCurrency, available: await availableBalance(payload, req, from.id), context: { ...input.fraud, counterparty: to.accountNumber } }) : null
+    if (verdict?.decision === 'block') return { blocked: verdict }
     const out = await post(payload, req, { accountId: from.id, direction: 'debit', amount: debit, type: 'transfer-out', contra, extraLines: feeLines, fx: fxEntry, groupId, reference: `TRF-${idempotencyKey}-OUT`, narrative: `Transfer to ${to.accountNumber}${fxNote}${clean ? `: ${clean}` : ''}`, counterpartyAccount: to.accountNumber, counterpartyName: maskName(toOwner?.name) })
     await post(payload, req, { accountId: to.id, direction: 'credit', amount: credit, type: 'transfer-in', contra, fx: fxEntry, groupId, reference: `TRF-${idempotencyKey}-IN`, narrative: `Transfer from ${from.accountNumber}${fxNote}${clean ? `: ${clean}` : ''}`, counterpartyAccount: from.accountNumber, counterpartyName: maskName(fromOwner?.name) })
+    if (verdict) await flagForReview(payload, req, verdict, out.reference)
     if (structuring) await raiseFlag(payload, req, from.id, 'structuring', `Several transfers today just under ${money(risk.largeAmount, fromCurrency)}; latest ${money(debit, fromCurrency)} to ${to.accountNumber}`, out.reference)
     if (debit >= risk.largeAmount) await raiseFlag(payload, req, from.id, 'large-transfer', `${money(debit, fromCurrency)} sent to ${to.accountNumber}${fxNote}`, out.reference)
     if (today.docs.length + 1 >= risk.burstCount) await raiseFlag(payload, req, from.id, 'rapid-transfers', `${today.docs.length + 1} transfers sent today from ${from.accountNumber}`, out.reference)
     return { transaction: out, repeated: false, own: false, counterparty: { ownerId: idOf(to.owner), accountNumber: to.accountNumber } }
   })
+  if ('blocked' in result && result.blocked) return refuseBlocked(payload, result.blocked)
+  return result
 }
-
 
 /**
  * The approved customer rate for one direction, newest first, if it was approved within FX_RATE_MAX_AGE_HOURS, and

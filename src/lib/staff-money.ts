@@ -1,7 +1,8 @@
 import { APIError, type Payload, type PayloadRequest } from 'payload'
 import { randomUUID } from 'node:crypto'
-import { inLedgerTransaction, payoutRecovery, placeHold, postAdjustment, postDeposit, postLoanDisbursement, postWithdrawal, raiseFlag, releaseHold, riskLimits, type CassetteChange } from './ledger'
+import { availableBalance, inLedgerTransaction, payoutRecovery, placeHold, postAdjustment, postDeposit, postLoanDisbursement, postWithdrawal, raiseFlag, releaseHold, riskLimits, type CassetteChange } from './ledger'
 import { looksLikeStructuring, requireOutflowAllowed } from './compliance'
+import { assessOutflow, flagForReview, refuseBlocked, type FraudContext } from './fraud'
 import { checkPin, hashPin } from './pin-hash'
 import { emailAlert } from './alerts'
 import { sendPush } from './push'
@@ -242,14 +243,14 @@ export type AtmRedemption = { location: string; cassette: CassetteChange; record
  * code and of the withdrawal PIN are stored. A repeated request (same request key) returns the first code's reference
  * and reserves nothing again; the code itself is shown only once.
  */
-export async function createCashSend(payload: Payload, input: { ownerId: number | string; accountId: number | string; amount: number; pin: string; requestKey: string }) {
+export async function createCashSend(payload: Payload, input: { ownerId: number | string; accountId: number | string; amount: number; pin: string; requestKey: string; fraud?: FraudContext }) {
   if (!/^[0-9a-f-]{36}$/i.test(input.requestKey)) throw new APIError('Refresh the page and try again.', 400)
   const pinProblem = withdrawalPinProblem(input.pin)
   if (pinProblem) throw new APIError(pinProblem, 400)
   if (!Number.isSafeInteger(input.amount) || input.amount < 1000) throw new APIError('Enter an amount of at least K 10.', 400)
   if (input.amount > cashOutLimitNgwee()) throw new APIError(`The most you can send in one Cash Send is ${formatMoney(cashOutLimitNgwee())}.`, 400)
   const pinHash = hashPin(input.pin) // slow by design: done before the ledger lock is taken
-  return inLedgerTransaction(payload, undefined, async req => {
+  const result = await inLedgerTransaction(payload, undefined, async req => {
     const r = req as PayloadRequest
     const repeat = (await payload.find({ collection: 'cash-out-codes', req: r, depth: 0, limit: 1, overrideAccess: true, where: { requestKey: { equals: input.requestKey } } })).docs[0]
     if (repeat) {
@@ -260,6 +261,9 @@ export async function createCashSend(payload: Payload, input: { ownerId: number 
     const open = await payload.count({ collection: 'cash-out-codes', req: r, overrideAccess: true, where: { and: [{ account: { equals: input.accountId } }, { status: { equals: 'ready' } }, { expiresAt: { greater_than: now.toISOString() } }] } })
     if (open.totalDocs >= 3) throw new APIError('You already have 3 Cash Sends waiting to be collected. Cancel one or wait for it to be collected.', 409)
     await requireOutflowAllowed(payload, req, input.ownerId, input.amount)
+    // Fraud scoring (Phase 8): a stopped Cash Send reserves nothing and creates no code.
+    const verdict = input.fraud ? await assessOutflow(payload, req, { ownerId: input.ownerId, accountId: input.accountId, amount: input.amount, currency: 'ZMW', available: await availableBalance(payload, req, input.accountId), context: input.fraud }) : null
+    if (verdict?.decision === 'block') return { blocked: verdict }
     if (await looksLikeStructuring(payload, req, input.ownerId, input.amount, riskLimits().largeAmount)) await raiseFlag(payload, req, input.accountId, 'structuring', `Several payments out today just under ${formatMoney(riskLimits().largeAmount)}; latest a ${formatMoney(input.amount)} Cash Send`)
     const reference = `CS-${randomUUID().slice(0, 8).toUpperCase()}`
     const expiresAt = new Date(now.getTime() + cashSendHours() * 3_600_000)
@@ -276,8 +280,11 @@ export async function createCashSend(payload: Payload, input: { ownerId: number 
       pinHash, pinFails: 0, hold: hold.id as number, requestKey: input.requestKey, expiresAt: expiresAt.toISOString(), status: 'ready', channel: 'counter',
     } })
     if (input.amount >= riskLimits().largeAmount) await raiseFlag(payload, req, input.accountId, 'large-withdrawal', `${formatMoney(input.amount)} Cash Send created (${reference})`, reference)
+    if (verdict) await flagForReview(payload, req, verdict, reference)
     return { repeated: false as const, reference, amount: input.amount, expiresAt: expiresAt.toISOString(), code }
   })
+  if ('blocked' in result && result.blocked) return refuseBlocked(payload, result.blocked)
+  return result
 }
 
 /**

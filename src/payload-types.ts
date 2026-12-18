@@ -443,6 +443,10 @@ export interface User {
   emailVerifiedAt?: string | null;
   phoneVerifiedAt?: string | null;
   verifiedPhone?: string | null;
+  /**
+   * Last change of email or mobile number. Fraud scoring treats payments in the following 3 days as riskier.
+   */
+  contactChangedAt?: string | null;
   contactAddress?: string | null;
   contactCity?: string | null;
   contactProvince?: string | null;
@@ -1277,15 +1281,34 @@ export interface Adjustment {
  */
 export interface RiskFlag {
   id: number;
-  rule: 'large-transfer' | 'rapid-transfers' | 'large-withdrawal' | 'new-beneficiary-large-payment' | 'structuring';
+  rule:
+    | 'large-transfer'
+    | 'rapid-transfers'
+    | 'large-withdrawal'
+    | 'new-beneficiary-large-payment'
+    | 'structuring'
+    | 'fraud-review'
+    | 'fraud-blocked';
   account: number | Account;
   detail?: string | null;
+  /**
+   * Fraud score at the time of the payment.
+   */
+  score?: number | null;
+  reasons?: string | null;
+  fingerprint?: string | null;
   transactionReference?: string | null;
   status?: ('open' | 'cleared' | 'escalated') | null;
   /**
-   * Internal. Record what you checked and why you cleared or escalated it.
+   * Internal. Record what you checked and why you cleared or escalated it. Clearing a stopped payment lets the customer send it once more.
    */
   note?: string | null;
+  clearedBy?: (number | null) | Admin;
+  clearedAt?: string | null;
+  /**
+   * When the released payment was sent.
+   */
+  releaseUsedAt?: string | null;
   createdBy?:
     | ({
         relationTo: 'users';
@@ -3703,9 +3726,15 @@ export interface RiskFlagsSelect<T extends boolean = true> {
   rule?: T;
   account?: T;
   detail?: T;
+  score?: T;
+  reasons?: T;
+  fingerprint?: T;
   transactionReference?: T;
   status?: T;
   note?: T;
+  clearedBy?: T;
+  clearedAt?: T;
+  releaseUsedAt?: T;
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;
@@ -4042,6 +4071,7 @@ export interface UsersSelect<T extends boolean = true> {
   emailVerifiedAt?: T;
   phoneVerifiedAt?: T;
   verifiedPhone?: T;
+  contactChangedAt?: T;
   contactAddress?: T;
   contactCity?: T;
   contactProvince?: T;

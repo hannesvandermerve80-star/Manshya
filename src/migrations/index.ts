@@ -37,6 +37,7 @@ import * as migration_20261218_064215_kyc_onboarding from './20261218_064215_kyc
 import * as migration_20261218_071932_kyc_part2 from './20261218_071932_kyc_part2';
 import * as migration_20261218_073601_atm_notes_10_200 from './20261218_073601_atm_notes_10_200';
 import * as migration_20261218_080153_devices_login_events from './20261218_080153_devices_login_events';
+import * as migration_20261218_084330_fraud_scoring from './20261218_084330_fraud_scoring';
 
 export const migrations = [
   {
@@ -232,6 +233,11 @@ export const migrations = [
   {
     up: migration_20261218_080153_devices_login_events.up,
     down: migration_20261218_080153_devices_login_events.down,
-    name: '20261218_080153_devices_login_events'
+    name: '20261218_080153_devices_login_events',
+  },
+  {
+    up: migration_20261218_084330_fraud_scoring.up,
+    down: migration_20261218_084330_fraud_scoring.down,
+    name: '20261218_084330_fraud_scoring'
   },
 ];

@@ -226,7 +226,7 @@ export async function POST(request: Request, context: Context) {
         // Someone else is paid only as a saved beneficiary; own accounts need none.
         const target = await transferTarget(payload, user, { beneficiaryId: body.beneficiaryId, toAccountNumber: body.toAccountNumber })
         const to = target.accountNumber
-        const result = await postTransfer(payload, { fromAccountNumber: mine.accountNumber, toAccountNumber: to, amount, narrative: typeof body.narrative === 'string' ? body.narrative : '', idempotencyKey: key, ownerId: user.id })
+        const result = await postTransfer(payload, { fromAccountNumber: mine.accountNumber, toAccountNumber: to, amount, narrative: typeof body.narrative === 'string' ? body.narrative : '', idempotencyKey: key, ownerId: user.id, fraud: { channel: 'transfer', device: device ? { firstSeenAt: device.firstSeenAt, trustedBy: device.trustedBy } : null } })
         // Between currencies the recipient gets the converted amount in their own currency.
         const sentText = formatMoney(amount, mine.currency)
         const fx = result.transaction.fx?.rate ? result.transaction.fx : null
@@ -252,7 +252,7 @@ export async function POST(request: Request, context: Context) {
       if (open.totalDocs >= 3) return json({ error: 'You already have 3 withdrawal requests waiting. Please wait for them to be processed.' }, 409)
       const reference = `WD-${randomUUID().slice(0, 8).toUpperCase()}`
       // The amount is reserved now, atomically with the availability check; paying it spends the hold, rejecting releases it.
-      await createHeldRequest(payload, { collection: 'withdrawal-requests', accountId: mine.id, amount, reference, data: { owner: user.id, payoutMethod: method, payoutDetails: details } })
+      await createHeldRequest(payload, { collection: 'withdrawal-requests', accountId: mine.id, amount, reference, data: { owner: user.id, payoutMethod: method, payoutDetails: details }, fraud: { channel: 'withdrawal', counterparty: details, device: device ? { firstSeenAt: device.firstSeenAt, trustedBy: device.trustedBy } : null } })
       if (amount >= riskLimits(currencyOf(mine.currency)).largeAmount) await raiseFlag(payload, {}, mine.id, 'large-withdrawal', `${formatMoney(amount, mine.currency)} withdrawal requested (${reference})`, reference)
       return json({ ok: true, reference, message: messages.withdrawalPending(reference) })
     }
