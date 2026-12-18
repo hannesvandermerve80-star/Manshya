@@ -79,7 +79,7 @@ export async function handleRead(operation: string, payload: Payload, user: User
   if (operation === 'loans') return json({ loans: await customerLoans(payload, user) })
   if (operation === 'schedules') {
     const rows = await payload.find({ collection: 'scheduled-transfers', overrideAccess: false, user, depth: 1, limit: 50, sort: '-createdAt', where: own })
-    return json({ schedules: rows.docs.map(r => ({ id: r.id, toAccountNumber: r.toAccountNumber, amount: r.amount, narrative: r.narrative ?? null, frequency: r.frequency, nextRunAt: r.nextRunAt, endsAt: r.endsAt ?? null, status: r.status, lastRunAt: r.lastRunAt ?? null, lastResult: r.lastResult ?? null, fromAccountNumber: typeof r.account === 'object' ? r.account.accountNumber : null })) })
+    return json({ schedules: rows.docs.map(r => ({ id: r.id, toAccountNumber: r.toAccountNumber, amount: r.amount, narrative: r.narrative ?? null, frequency: r.frequency, nextRunAt: r.nextRunAt, endsAt: r.endsAt ?? null, status: r.status, lastRunAt: r.lastRunAt ?? null, lastResult: r.lastResult ?? null, fromAccountNumber: typeof r.account === 'object' ? r.account.accountNumber : null, currency: typeof r.account === 'object' ? r.account.currency ?? 'ZMW' : 'ZMW' })) })
   }
   if (operation === 'cards') {
     const rows = await payload.find({ collection: 'cards', overrideAccess: false, user, depth: 1, limit: 10, sort: '-createdAt', where: own })
