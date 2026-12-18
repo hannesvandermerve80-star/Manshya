@@ -32,7 +32,7 @@ const POLICIES: [string, string, string][] = [
   ['Privacy Notice', 'Privacy', 'How we handle personal data'],
   ['Terms of use and account terms', 'Terms', 'Including the founding commitment terms'],
   ['Responsible AI', 'Responsible AI', 'How we use automated decisions'],
-  ['Cookie Notice', 'Cookies', 'The one essential cookie we use'],
+  ['Cookie Notice', 'Cookies', 'The essential cookies we use'],
 ]
 const filters: [string, string][] = [['', 'All'], ['leadership', 'Chair and Deputy'], ['executive', 'Executive'], ['non-executive', 'Non-Executive'], ['independent', 'Independent']]
 

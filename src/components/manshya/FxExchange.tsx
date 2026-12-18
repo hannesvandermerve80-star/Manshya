@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Field } from './banking-ui'
 import { signInAgain, signOutAndBack, takeDraft } from './draft'
 import { fxCurrencies, crossRate, type FxSnapshot } from '@/lib/fx'
+import { useMarket } from './useMarket'
 
 const buttonClass = 'inline-flex min-h-12 items-center justify-center rounded-xl bg-[#14C38E] px-5 py-3 text-sm font-semibold text-[#0B1F3A] transition hover:bg-[#42d3a7] disabled:cursor-wait disabled:opacity-60'
 const names = Object.fromEntries(fxCurrencies)
@@ -18,7 +19,16 @@ export function Freshness({ at }: { at: string }) {
   const live = Date.now() - +new Date(at) < 5 * 60_000
   return <span className="inline-flex items-center gap-1.5"><span aria-hidden className={`inline-block size-2 rounded-full ${live ? 'animate-pulse bg-[#14C38E]' : 'bg-[#b8860b]'}`} />{live ? 'Live' : 'Last published'} · {ago(at)}</span>
 }
-const majors = [['USD', 'ZMW'], ['EUR', 'ZMW'], ['GBP', 'ZMW'], ['ZAR', 'ZMW'], ['CNY', 'ZMW'], ['AED', 'ZMW']] as const
+/** The visitor's home currency and the major currencies shown against it. */
+function useHome() {
+  const { info } = useMarket()
+  const home = info.currency, other = home === 'ZAR' ? 'ZMW' : 'ZAR'
+  return { home, name: info.currencyName, majors: ['USD', 'EUR', 'GBP', other, 'CNY', 'AED'].map(c => [c, home] as const), strip: ['USD', 'EUR', 'GBP', other] }
+}
+/** Keep a currency field on the home currency when the visitor switches country (a choice of a third currency is kept). */
+function useFollowHome(value: string, set: (v: string) => void, home: string) {
+  useEffect(() => { if (value === 'ZMW' || value === 'ZAR') set(home) }, [home]) // eslint-disable-line react-hooks/exhaustive-deps
+}
 
 /** One shared request for every component on the page, kept for a minute so remounting never hammers the endpoint. */
 let shared: { at: number; promise: Promise<FxSnapshot> } | null = null
@@ -59,7 +69,9 @@ function DarkSelect({ id, label, value, onChange }: { id: string; label: string;
 
 export function Converter() {
   const { state, retry } = useRates()
-  const [amount, setAmount] = useState('1000'), [from, setFrom] = useState('USD'), [to, setTo] = useState('ZMW')
+  const { home } = useHome()
+  const [amount, setAmount] = useState('1000'), [from, setFrom] = useState('USD'), [to, setTo] = useState<string>(home)
+  useFollowHome(to, setTo, home)
   const clean = amount.replace(/,/g, '')
   const value = Number(clean)
   const valid = clean.trim() !== '' && /^\d{1,12}(\.\d{1,2})?$/.test(clean) && value > 0
@@ -90,22 +102,24 @@ export function Converter() {
   </div>
 }
 
-/** A compact live strip of kwacha rates for the home page. It shows nothing at all when rates are unavailable. */
+/** A compact live strip of rates against the visitor's home currency for the home page. It shows nothing at all when rates are unavailable. */
 export function RateStrip() {
   const { state } = useRates()
+  const { home, name, strip } = useHome()
   if (state.status !== 'ok') return null
-  const items = (['USD', 'EUR', 'GBP', 'ZAR'] as const).map(c => [c, crossRate(state.data.usdRates, c, 'ZMW')] as const).filter(([, r]) => r)
+  const items = strip.map(c => [c, crossRate(state.data.usdRates, c, home)] as const).filter(([, r]) => r)
   if (!items.length) return null
   return <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5 sm:p-6">
-    <div className="flex items-baseline justify-between gap-3"><h3 className="text-base font-semibold">Kwacha today</h3><p className="text-xs text-[var(--muted)]"><Freshness at={state.data.updatedAt} /></p></div>
-    <ul className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">{items.map(([c, r]) => <li key={c} className="rounded-xl bg-[var(--mint)] px-3 py-3"><span className="block text-xs font-medium text-[var(--muted)]">1 {c}</span><span className="block text-xl font-semibold tabular-nums">{rateText(r!)}</span><span className="block text-xs text-[var(--muted)]">ZMW</span></li>)}</ul>
+    <div className="flex items-baseline justify-between gap-3"><h3 className="text-base font-semibold">{name.charAt(0).toUpperCase() + name.slice(1)} today</h3><p className="text-xs text-[var(--muted)]"><Freshness at={state.data.updatedAt} /></p></div>
+    <ul className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">{items.map(([c, r]) => <li key={c} className="rounded-xl bg-[var(--mint)] px-3 py-3"><span className="block text-xs font-medium text-[var(--muted)]">1 {c}</span><span className="block text-xl font-semibold tabular-nums">{rateText(r!)}</span><span className="block text-xs text-[var(--muted)]">{home}</span></li>)}</ul>
   </div>
 }
 
 export function RateBoard() {
   const { state, retry } = useRates()
+  const { majors, name } = useHome()
   return <div className="rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-6 md:p-8">
-    <h2 className="text-xl font-semibold">What one unit buys in kwacha</h2>
+    <h2 className="text-xl font-semibold">What one unit buys in {name}</h2>
     {state.status === 'ok' ? <ul className="mt-4 divide-y divide-[var(--line)]">{majors.map(([c, z]) => { const r = crossRate(state.data.usdRates, c, z); return r ? <li key={c} className="flex items-center gap-4 py-3.5"><span aria-hidden="true" className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[var(--mint)] text-xs font-bold text-[var(--green)]">{c}</span><span className="min-w-0 flex-1"><span className="block font-semibold">{names[c]}</span><span className="block text-sm text-[var(--muted)] tabular-nums">1 ZMW = {rateText(1 / r)} {c}</span></span><span className="text-end"><span className="block text-xl font-semibold tabular-nums">{rateText(r)}</span><span className="block text-sm text-[var(--muted)]">ZMW</span></span></li> : null })}</ul> : state.status === 'loading' ? <div className="mt-4 space-y-3" role="status" aria-label="Loading reference rates">{majors.map(([c]) => <div key={c} className="h-14 animate-pulse rounded-xl bg-[var(--soft)]" />)}</div> : <p role="alert" className="mt-4 rounded-xl border border-[var(--danger)] p-4 text-sm text-[var(--danger)]">Reference rates are not available right now. We do not show estimated numbers. <button className="ms-1 min-h-11 underline underline-offset-4" onClick={retry}>Try again</button></p>}
     {state.status === 'ok' && <p className="mt-3 text-sm text-[var(--muted)]">Rate provider updated <Freshness at={state.data.updatedAt} />.</p>}
   </div>
@@ -116,7 +130,9 @@ const purposes = ['Paying a supplier abroad', 'Receiving export income', 'Invest
 
 /** With signedIn, the customer's name and email come from their account: the form does not ask for them. */
 export function QuoteForm({ signedIn = false, customerId }: { signedIn?: boolean; customerId?: number | string } = {}) {
-  const [v, setV] = useState<Quote>({ name: '', email: '', from: 'USD', to: 'ZMW', amount: '', purpose: purposes[0], notes: '', consent: false, website: '' })
+  const { home } = useHome()
+  const [v, setV] = useState<Quote>({ name: '', email: '', from: 'USD', to: home, amount: '', purpose: purposes[0], notes: '', consent: false, website: '' })
+  useFollowHome(v.to, t => setV(x => ({ ...x, to: t })), home)
   const [errors, setErrors] = useState<Record<string, string>>({}), [busy, setBusy] = useState(false), [error, setError] = useState(''), [reference, setReference] = useState(''), [sessionEnded, setSessionEnded] = useState(false), [wrongCustomer, setWrongCustomer] = useState(false)
   // A draft kept when the session ended comes back after signing in again.
   useEffect(() => { if (!signedIn || customerId === undefined) return; const d = takeDraft<Quote>('fxquote', customerId); if (d) setV(p => ({ ...p, from: d.from ?? p.from, to: d.to ?? p.to, amount: d.amount ?? p.amount, purpose: d.purpose ?? p.purpose, notes: d.notes ?? p.notes })) }, [signedIn, customerId])
@@ -169,18 +185,20 @@ export function QuoteForm({ signedIn = false, customerId }: { signedIn?: boolean
 
 function Headline() {
   const { state } = useRates()
-  const r = state.status === 'ok' ? crossRate(state.data.usdRates, 'USD', 'ZMW') : null
+  const { home, name } = useHome()
+  const r = state.status === 'ok' ? crossRate(state.data.usdRates, 'USD', home) : null
   return <div className="rounded-3xl bg-[#0B1F3A] p-6 text-white ring-1 ring-white/10 md:p-8" aria-live="polite">
-    <p className="text-sm text-white/70">US dollar in kwacha</p>
+    <p className="text-sm text-white/70">US dollar in {name}</p>
     <p className="mt-2 text-6xl font-semibold tracking-tight tabular-nums md:text-7xl">{r ? rateText(r) : <span className="text-white/30">––.––</span>}</p>
     <p className="mt-3 text-sm text-white/70">{r && state.status === 'ok' ? `1 USD · updated ${ago(state.data.updatedAt)}` : state.status === 'error' ? 'Rates are not available right now' : 'Loading the latest rate'}</p>
   </div>
 }
 
 export default function FxPage({ go }: { go: (page: string) => void }) {
+  const { home } = useHome()
   const steps = [['Check the reference rate', 'Mid-market, with the time of the latest update shown.'], ['Request a quote', 'Say what you sell, what you buy and how much.'], ['Treasury reviews it', 'A person reads your request and replies.'], ['Dealing with our treasury team', 'We confirm the rate and fees in your quote before you accept. Nothing is bought or sold until you accept it.']]
   return <>
-    <section className="bg-[var(--hero)]"><div className="section grid items-center gap-10 !py-14 lg:grid-cols-[1.2fr_.8fr]"><div><h1 className="max-w-[640px] text-[40px] leading-[1.05] font-semibold tracking-[-1.5px] md:text-[56px]">Know the rate before you move money.</h1><p className="mt-5 max-w-[560px] text-lg leading-8 text-[var(--muted)]">See where the kwacha stands against the currencies Zambian businesses use most, then ask our treasury team for a quote.</p><div className="mt-7 flex flex-wrap gap-3"><a href="#fx-convert" className="inline-flex min-h-12 items-center rounded-xl bg-[#14C38E] px-5 text-sm font-semibold text-[#0B1F3A] transition hover:bg-[#42d3a7]">Convert an amount</a><a href="#fx-quote" className="inline-flex min-h-12 items-center rounded-xl border border-[var(--line)] px-5 text-sm font-semibold transition hover:border-[var(--green)]">Request a quote</a></div></div><Headline /></div></section>
+    <section className="bg-[var(--hero)]"><div className="section grid items-center gap-10 !py-14 lg:grid-cols-[1.2fr_.8fr]"><div><h1 className="max-w-[640px] text-[40px] leading-[1.05] font-semibold tracking-[-1.5px] md:text-[56px]">Know the rate before you move money.</h1><p className="mt-5 max-w-[560px] text-lg leading-8 text-[var(--muted)]">See where the {home === 'ZAR' ? 'rand' : 'kwacha'} stands against the currencies {home === 'ZAR' ? 'South African' : 'Zambian'} businesses use most, then ask our treasury team for a quote.</p><div className="mt-7 flex flex-wrap gap-3"><a href="#fx-convert" className="inline-flex min-h-12 items-center rounded-xl bg-[#14C38E] px-5 text-sm font-semibold text-[#0B1F3A] transition hover:bg-[#42d3a7]">Convert an amount</a><a href="#fx-quote" className="inline-flex min-h-12 items-center rounded-xl border border-[var(--line)] px-5 text-sm font-semibold transition hover:border-[var(--green)]">Request a quote</a></div></div><Headline /></div></section>
     <section id="fx-convert" className="section grid items-start gap-6 lg:grid-cols-[1.1fr_.9fr]"><Converter /><RateBoard /></section>
     <section id="fx-quote" className="section !pt-0 grid items-start gap-10 lg:grid-cols-[.8fr_1.2fr]">
       <div><h2 className="text-[32px] leading-tight font-semibold tracking-[-1px]">Rates today, deals with our treasury team</h2>

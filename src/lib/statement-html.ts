@@ -1,4 +1,5 @@
 import { formatMoney } from './money'
+import { marketForCurrency } from './market'
 import { CURRENCY_INFO, currencyOf } from './currency'
 
 type Row = { createdAt: string; reference: string; narrative: string; direction: 'credit' | 'debit'; amount: number; balanceAfter: number }
@@ -21,8 +22,8 @@ table{width:100%;border-collapse:collapse;margin-top:8px}th,td{padding:6px 8px;b
 @media print{body{padding:0}.hint{display:none}}@media(max-width:600px){.grid{grid-template-columns:1fr 1fr}}</style></head><body>
 <header><div><h1>Manshya Bank</h1><div class="muted">Account statement · ${CURRENCY_INFO[currencyOf(input.currency)].name}</div></div><div style="text-align:right" class="muted">VINK Group Pty Ltd<br>Generated ${esc(input.generatedAt.toLocaleString('en-ZM', { timeZone: 'Africa/Lusaka' }))}</div></header>
 <p class="hint">To save a PDF, press Ctrl+P (or ⌘P) and choose "Save as PDF".</p>
-<p><b>${esc(input.holder)}</b><br>${esc(input.accountType)} account ${esc(maskAccount(input.accountNumber))} · Currency ZMW<br><span class="muted">Period: ${esc(period)}</span></p>
+<p><b>${esc(input.holder)}</b><br>${esc(input.accountType)} account ${esc(maskAccount(input.accountNumber))} · Currency ${currencyOf(input.currency)}<br><span class="muted">Period: ${esc(period)}</span></p>
 <div class="grid"><div class="box">Opening balance<b>${formatMoney(input.opening, input.currency)}</b></div><div class="box">Total money in<b>${formatMoney(credits, input.currency)}</b></div><div class="box">Total money out<b>${formatMoney(debits, input.currency)}</b></div><div class="box">Closing balance<b>${formatMoney(closing, input.currency)}</b></div></div>
 <table><thead><tr><th>Date</th><th>Reference</th><th>Description</th><th class="n">In (${sym})</th><th class="n">Out (${sym})</th><th class="n">Balance (${sym})</th></tr></thead><tbody>${input.rows.map(r => `<tr><td>${esc(day(r.createdAt))}</td><td>${esc(r.reference)}</td><td>${esc(r.narrative)}</td><td class="n">${r.direction === 'credit' ? (r.amount / 100).toFixed(2) : ''}</td><td class="n">${r.direction === 'debit' ? (r.amount / 100).toFixed(2) : ''}</td><td class="n">${(r.balanceAfter / 100).toFixed(2)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No transactions in this period.</td></tr>'}</tbody></table>
-<footer>VINK Group Pty Ltd (Reg. 2018/079316/07) trading as Manshya Bank · iMpandala Farmhouse, Shiwa Ng'andu Estate, Off Great North Road, Shiwa Ng'andu District, Muchinga Province, Zambia · +260 955 548 500<br>Check this statement and tell us within 30 days about anything you do not recognise.</footer></body></html>`
+<footer>VINK Group Pty Ltd (Reg. 2018/079316/07) trading as Manshya Bank · iMpandala Farmhouse, Shiwa Ng'andu Estate, Off Great North Road, Shiwa Ng'andu District, Muchinga Province, Zambia · ${marketForCurrency(input.currency).phone}<br>Check this statement and tell us within 30 days about anything you do not recognise.</footer></body></html>`
 }

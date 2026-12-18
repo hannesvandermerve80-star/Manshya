@@ -16,7 +16,7 @@ export default function WhatsappApply() {
       <p className="text-sm font-semibold">Prefer WhatsApp?</p>
       <p className="mt-1 text-sm leading-6 text-[var(--muted)]">Apply in a chat on your phone. You send your details, a photo of your ID, proof of address and a selfie. Your application then continues online, with the same review as on this page.</p>
       <a href={link} target="_blank" rel="noopener noreferrer" className="mt-4 inline-flex min-h-12 items-center justify-center rounded-xl bg-[#14C38E] px-5 py-3 text-sm font-semibold text-[#0B1F3A] hover:bg-[#42d3a7]">Apply on WhatsApp<span className="sr-only"> (opens WhatsApp in a new tab)</span></a>
-      <p className="mt-3 text-xs leading-5 text-[var(--muted)]">WhatsApp is operated by Meta. Photos you send pass through it. Zambian (+260) numbers only for now.</p>
+      <p className="mt-3 text-xs leading-5 text-[var(--muted)]">WhatsApp is operated by Meta. Photos you send pass through it. Zambian (+260) numbers only for now. South African applicants can apply on the website.</p>
     </div>
   )
 }

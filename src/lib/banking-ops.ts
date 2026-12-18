@@ -1,4 +1,5 @@
 import 'server-only'
+import { phonesText } from '@/lib/market'
 import { cancelCashCode, createCashSend, cashSendShown } from './staff-money'
 import { createHmac, randomUUID } from 'node:crypto'
 import { cashOutLimitNgwee, cashSendHours, withdrawalPinProblem } from './cash-code'
@@ -125,7 +126,7 @@ export async function handleRead(operation: string, payload: Payload, user: User
 export async function handlePublic(operation: string, request: Request, payload: Payload) {
   const body = await readJsonObject(request)
   const email = text(body.email, 254).toLowerCase()
-  if (!otpRequired()) return json({ error: 'Password reset by emailed code is not available right now. Please call +260 955 548 500 and we will help you after confirming your identity.' }, 503)
+  if (!otpRequired()) return json({ error: `Password reset by emailed code is not available right now. Please call ${phonesText()} and we will help you after confirming your identity.` }, 503)
   if (operation === 'reset-request') {
     try {
       const found = (await payload.find({ collection: 'users', overrideAccess: true, depth: 0, limit: 1, where: { email: { equals: email } } })).docs[0]

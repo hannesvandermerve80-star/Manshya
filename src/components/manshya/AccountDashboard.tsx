@@ -1,4 +1,5 @@
 'use client'
+import { marketForCurrency } from '@/lib/market'
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import Link from 'next/link'
 import { formatMoney } from '@/lib/money'
@@ -44,6 +45,7 @@ export default function AccountDashboard() {
   if (error) return <Banner tone="error">{error}</Banner>
   if (!data) return <div role="status" className={card}>Loading your account…</div>
   const { account } = data
+  const cm = marketForCurrency(account?.currency)
   if (!account) return <div className={card}><h2 className="text-2xl font-semibold">Open your account</h2><Link href="/apply" className={`${primary} mt-5`}>Start your application</Link></div>
   const active = account.status === 'active', opened = active || account.status === 'approved'
   const pick = async (number: string) => { setCurrent(number); setPage(1); setFilters(noFilters); setView('Transactions') }
@@ -63,16 +65,16 @@ export default function AccountDashboard() {
     {data.commitment && (account.status === 'approved' || data.commitment.paidAt) && (data.live ? !!data.commitment.paidAt : true) && <CommitmentPanel c={data.commitment} accountNumber={account.accountNumber} onDone={refresh} />}
     {account.status === 'approved' && data.live && <div className={card}><h2 className="text-2xl font-semibold">First deposit</h2>
       <p className="mt-3 text-sm leading-6 text-[var(--muted)]">Payment reference: <b className="text-[var(--text)]">{account.accountNumber}</b></p>
-      <p className="mt-3 text-sm leading-6">{data.depositInstructions ?? 'Call +260 955 548 500 for deposit details.'}</p></div>}
-    {(account.restrictions?.noDebits || account.restrictions?.noCredits) && <Banner tone="error">{restrictionText(account.restrictions)} Call +260 955 548 500 for help.</Banner>}
-    {['frozen', 'closed', 'declined'].includes(account.status) && <Banner tone="error">This account is {account.status}. Call +260 955 548 500 for help.</Banner>}
+      <p className="mt-3 text-sm leading-6">{data.depositInstructions ?? `Call ${cm.phone} for deposit details.`}</p></div>}
+    {(account.restrictions?.noDebits || account.restrictions?.noCredits) && <Banner tone="error">{restrictionText(account.restrictions)} Call {cm.phone} for help.</Banner>}
+    {['frozen', 'closed', 'declined'].includes(account.status) && <Banner tone="error">This account is {account.status}. Call {cm.phone} for help.</Banner>}
     {opened && <>
       <div className={`${card} flex flex-wrap items-center justify-between gap-4`}><div><h2 className="text-xl font-semibold">Manshya app</h2></div><Link href="/app" className={primary} aria-label="Open the Manshya app">Open</Link></div>
       <div className="flex flex-wrap gap-2" role="tablist" aria-label="Account actions">{tabs.map(x => <button key={x} role="tab" aria-selected={view === x} onClick={() => setView(x)} className={`min-h-11 rounded-xl px-4 text-sm font-semibold ${view === x ? 'bg-[#14C38E] text-[#0B1F3A]' : 'border border-[var(--line)] bg-[var(--surface)]'}`}>{x}{x === 'Notifications' && unread > 0 ? <span className="ml-2 rounded-full bg-[#0B1F3A] px-2 py-0.5 text-xs text-white" aria-label={`${unread} unread`}>{unread}</span> : null}</button>)}</div>
       {view === 'Transactions' && <Transactions data={data} filters={filters} setFilters={f => { setFilters(f); setPage(1) }} page={page} setPage={setPage} />}
       {view === 'Receive money' && <Locked locked={!data.live}><div className={card}><h2 className="text-2xl font-semibold">Receive money</h2>
         <dl className="mt-5 divide-y divide-[var(--line)] rounded-xl border border-[var(--line)] px-5"><Row label="Bank">Manshya Bank Ltd</Row><Row label="Account number"><span className="font-mono">{account.accountNumber}</span></Row><Row label="Account type">{account.type}</Row><Row label="Currency">Zambian kwacha (ZMW)</Row></dl>
-        <p className="mt-4 text-sm leading-6 text-[var(--muted)]">To add money from another bank or mobile money, pay using your account number as the reference. {data.depositInstructions ?? 'Call +260 955 548 500 for our deposit details.'} Deposits show here once we confirm them.</p></div></Locked>}
+        <p className="mt-4 text-sm leading-6 text-[var(--muted)]">To add money from another bank or mobile money, pay using your account number as the reference. {data.depositInstructions ?? `Call ${cm.phone} for our deposit details.`} Deposits show here once we confirm them.</p></div></Locked>}
       {view === 'Statements' && <Statements account={account} />}
       {view === 'Account letter' && <ConfirmationLetter />}
       {view === 'Notifications' && <Notifications onRead={loadUnread} />}

@@ -6,7 +6,16 @@
  * Zambian advocate review it, and confirm your registration status with the Office of the
  * Data Protection Commissioner, before relying on it. The statements about what the site
  * stores and where it is hosted describe the software as built; update them if that changes.
+ *
+ * SOUTH AFRICAN SECTIONS: DRAFT FOR LEGAL REVIEW. The sections headed "Customers in South Africa"
+ * were drafted against POPIA (Act 4 of 2013), PAIA (Act 2 of 2000), the Protected Disclosures Act
+ * (Act 26 of 2000) and the Prevention and Combating of Trafficking in Persons Act (Act 7 of 2013).
+ * A South African attorney must review them, and the information officer must be registered with
+ * the Information Regulator, before they are relied on.
  */
+import { phonesText } from './market'
+const PHONES = phonesText()
+
 export type LegalSection = { title: string; clauses: string[] }
 export type LegalDoc = {
   slug: string
@@ -25,25 +34,25 @@ const updated = '29 November 2026'
 
 export const privacyDoc: LegalDoc = {
   slug: 'privacy', title: 'Privacy Notice', eyebrow: 'MANSHYA LEGAL', version, updated,
-  intro: 'How Manshya collects, uses, shares and protects your personal data, and the rights you have under the Data Protection Act, 2021 of Zambia.',
+  intro: 'How Manshya collects, uses, shares and protects your personal data, and the rights you have under the Data Protection Act, 2021 of Zambia and, for customers in South Africa, the Protection of Personal Information Act, 2013 (POPIA).',
   summaryTitle: 'The short version',
   summary: [
     'We collect only what we need to handle your application or enquiry, verify who you are and meet the law.',
     'We never sell your personal data.',
     'Your application and uploaded documents are visible only to you and to authorised Manshya staff.',
-    'You can ask to see, correct or delete your data, and you can complain to the Data Protection Commissioner.',
+    'You can ask to see, correct or delete your data, and you can complain to the Data Protection Commissioner (Zambia) or the Information Regulator (South Africa).',
   ],
   sections: [
     { title: 'Who is responsible for your data', clauses: [
       'Manshya Bank Ltd, a division of VINK Group Pty Ltd (registration number 2018/079316/07), is the data controller for the personal data described in this notice.',
-      'Our address is iMpandala Farmhouse, Shiwa Ng’andu Estate, Off Great North Road, Shiwa Ng’andu District, Muchinga Province, Zambia. You can call us on +260 955 548 500 or use the Contact page and choose “General enquiry”, mentioning that your message is about privacy.',
+      `Our address is iMpandala Farmhouse, Shiwa Ng’andu Estate, Off Great North Road, Shiwa Ng’andu District, Muchinga Province, Zambia. You can call us on ${PHONES} or use the Contact page and choose “General enquiry”, mentioning that your message is about privacy.`,
     ] },
     { title: 'What we collect', clauses: [
       'Account details: your name, email address and a password. We store passwords only in protected (hashed) form, so we cannot read them.',
       'Application details: your full name, phone number, date of birth, nationality, type and number of your identity document (NRC or passport), address, city and province, employment, source of funds, monthly income, whether you are a politically exposed person, the account type you want and your consent choices.',
       'Documents: the files you upload to support your application, such as proof of identity and proof of address, and their type and size.',
       'Enquiries: your name, email address, topic and message when you contact us.',
-      'Technical data: our servers process your IP address and basic request information to deliver the site and keep it secure. We use one essential cookie to keep you signed in. See our Cookie Notice.',
+      'Technical data: our servers process your IP address and basic request information to deliver the site and keep it secure. We use two essential cookies: one keeps you signed in, and one recognises your device so that payments from a new device can be held until you confirm them. See our Cookie Notice.',
       'We do not collect biometric data, and we do not use advertising or tracking technologies on this site.',
     ] },
     { title: 'Why we use your data, and our lawful basis', clauses: [
@@ -78,12 +87,20 @@ export const privacyDoc: LegalDoc = {
     ] },
     { title: 'Your rights', clauses: [
       'Under the Data Protection Act, 2021 you can ask us whether we hold your personal data and for a copy of it; ask us to correct data that is wrong or incomplete; object to or ask us to restrict some uses; ask us to delete data we no longer need or are not allowed to keep; and withdraw consent that you gave.',
-      'To use a right, call +260 955 548 500 or use the Contact page. We may need to confirm who you are first. We will reply within the time the law allows.',
+      `To use a right, call ${PHONES} or use the Contact page. We may need to confirm who you are first. We will reply within the time the law allows.`,
       'Some rights are limited where the law requires us to keep or report information. For example, we cannot delete records we must keep for financial crime rules, and we may not be able to tell you about a report to the authorities.',
       'You can also complain to the Data Protection Commissioner, or go to court.',
     ] },
     { title: 'Children', clauses: [
       'Our services are for people aged 18 and over. We do not knowingly collect data from children. If you think a child has given us data, please contact us and we will delete it.',
+    ] },
+    { title: 'Customers in South Africa (draft for legal review)', clauses: [
+      'If you are in South Africa or open a rand account, the Protection of Personal Information Act, 2013 (POPIA) also applies. Manshya is the responsible party for your personal information. Our information officer can be reached through the Contact page by choosing “General enquiry” and mentioning POPIA.',
+      'We process your personal information only for the purposes in this notice, on the grounds POPIA allows: to conclude and perform our agreement with you, to comply with the law (including the Financial Intelligence Centre Act, 2001), to protect your legitimate interests and ours, or with your consent.',
+      'Our systems are hosted outside South Africa (see “Where your data is kept”). Under section 72 of POPIA we transfer personal information outside South Africa only where the recipient is bound by law, binding corporate rules or an agreement that gives protection substantially similar to POPIA, or where another ground in section 72 applies.',
+      'You can ask whether we hold personal information about you and for a copy of it, ask us to correct or delete it, and object to processing, as POPIA allows. You can request records under the Promotion of Access to Information Act, 2000 (PAIA); our PAIA manual will be published on this site.',
+      'If there are reasonable grounds to believe your personal information has been accessed by an unauthorised person, we will notify you and the Information Regulator as POPIA requires.',
+      'You can complain to the Information Regulator (South Africa) if you are not satisfied with how we handle your personal information.',
     ] },
     { title: 'Automated decisions', clauses: [
       'We do not currently make decisions about your application by automated means alone. A person reviews every application. If that changes, we will tell you and explain how you can ask for a person to review the decision. See our Responsible AI statement.',
@@ -99,7 +116,7 @@ export const cookiesDoc: LegalDoc = {
   intro: 'What cookies and similar technologies the Manshya website uses, and the choices you have.',
   summaryTitle: 'The short version',
   summary: [
-    'We use one essential cookie, and only after you sign in.',
+    'We use two essential cookies, and only when you sign in.',
     'We do not use advertising, tracking or analytics cookies.',
     'You can clear cookies in your browser at any time. If you do, you will be signed out.',
   ],
@@ -107,10 +124,11 @@ export const cookiesDoc: LegalDoc = {
     { title: 'What a cookie is', clauses: [
       'A cookie is a small text file that a website saves in your browser. Websites use cookies to remember you from one page to the next, for example to keep you signed in.',
     ] },
-    { title: 'The cookie we use', clauses: [
+    { title: 'The cookies we use', clauses: [
       'Name: app-session. Purpose: keeps you signed in to your Manshya portal while you use it. It is set when you sign in or register and is removed when you sign out. It expires automatically after 2 hours.',
       'This cookie is strictly necessary. It is marked HttpOnly, so scripts on the page cannot read it, and Secure on our live site, so it travels only over encrypted connections. It is not used to track you or to show you advertising.',
-      'Because it is strictly necessary to provide the service you asked for, it does not need your consent.',
+      'Name: manshya-device. Purpose: recognises this browser as one of your devices, so that a payment or a security change from a browser you have not used before can be held until you confirm it. It is set when you sign in or register, holds a random number only (we store a scrambled form of it, never the number itself), and expires after 2 years unless you remove the device in Security settings or clear your cookies. It is marked HttpOnly and, on our live site, Secure.',
+      'Because both cookies are strictly necessary to provide the service you asked for and to protect your account, they do not need your consent. This applies under the Electronic Communications and Transactions Act, 2021 (Zambia) and POPIA (South Africa).',
     ] },
     { title: 'What we do not use', clauses: [
       'We do not use advertising cookies, social media tracking pixels, or analytics cookies on this site.',
@@ -118,8 +136,8 @@ export const cookiesDoc: LegalDoc = {
       'If we later add analytics or any other optional cookie, we will update this notice and ask for your consent before the cookie is set.',
     ] },
     { title: 'Managing cookies', clauses: [
-      'You can block or delete cookies in your browser settings. If you block the app-session cookie, you will not be able to sign in.',
-      'For questions about cookies or your data, call +260 955 548 500 or use the Contact page. Our Privacy Notice explains how we handle your personal data.',
+      'You can block or delete cookies in your browser settings. If you block the app-session cookie, you will not be able to sign in. If you clear the manshya-device cookie, the next sign-in from this browser is treated as a new device.',
+      `For questions about cookies or your data, call ${PHONES} or use the Contact page. Our Privacy Notice explains how we handle your personal data.`,
     ] },
   ],
 }
@@ -149,9 +167,10 @@ export const responsibleAiDoc: LegalDoc = {
     ] },
     { title: 'The law that applies', clauses: [
       'Our use of personal data in any AI feature is governed by the Data Protection Act, 2021, including its rules on automated decision-making and on transfers of data outside Zambia, and by the Electronic Communications and Transactions Act, 2021. We will also follow guidance from the Bank of Zambia and other regulators.',
+      'For customers in South Africa (draft for legal review): POPIA also applies, including section 71, which limits decisions based solely on automated processing that have legal or similarly significant effects, and section 72 on transfers outside South Africa. We will also follow guidance from the Prudential Authority and the Financial Sector Conduct Authority.',
     ] },
     { title: 'Questions and concerns', clauses: [
-      'If you think an AI feature has treated you unfairly or made a mistake, tell us. Call +260 955 548 500 or use the Contact page. A person will look into it. You may also complain to the Bank of Zambia or the Data Protection Commissioner.',
+      `If you think an AI feature has treated you unfairly or made a mistake, tell us. Call ${PHONES} or use the Contact page. A person will look into it. You may also complain to the Bank of Zambia or the Data Protection Commissioner.`,
     ] },
   ],
 }
@@ -175,6 +194,7 @@ export const modernSlaveryDoc: LegalDoc = {
       'Zambian law: Article 14 of the Constitution of Zambia (protection from slavery and forced labour), the Anti-Human Trafficking Act, 2008, the Employment Code Act, 2019 (including its rules on child labour, forced labour and discrimination), the Financial Intelligence Centre Act, 2010 and the Prohibition and Prevention of Money Laundering Act, 2001.',
       'International standards: the International Labour Organization (ILO) core conventions, including Forced Labour (No. 29) and its 2014 Protocol, Abolition of Forced Labour (No. 105), Minimum Age (No. 138), Worst Forms of Child Labour (No. 182), Freedom of Association (No. 87), Right to Organise and Collective Bargaining (No. 98), Equal Remuneration (No. 100) and Discrimination (No. 111).',
       'Also: the Universal Declaration of Human Rights, the UN Protocol to Prevent, Suppress and Punish Trafficking in Persons (the Palermo Protocol), the UN Guiding Principles on Business and Human Rights, and the OECD Due Diligence Guidance for Responsible Business Conduct.',
+      'South African law (draft for legal review): section 13 of the Constitution of the Republic of South Africa (no slavery, servitude or forced labour), the Prevention and Combating of Trafficking in Persons Act, 2013, the Basic Conditions of Employment Act, 1997 (including its prohibition of child labour and forced labour) and the Employment Equity Act, 1998.',
     ] },
     { title: 'Our business and where the risks are', clauses: [
       'Our own workforce. We will employ people in Zambia on written contracts under the Employment Code Act. Direct risk is low, but we recognise that recruitment agencies, outsourced services and overseas or migrant workers can carry higher risk.',
@@ -206,7 +226,7 @@ export const modernSlaveryDoc: LegalDoc = {
       'Because we have not yet opened for business, we have no results to report. We will publish them in the first annual update after we start operating, including the things that did not go to plan.',
     ] },
     { title: 'Reporting a concern', clauses: [
-      'If you believe that Manshya, one of our suppliers or someone using our services is involved in slavery, forced or child labour or trafficking, tell us. Call +260 955 548 500, use the Contact page, or write to the Compliance Officer at our office address. You can do this anonymously, and we will protect you. See the Whistleblowing Policy for how we handle reports.',
+      `If you believe that Manshya, one of our suppliers or someone using our services is involved in slavery, forced or child labour or trafficking, tell us. Call ${PHONES}, use the Contact page, or write to the Compliance Officer at our office address. You can do this anonymously, and we will protect you. See the Whistleblowing Policy for how we handle reports.`,
       'If someone is in immediate danger, call the Zambia Police Service. You may also report trafficking to the Anti-Human Trafficking Secretariat of the Ministry of Home Affairs, or the Zambia Police Service Victim Support Unit.',
     ] },
     { title: 'Approval', clauses: [
@@ -229,6 +249,7 @@ export const whistleblowingDoc: LegalDoc = {
       'Manshya wants to hear about wrongdoing early, from the people best placed to see it. This policy sets out how to raise a concern, what we will do about it, and how we protect the person who raises it.',
       'It is based on recognised good practice: ISO 37002 (Whistleblowing management systems), the principles of the EU Whistleblower Directive (2019/1937), the UK Public Interest Disclosure Act, 1998, the ILO and OECD guidance on protecting whistleblowers, and the Zambian Public Interest Disclosure (Protection of Whistleblowers) Act, 2010. We apply these standards to everyone, whether or not a particular law covers them.',
       'We follow five principles: confidentiality, protection from retaliation, fair and impartial investigation, independence from the people involved, and proportionality.',
+      'For people in South Africa (draft for legal review), the Protected Disclosures Act, 2000 also protects employees and workers who make a disclosure in good faith, and this policy is applied consistently with it.',
     ] },
     { title: 'Who can raise a concern', clauses: [
       'Anyone: current and former employees, directors, job applicants, contractors, agency workers, interns, volunteers, suppliers and their workers, customers and members of the public.',
@@ -236,10 +257,10 @@ export const whistleblowingDoc: LegalDoc = {
     { title: 'What you can report', clauses: [
       'Any serious suspected wrongdoing, past, present or likely, including: fraud, bribery or corruption; money laundering, terrorist financing or sanctions breaches; theft or misuse of customer money or data; breaches of banking, data-protection, consumer-protection or employment law; misreporting or concealing information from the Bank of Zambia or another regulator; modern slavery, forced or child labour and human trafficking; harassment, discrimination or abuse; threats to health, safety or the environment; conflicts of interest; deliberately hiding any of these; and retaliation against someone who has raised a concern.',
       'You do not need proof. You only need a reasonable belief that what you are reporting is true. If you are wrong, but you reported honestly, you are still protected.',
-      'This policy is not for ordinary complaints about a product or service. Use the Contact page or call +260 955 548 500 for those. Personal grievances at work follow the staff grievance procedure, unless they involve wrongdoing of the kind listed above.',
+      `This policy is not for ordinary complaints about a product or service. Use the Contact page or call ${PHONES} for those. Personal grievances at work follow the staff grievance procedure, unless they involve wrongdoing of the kind listed above.`,
     ] },
     { title: 'How to raise a concern', clauses: [
-      'By telephone: call +260 955 548 500 and ask to speak to the Compliance Officer about a confidential matter.',
+      `By telephone: call ${PHONES} and ask to speak to the Compliance Officer about a confidential matter.`,
       'In writing: write to the Compliance Officer, Manshya, iMpandala Farmhouse, Shiwa Ng’andu Estate, Off Great North Road, Shiwa Ng’andu District, Muchinga Province, Zambia, marking the envelope “Private and confidential: whistleblowing”. You may also send it through the Contact page, choosing the topic that fits and marking it confidential.',
       'If your concern is about the Compliance Officer or senior management, address it to the Chairperson of the board of VINK Group Pty Ltd at the same address.',
       'We will set up an independent reporting line, run by a third party, before we open for business, and will publish its details here. Until then, the channels above apply.',
@@ -284,7 +305,7 @@ export const accessibilityDoc: LegalDoc = {
   summary: [
     'We build for keyboards, screen readers, large text and small phone screens, and we test as we go.',
     'We have not had an independent accessibility audit, so we do not claim to meet any formal standard.',
-    'If you cannot use something, call +260 955 548 500 and we will help you do it another way.',
+    `If you cannot use something, call ${PHONES} and we will help you do it another way.`,
   ],
   sections: [
     { title: 'What we do', clauses: [
@@ -297,7 +318,7 @@ export const accessibilityDoc: LegalDoc = {
       'Our app does not yet offer voice banking or a dedicated simple mode.',
     ] },
     { title: 'Tell us about a problem', clauses: [
-      'Call +260 955 548 500 or use the contact form and tell us the page, what you were trying to do and what got in the way. We will help you complete what you needed and use your report to fix the problem.',
+      `Call ${PHONES} or use the contact form and tell us the page, what you were trying to do and what got in the way. We will help you complete what you needed and use your report to fix the problem.`,
     ] },
   ],
 }
