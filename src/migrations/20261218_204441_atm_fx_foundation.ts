@@ -30,7 +30,7 @@ export async function down({ db }: MigrateDownArgs): Promise<void> {
   if ((await n('cash_currency_permissions')) > 0 || (await n('atm_fees')) > 0) throw new Error('Refusing to roll back: cash currency permissions or ATM fees exist. Roll forward with a fix instead.')
   const foreign = (await db.all<{ n: number }>(sql`SELECT COUNT(*) AS n FROM \`journal_entries\` WHERE \`currency\` NOT IN ('ZMW', 'ZAR');`))[0]?.n ?? 0
   if (foreign > 0) throw new Error('Refusing to roll back: foreign banknote journals exist.')
-  await downStatements(db)
+  await atomically(db, () => downStatements(db))
 }
 
 async function upStatements(db: Db): Promise<void> {
@@ -239,14 +239,6 @@ async function upStatements(db: Db): Promise<void> {
 }
 
 async function downStatements(db: Db): Promise<void> {
-  await db.run(sql`DROP TABLE \`cash_currency_permissions\`;`)
-  await db.run(sql`DROP TABLE \`cash_currency_permissions_rels\`;`)
-  await db.run(sql`DROP TABLE \`_cash_currency_permissions_v\`;`)
-  await db.run(sql`DROP TABLE \`_cash_currency_permissions_v_rels\`;`)
-  await db.run(sql`DROP TABLE \`atm_fees\`;`)
-  await db.run(sql`DROP TABLE \`atm_fees_rels\`;`)
-  await db.run(sql`DROP TABLE \`_atm_fees_v\`;`)
-  await db.run(sql`DROP TABLE \`_atm_fees_v_rels\`;`)
   await db.run(sql`PRAGMA foreign_keys=OFF;`)
   await db.run(sql`CREATE TABLE \`__new_payload_locked_documents_rels\` (
   	\`id\` integer PRIMARY KEY NOT NULL,
@@ -413,4 +405,13 @@ async function downStatements(db: Db): Promise<void> {
   await db.run(sql`CREATE INDEX \`payload_locked_documents_rels_otp_challenges_id_idx\` ON \`payload_locked_documents_rels\` (\`otp_challenges_id\`);`)
   await db.run(sql`CREATE INDEX \`payload_locked_documents_rels_whatsapp_sessions_id_idx\` ON \`payload_locked_documents_rels\` (\`whatsapp_sessions_id\`);`)
   await db.run(sql`CREATE INDEX \`payload_locked_documents_rels_push_subscriptions_id_idx\` ON \`payload_locked_documents_rels\` (\`push_subscriptions_id\`);`)
+  // The collections' own tables go last: dropping one while the locked-documents table still references it fails.
+  await db.run(sql`DROP TABLE \`cash_currency_permissions\`;`)
+  await db.run(sql`DROP TABLE \`cash_currency_permissions_rels\`;`)
+  await db.run(sql`DROP TABLE \`_cash_currency_permissions_v\`;`)
+  await db.run(sql`DROP TABLE \`_cash_currency_permissions_v_rels\`;`)
+  await db.run(sql`DROP TABLE \`atm_fees\`;`)
+  await db.run(sql`DROP TABLE \`atm_fees_rels\`;`)
+  await db.run(sql`DROP TABLE \`_atm_fees_v\`;`)
+  await db.run(sql`DROP TABLE \`_atm_fees_v_rels\`;`)
 }
