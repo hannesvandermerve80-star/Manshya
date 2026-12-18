@@ -1,6 +1,7 @@
 import { APIError, type Payload, type PayloadRequest } from 'payload'
 import { sql } from '@payloadcms/db-sqlite'
 import { currencies, currencyOf, ledgerCurrencies, CASH_ONLY, type Currency, type LedgerCurrency } from './currency'
+import { cassettesOf, cassetteValues } from './atm'
 
 /**
  * General ledger (double entry).
@@ -69,11 +70,13 @@ export function settlementAccountFor(channel: string): GlCode {
  * Accounts that may carry each currency. Kwacha uses the whole chart. Rand has no cash, mobile money, loan or card
  * accounts in this release, so a rand journal can never reach the kwacha notes in ATMs and drawers.
  */
-const CASH_ONLY_CODES = new Set<GlCode>(['1020', '1900', '1960', '1970'])
+const CASH_ONLY_CODES = new Set<GlCode>(['1010', '1020', '1900', '1960', '1970'])
 export const CODES_BY_CURRENCY: Record<LedgerCurrency, ReadonlySet<GlCode>> = {
   ZMW: new Set(Object.keys(CHART) as GlCode[]),
-  ZAR: new Set<GlCode>(['1030', '1900', '1950', '1970', '2010', '2020', '2030', '4100', '4300', '5100']),
-  // Cash-only currencies (foreign banknotes in ATMs): the notes (1020), count differences (1960), the foreign exchange
+  // Rand: bank-transfer accounts, plus rand banknotes for ATMs in South Africa (vault 1010, cassettes 1020, count
+  // differences 1960).
+  ZAR: new Set<GlCode>(['1010', '1020', '1030', '1900', '1950', '1960', '1970', '2010', '2020', '2030', '4100', '4300', '5100']),
+  // Cash-only currencies (foreign banknotes): the vault (1010), the notes in ATMs (1020), count differences (1960), the foreign exchange
   // position they are bought and sold against (1970) and suspense. Never a customer deposit, fee or loan account.
   USD: CASH_ONLY_CODES, EUR: CASH_ONLY_CODES, GBP: CASH_ONLY_CODES, CHF: CASH_ONLY_CODES,
 }
@@ -257,15 +260,16 @@ export async function reconcile(payload: Payload, req?: Partial<PayloadRequest>)
   const cutover = (await payload.count({ collection: 'journal-entries', req, overrideAccess: true, where: { reference: { equals: 'GL-CUTOVER' } } })).totalDocs
   const atmCutover = (await payload.count({ collection: 'journal-entries', req, overrideAccess: true, where: { reference: { equals: 'ATM-CASH-CUTOVER' } } })).totalDocs
   const chart = (await payload.count({ collection: 'gl-accounts', req, overrideAccess: true })).totalDocs
-  // Notes in every ATM cassette, in ngwee.
-  let cassettes = 0
+  // Notes in every ATM cassette, per currency, in minor units.
+  const cassettesBy: Partial<Record<LedgerCurrency, number>> = {}
   page = 1
   for (;;) {
-    const res = await payload.find({ collection: 'atms', req, depth: 0, limit: 200, page, overrideAccess: true, select: { cash: true } })
-    for (const a of res.docs) cassettes += cassetteValueNgwee(a.cash)
+    const res = await payload.find({ collection: 'atms', req, depth: 0, limit: 200, page, overrideAccess: true, select: { cassettes: true } as never })
+    for (const a of res.docs) for (const [c, v] of Object.entries(cassetteValues(cassettesOf(a)))) cassettesBy[c as LedgerCurrency] = (cassettesBy[c as LedgerCurrency] ?? 0) + (v ?? 0)
     if (!res.hasNextPage) break
     page++
   }
+  const cassettes = cassettesBy.ZMW ?? 0
   // Cash expected in teller drawers that are open or waiting for their closing count to be approved, in ngwee.
   let drawers = 0
   page = 1
@@ -293,13 +297,14 @@ export async function reconcile(payload: Payload, req?: Partial<PayloadRequest>)
     { name: 'ZAR Savings balances equal GL 2020 (ZAR)', expected: sumsBy.ZAR.Savings, actual: glBal('2020', 'ZAR'), currency: 'ZAR' },
     { name: 'ZAR Business balances equal GL 2030 (ZAR)', expected: sumsBy.ZAR.Business, actual: glBal('2030', 'ZAR'), currency: 'ZAR' },
     { name: 'ZAR internal transfer clearing (1950) nets to zero', expected: 0, actual: glBal('1950', 'ZAR'), currency: 'ZAR' },
-    // Foreign banknote books (cash only): each balanced on its own.
-    ...CASH_ONLY.map(c => ({ name: `${c} trial balance: total debits equal total credits`, expected: books[c].totalDebits, actual: books[c].totalCredits, currency: c })),
+    // Rand banknotes in ATMs (South Africa).
+    { name: 'ZAR cash in ATMs (1020) equals the rand notes in ATM cassettes', expected: cassettesBy.ZAR ?? 0, actual: glBal('1020', 'ZAR'), currency: 'ZAR' },
+    // Foreign banknote books (cash only): each balanced on its own, and its ATM cash equal to its notes in cassettes.
+    ...CASH_ONLY.flatMap(c => [
+      { name: `${c} trial balance: total debits equal total credits`, expected: books[c].totalDebits, actual: books[c].totalCredits, currency: c },
+      { name: `${c} cash in ATMs (1020) equals the ${c} notes in ATM cassettes`, expected: cassettesBy[c] ?? 0, actual: glBal('1020', c), currency: c },
+    ]),
   ]
   const results = checks.map(c => ({ ...c, ok: c.expected === c.actual }))
   return { ok: results.every(c => c.ok), checks: results }
 }
-
-/** Value of the notes in a cassette group, in ngwee. */
-export const cassetteValueNgwee = (cash: Partial<Record<'notes10' | 'notes20' | 'notes50' | 'notes100' | 'notes200', number | null>> | null | undefined) =>
-  ((cash?.notes10 ?? 0) * 10 + (cash?.notes20 ?? 0) * 20 + (cash?.notes50 ?? 0) * 50 + (cash?.notes100 ?? 0) * 100 + (cash?.notes200 ?? 0) * 200) * 100

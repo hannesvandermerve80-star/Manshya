@@ -39,7 +39,8 @@ export const ATMTransactions: CollectionConfig = {
       // payout has no ATM cash line to unwind, so the notes stay as recorded and the next cassette count corrects them.
       const contra = await cashAccountOfPosting(req.payload, req, originalDoc.ledgerReference)
       const plan = notesFromJournal(originalDoc.notes)
-      const cassette = contra === '1020' ? { atmId: terminal, notes: { 20: plan[20] ?? 0, 50: plan[50] ?? 0, 100: plan[100] ?? 0 }, direction: 'add' as const } : undefined
+      // Every note of the payout goes back (all denominations, not only K20 to K100), in the payout's currency.
+      const cassette = contra === '1020' ? { atmId: terminal, notes: plan, direction: 'add' as const, currency: 'ZMW' as const } : undefined
       await postAdjustment(req.payload, req, { accountId: account, kind: 'reversal', direction: 'credit', contra, cassette, amount: originalDoc.amount, reason: `ATM cash was not paid out (${originalDoc.reference})`, relatedReference: originalDoc.ledgerReference ?? undefined,
         // The settlement commits with the refund; a refund that already committed is completed without a second credit.
         then: async (_refund, r) => { const fresh = await req.payload.findByID({ collection: 'atm-transactions', id: originalDoc.id, req: r as typeof req, overrideAccess: true, depth: 0 }); if (fresh.status !== 'unconfirmed') throw new APIError('This payout was settled meanwhile. Reload it before deciding.', 409); await req.payload.update({ collection: 'atm-transactions', id: originalDoc.id, req: r as typeof req, depth: 0, overrideAccess: true, context: { atmSettlement: true }, data: { status: 'reversed', resolvedBy: req.user?.id, resolvedAt: new Date().toISOString(), resolutionNote: note } as never }) } })

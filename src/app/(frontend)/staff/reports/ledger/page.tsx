@@ -5,7 +5,8 @@ import config from '@payload-config'
 import { formatMoney } from '@/lib/money'
 import { formatLedgerAmount, LEDGER_CURRENCY_INFO } from '@/lib/currency'
 import { roleOf } from '@/collections/banking-access'
-import { cassetteValueNgwee } from '@/lib/gl'
+import { cassettesOf, cassetteValues } from '@/lib/atm'
+import type { LedgerCurrency } from '@/lib/currency'
 import { ledgerReport } from '@/lib/ledger'
 
 export const dynamic = 'force-dynamic'
@@ -21,8 +22,13 @@ export default async function LedgerReport() {
   }
   // One snapshot: no posting can land between the reads, so both sides of every check are from the same moment.
   const { tb, tbZar, foreign, rec, atms, pendingCashEvents } = await ledgerReport(payload)
-  const atmTotal = atms.reduce((n, a) => n + cassetteValueNgwee(a.cash), 0)
-  const gl1020 = tb.rows.find(r => r.code === '1020')?.balance ?? 0
+  // Notes in all cassettes against cash in ATMs (1020), per currency.
+  const atmTotals: Partial<Record<LedgerCurrency, number>> = {}
+  for (const a of atms) for (const [c, v] of Object.entries(cassetteValues(cassettesOf(a)))) atmTotals[c as LedgerCurrency] = (atmTotals[c as LedgerCurrency] ?? 0) + (v ?? 0)
+  const books = [tb, tbZar, ...foreign]
+  const gl1020 = (c: LedgerCurrency) => books.find(b => b.currency === c)?.rows.find(r => r.code === '1020')?.balance ?? 0
+  const currenciesShown = [...new Set<LedgerCurrency>(['ZMW', ...(Object.keys(atmTotals) as LedgerCurrency[]), ...books.filter(b => gl1020(b.currency) !== 0).map(b => b.currency)])]
+  const valuesText = (v: Partial<Record<LedgerCurrency, number>>) => Object.entries(v).filter(([, n]) => n).map(([c, n]) => formatLedgerAmount(n ?? 0, c as LedgerCurrency)).join(' · ') || '0'
   const groups: [string, string][] = [['asset', 'Assets'], ['liability', 'Liabilities'], ['equity', 'Equity'], ['income', 'Income'], ['expense', 'Expenses']]
   return <main className="mx-auto max-w-5xl px-5 py-14">
     <p className="eyebrow">STAFF · {role.toUpperCase()}</p>
@@ -39,10 +45,10 @@ export default async function LedgerReport() {
     <p className="mt-2 text-sm text-[var(--muted)]">Notes in each terminal&apos;s cassettes against cash in ATMs (1020). Cash is loaded, unloaded and counted only through ATM cash events, each approved by a second person. {pendingCashEvents > 0 && <b className="text-[var(--danger)]">{pendingCashEvents} cash event{pendingCashEvents === 1 ? '' : 's'} waiting for approval.</b>}</p>
     <div className="mt-4 overflow-x-auto rounded-2xl border border-[var(--line)]">
       <table className="w-full min-w-[640px] text-left text-sm">
-        <thead className="bg-[var(--soft)]"><tr><th className="p-3">Terminal</th><th className="p-3">Status</th><th className="p-3 text-right">K10</th><th className="p-3 text-right">K20</th><th className="p-3 text-right">K50</th><th className="p-3 text-right">K100</th><th className="p-3 text-right">K200</th><th className="p-3 text-right">Value</th><th className="p-3">Last count</th></tr></thead>
+        <thead className="bg-[var(--soft)]"><tr><th className="p-3">Terminal</th><th className="p-3">Status</th><th className="p-3">Cassettes (position currency note × notes)</th><th className="p-3 text-right">Value</th><th className="p-3">Last count</th></tr></thead>
         <tbody>
-          {atms.map(a => { const c = a.lastCount; return <tr key={a.id} className="border-t border-[var(--line)]"><td className="p-3"><span className="font-mono">{a.terminalId}</span> <span className="text-[var(--muted)]">{a.displayName}</span></td><td className="p-3">{a.status}</td>{([10, 20, 50, 100, 200] as const).map(d => <td key={d} className="p-3 text-right tabular-nums">{a.cash?.[`notes${d}`] ?? 0}</td>)}<td className="p-3 text-right tabular-nums">{formatMoney(cassetteValueNgwee(a.cash))}</td><td className="p-3">{c?.at ? `${new Date(c.at).toLocaleDateString('en-ZM', { timeZone: 'Africa/Lusaka' })}${c.difference ? `, ${c.difference < 0 ? 'short' : 'over'} ${formatMoney(Math.abs(c.difference))}` : ', balanced'}` : <span className="text-[var(--muted)]">Never counted</span>}</td></tr> })}
-          <tr className="border-t-2 border-[var(--text)] font-semibold"><td className="p-3" colSpan={7}>All terminals / general ledger 1020</td><td className="p-3 text-right tabular-nums">{formatMoney(atmTotal)} / {formatMoney(gl1020)}</td><td className={`p-3 ${atmTotal === gl1020 ? 'text-[var(--green)]' : 'text-[var(--danger)]'}`}>{atmTotal === gl1020 ? 'Matches' : 'Does not match'}</td></tr>
+          {atms.map(a => { const c = a.lastCount; return <tr key={a.id} className="border-t border-[var(--line)]"><td className="p-3"><span className="font-mono">{a.terminalId}</span> <span className="text-[var(--muted)]">{a.displayName}</span></td><td className="p-3">{a.status}</td><td className="p-3 text-xs tabular-nums">{cassettesOf(a).map(k => `${k.position} ${k.currency} ${k.denomination}×${k.notes}`).join(' · ') || '—'}</td><td className="p-3 text-right tabular-nums">{valuesText(cassetteValues(cassettesOf(a)))}</td><td className="p-3">{c?.at ? `${new Date(c.at).toLocaleDateString('en-ZM', { timeZone: 'Africa/Lusaka' })}${c.difference ? `, ${c.difference < 0 ? 'short' : 'over'} ${formatMoney(Math.abs(c.difference))}` : ', balanced'}` : <span className="text-[var(--muted)]">Never counted</span>}</td></tr> })}
+          {currenciesShown.map(c => { const notes = atmTotals[c] ?? 0, gl = gl1020(c); return <tr key={c} className="border-t-2 border-[var(--text)] font-semibold"><td className="p-3" colSpan={3}>All terminals / general ledger 1020 · {c}</td><td className="p-3 text-right tabular-nums">{formatLedgerAmount(notes, c)} / {formatLedgerAmount(gl, c)}</td><td className={`p-3 ${notes === gl ? 'text-[var(--green)]' : 'text-[var(--danger)]'}`}>{notes === gl ? 'Matches' : 'Does not match'}</td></tr> })}
         </tbody>
       </table>
     </div>

@@ -29,7 +29,9 @@ test('financial statements: worked example, period cut-off, balance check, curre
   assert.equal(s.balanced, true)
   // An unbalanced ledger is reported as such.
   assert.equal(buildStatements('ZMW', [...lines, { code: '1010', debit: 1, credit: 0, at: '2026-01-01T09:00:00.000Z' }], dayStart('2026-01-01'), dayStart('2026-03-01')).balanced, false)
-  // The rand book lists only rand accounts (no cash), and dayStart is midnight UTC+2.
-  assert.ok(buildStatements('ZAR', lines, dayStart('2026-01-01'), dayStart('2026-12-31')).assets.every(r => r.code !== '1010'))
+  // The rand book lists only rand accounts: rand banknotes for South African ATMs (vault, cassettes), but no teller
+  // drawers, mobile money or loans; and dayStart is midnight UTC+2.
+  const zar = buildStatements('ZAR', lines, dayStart('2026-01-01'), dayStart('2026-12-31')).assets.map(r => r.code)
+  assert.ok(['1011', '1040', '1200'].every(c => !zar.includes(c)))
   assert.equal(dayStart('2026-03-01'), '2026-02-28T22:00:00.000Z')
 })

@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { Payload } from 'payload'
+import { LEDGER_CURRENCY_INFO, isLedgerCurrency, type LedgerCurrency } from './currency'
 
 /**
  * Notes an ATM cassette can hold: the Zambian kwacha notes K10, K20, K50, K100 and K200 (Heritage series, 2025; K2 and
@@ -101,3 +102,89 @@ export function startOfLusakaDay(now = new Date()) {
 }
 
 export const notesFromJournal = (n: unknown): Record<number, number> => Object.fromEntries(Object.entries((n ?? {}) as Record<string, unknown>).map(([k, v]) => [Number(k), Number(v) || 0]))
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Multi-currency cassettes. An ATM holds cassettes, each with one currency and one denomination: its position in the
+// machine (C1, C2 …), capacity, the notes in it, and whether it is in service. The notes are money on the general
+// ledger (1020, in each cassette's currency) and change only together with a ledger posting or an approved ATM cash
+// event. Payouts use only cassettes in service.
+// ---------------------------------------------------------------------------------------------------------------------
+
+export const CASSETTE_STATUSES = ['in-service', 'fault', 'removed'] as const
+export type CassetteStatus = (typeof CASSETTE_STATUSES)[number]
+export type CassetteRow = { id?: string | null; position: string; currency: LedgerCurrency; denomination: number; capacity: number; notes: number; status: CassetteStatus }
+export type NotesByDenomination = Record<number, number>
+
+/** The cassettes of an ATM record, cleaned (unknown currencies or broken rows dropped). */
+export function cassettesOf(atm: { cassettes?: unknown } | null | undefined): CassetteRow[] {
+  const rows = Array.isArray(atm?.cassettes) ? atm!.cassettes as Record<string, unknown>[] : []
+  return rows.flatMap(r => {
+    if (!r || !isLedgerCurrency(r.currency)) return []
+    const n = Number(r.notes ?? 0), cap = Number(r.capacity ?? 0), d = Number(r.denomination)
+    if (!Number.isSafeInteger(n) || n < 0 || !Number.isSafeInteger(d) || d <= 0) return []
+    const status = CASSETTE_STATUSES.includes(r.status as CassetteStatus) ? r.status as CassetteStatus : 'in-service'
+    return [{ id: (r.id as string | undefined) ?? null, position: String(r.position ?? ''), currency: r.currency, denomination: d, capacity: Number.isSafeInteger(cap) && cap >= 0 ? cap : 0, notes: n, status }]
+  })
+}
+
+/** Notes of one currency by denomination. `dispensable`: only cassettes in service (what a payout can use). */
+export function notesIn(cassettes: CassetteRow[], currency: LedgerCurrency, dispensable = false): NotesByDenomination {
+  const out: NotesByDenomination = Object.fromEntries(LEDGER_CURRENCY_INFO[currency].notes.map(d => [d, 0]))
+  for (const c of cassettes) if (c.currency === currency && (!dispensable || c.status === 'in-service')) out[c.denomination] = (out[c.denomination] ?? 0) + c.notes
+  return out
+}
+
+/** Value of notes in minor units (every ledger currency has two decimals). */
+export const valueMinor = (notes: NotesByDenomination) => Object.entries(notes).reduce((sum, [d, n]) => sum + Number(d) * (n ?? 0) * 100, 0)
+
+/** Value of all notes of each currency in the cassettes, in minor units. */
+export function cassetteValues(cassettes: CassetteRow[]): Partial<Record<LedgerCurrency, number>> {
+  const out: Partial<Record<LedgerCurrency, number>> = {}
+  for (const c of cassettes) out[c.currency] = (out[c.currency] ?? 0) + c.denomination * c.notes * 100
+  return out
+}
+
+/** Currencies the ATM can pay out now: a cassette in service with notes. */
+export const payableCurrencies = (cassettes: CassetteRow[]) => [...new Set(cassettes.filter(c => c.status === 'in-service' && c.notes > 0).map(c => c.currency))]
+
+/** Whether `notes` uses only real banknotes of `currency`, as whole, non-negative counts. */
+export function notesProblem(currency: LedgerCurrency, notes: Record<number | string, unknown>): string | null {
+  for (const [d, n] of Object.entries(notes)) {
+    if (!LEDGER_CURRENCY_INFO[currency].notes.includes(Number(d))) return `${currency} has no ${d} note in ATMs.`
+    if (!Number.isSafeInteger(n) || (n as number) < 0) return 'The note count is not valid.'
+  }
+  return null
+}
+
+/**
+ * Take notes out of (remove) or put notes into (add) the cassettes of one currency, returning the new rows.
+ * Remove: from cassettes in service only, fullest first; refuses if they do not hold enough.
+ * Add: into cassettes in service with room, emptiest first; what does not fit goes to the fullest matching cassette
+ * (deposits: the machine has already taken the notes), and with no matching cassette to a new reject-bin row.
+ */
+export function moveNotes(cassettes: CassetteRow[], currency: LedgerCurrency, notes: NotesByDenomination, direction: 'add' | 'remove'): CassetteRow[] {
+  const problem = notesProblem(currency, notes)
+  if (problem) throw new Error(problem)
+  const rows = cassettes.map(c => ({ ...c }))
+  for (const [dText, count] of Object.entries(notes)) {
+    const d = Number(dText)
+    let left = count ?? 0
+    if (left === 0) continue
+    const match = rows.filter(c => c.currency === currency && c.denomination === d)
+    if (direction === 'remove') {
+      for (const c of match.filter(c => c.status === 'in-service').sort((a, b) => b.notes - a.notes)) { const take = Math.min(c.notes, left); c.notes -= take; left -= take; if (!left) break }
+      if (left) throw new Error('NOT_ENOUGH_NOTES')
+    } else {
+      for (const c of match.filter(c => c.status === 'in-service').sort((a, b) => a.notes - b.notes)) { const room = Math.max(0, c.capacity - c.notes), put = Math.min(room, left); c.notes += put; left -= put; if (!left) break }
+      if (left) {
+        const any = match.sort((a, b) => b.notes - a.notes)[0]
+        if (any) any.notes += left
+        else rows.push({ id: null, position: `BIN-${currency}-${d}`, currency, denomination: d, capacity: 0, notes: left, status: 'removed' })
+      }
+    }
+  }
+  return rows
+}
+
+/** A row as stored (the Payload array field). */
+export const storedCassettes = (rows: CassetteRow[]) => rows.map(r => ({ ...(r.id ? { id: r.id } : {}), position: r.position, currency: r.currency, denomination: r.denomination, capacity: r.capacity, notes: r.notes, status: r.status }))
