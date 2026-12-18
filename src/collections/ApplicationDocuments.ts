@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { APIError, type CollectionConfig } from 'payload'
-import { noField, ownerOrStaff } from './banking-access'
+import { noField, ownerOrStaff, roleOf } from './banking-access'
 
 export const ApplicationDocuments: CollectionConfig = {
   slug: 'application-documents',
@@ -8,7 +8,8 @@ export const ApplicationDocuments: CollectionConfig = {
   access: {
     create: ({ req }) => req.user?.collection === 'users' && req.context.documentUpload === true,
     read: ownerOrStaff,
-    update: () => false,
+    // Staff record whether a document checks out (and the date on a proof of address); nothing else is ever changed.
+    update: ({ req }) => req.user?.collection === 'admins' && ['super-admin', 'operations', 'compliance'].includes(roleOf(req) ?? ''),
     delete: () => false,
   },
   upload: {
@@ -18,7 +19,19 @@ export const ApplicationDocuments: CollectionConfig = {
     modifyResponseHeaders: ({ headers }) => { headers.set('Cache-Control', 'private, no-store'); headers.set('X-Content-Type-Options', 'nosniff'); headers.set('Content-Disposition', 'attachment'); return headers },
   },
   hooks: {
-    beforeValidate: [async ({ data, operation, req }) => {
+    beforeValidate: [async ({ data, operation, originalDoc, req }) => {
+      if (operation === 'update' && data && originalDoc) {
+        if (req.user?.collection !== 'admins') throw new APIError('Only staff can check documents.', 403)
+        const status = data.verificationStatus
+        if (!['accepted', 'rejected'].includes(String(status))) throw new APIError('Accept or reject the document.', 400)
+        const note = String(data.verificationNote ?? '').trim().slice(0, 300)
+        if (status === 'rejected' && note.length < 5) throw new APIError('Say why the document is rejected.', 400)
+        const documentDate = typeof data.documentDate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(data.documentDate) ? data.documentDate.slice(0, 10) : null
+        if (status === 'accepted' && originalDoc.kind === 'address' && !documentDate) throw new APIError('Record the date on the proof of address.', 400)
+        // Only these fields change; the file, kind, owner and application stay as uploaded.
+        const { id: _id, createdAt: _c, updatedAt: _u, ...stored } = originalDoc as Record<string, unknown>
+        return { ...stored, verificationStatus: status, verificationNote: note || null, documentDate: documentDate ?? originalDoc.documentDate ?? null, verifiedBy: req.user.id, verifiedAt: new Date().toISOString() }
+      }
       if (operation !== 'create' || !data) return data
       if (req.user?.collection !== 'users') throw new APIError('Sign in to upload documents.', 403)
       const file = req.file
@@ -40,6 +53,11 @@ export const ApplicationDocuments: CollectionConfig = {
   fields: [
     { name: 'owner', type: 'relationship', relationTo: 'users', required: true, index: true, access: { create: noField, update: noField } },
     { name: 'application', type: 'relationship', relationTo: 'applications', required: true, index: true, access: { update: noField } },
-    { name: 'kind', type: 'select', required: true, options: ['identity', 'address', 'supporting', 'selfie', 'business-registration', 'ownership'] },
+    { name: 'kind', type: 'select', required: true, options: ['identity', 'address', 'supporting', 'selfie', 'business-registration', 'ownership'], access: { update: noField } },
+    { name: 'verificationStatus', type: 'select', defaultValue: 'pending', index: true, options: ['pending', 'accepted', 'rejected'], access: { create: noField }, admin: { position: 'sidebar', description: 'Staff: does the document check out (legible, matches the applicant, not altered)?' } },
+    { name: 'documentDate', type: 'date', access: { create: noField }, admin: { position: 'sidebar', description: 'The date on the document. Required to accept a proof of address, which must be 3 months old or newer at approval.' } },
+    { name: 'verificationNote', type: 'text', maxLength: 300, access: { create: noField } },
+    { name: 'verifiedBy', type: 'relationship', relationTo: 'admins', access: { create: noField, update: noField }, admin: { readOnly: true, position: 'sidebar' } },
+    { name: 'verifiedAt', type: 'date', access: { create: noField, update: noField }, admin: { readOnly: true, position: 'sidebar' } },
   ],
 }

@@ -41,9 +41,31 @@ At approval the applicant is screened against the sanctions list again. Any open
 ## Migration
 Migration `20261218_064215_kyc_onboarding` adds the new fields; existing applications are Zambia. Applications already submitted but not yet decided are rated straight away, so a high-risk applicant in the queue also needs EDD. The migration runs in one transaction. Rolling it back is refused once South African applications or EDD records exist.
 
-## Next (Phase 6, part 2)
-- A beneficial-owner register (each owner identified and screened)
-- A PEP list provider and automated sanctions-list feeds (these need external providers)
-- Proof-of-address age checks by staff
-- Periodic reviews by risk rating (high risk yearly)
+## Beneficial owners (part 2)
+A Business application lists everyone who owns 25% or more of the business, and anyone who controls it, up to 10 people. For each person it records their name, nationality, identity document (checked like the applicant's), share and role, and whether they are a PEP. Shares may not add up to more than 100%. A PEP owner makes the application high risk. At approval every owner is screened against the sanctions list, and a match stops the approval.
+
+## Document checks (part 2)
+1. Operations or compliance staff accept or reject each uploaded document. A rejection needs a reason.
+2. Accepting a proof of address requires the date on the document.
+3. Only the check itself changes: the file, its type, the owner and the application stay as uploaded. Who checked the document and when is recorded.
+4. Approval needs every required document accepted, and a proof of address dated 92 days or less before approval (`PROOF_OF_ADDRESS_DAYS`).
+
+## Periodic reviews (part 2)
+At approval the customer gets their risk rating and a first review date: one year for high risk, two for medium and three for low (`KYC_REVIEW_MONTHS_HIGH`, `_MEDIUM` and `_LOW`).
+
+`/staff/reports/kyc-reviews` lists the reviews that are overdue or due within 30 days, highest risk first. Compliance records each review in Compliance > KYC reviews. A review records:
+- what was checked
+- the outcome: no change, rating changed, restricted or exit
+- any new rating, which sets the next due date
+
+Reviews are never edited or deleted.
+
+When the migration runs, existing customers get their onboarding rating (low where none was recorded) and a review date counted from their approval. A date already in the past becomes today, so those customers show as due.
+
+## WhatsApp
+WhatsApp applications offer Everyday and Savings. Business accounts are opened on the website, because they need company documents and owner details.
+
+## Still to come
+- PEP and sanctions list feeds from a provider (these need an external contract)
+- Electronic identity checks (Home Affairs in South Africa, the national registration office in Zambia) through a verification provider
 - Onboarding through WhatsApp for South Africa

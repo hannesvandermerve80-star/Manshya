@@ -8,7 +8,8 @@ import { addNotification } from '../lib/alerts'
 import { otpRequired } from '@/lib/otp'
 import { documentLabels, requiredDocuments, riskProfile } from '../lib/kyc'
 import { JURISDICTION_INFO, jurisdictionOf } from '../lib/currency'
-import { screenCustomer } from '../lib/compliance'
+import { sanctionsMatches, screenCustomer } from '../lib/compliance'
+import { addressProofProblem, nextReviewDue } from '../lib/kyc'
 
 export const Applications: CollectionConfig = {
   slug: 'applications',
@@ -35,7 +36,8 @@ export const Applications: CollectionConfig = {
       const next = doc.status === 'approved' && account.status === 'pending-approval' ? 'approved' : doc.status === 'declined' && account.status === 'pending-approval' ? 'declined' : null
       if (next) {
         // The customer's country (rules, limits, currencies) is the one they applied under.
-        if (next === 'approved') await req.payload.update({ collection: 'users', id: owner, req, depth: 0, overrideAccess: true, data: { jurisdiction: jurisdictionOf(doc.jurisdiction) } })
+        // The customer's risk rating and first periodic review date start at approval.
+        if (next === 'approved') await req.payload.update({ collection: 'users', id: owner, req, depth: 0, overrideAccess: true, data: { jurisdiction: jurisdictionOf(doc.jurisdiction), riskRating: doc.riskRating ?? 'low', kycReviewDue: nextReviewDue(doc.riskRating) } })
         await req.payload.update({ collection: 'accounts', id: account.id, data: { status: next }, overrideAccess: true, req, depth: 0, context: { ledger: true } })
         await addNotification(req.payload, req, owner, next === 'approved' ? 'Account approved' : 'Application update', next === 'approved' ? `Your account ${account.accountNumber} is approved. Make your first deposit to activate it.` : 'We could not approve your application. Call +260 955 548 500 for details.', 'account')
         const user = await req.payload.findByID({ collection: 'users', id: owner, depth: 0, overrideAccess: true, req })
@@ -67,12 +69,24 @@ export const Applications: CollectionConfig = {
         await screenCustomer(req.payload, req, ownerId)
         const hits = await req.payload.count({ collection: 'screening-hits', req, overrideAccess: true, where: { and: [{ user: { equals: ownerId } }, { status: { in: ['open', 'confirmed'] } }] } })
         if (hits.totalDocs) throw new APIError('Do not approve: the applicant matches the sanctions list. Compliance must clear the match first.', 409)
+        // Beneficial owners are screened too; a match stops approval until compliance has dealt with it (cleared names are
+        // removed from the declaration only by the applicant resubmitting, or the entry is deactivated by compliance).
+        for (const o of (originalDoc.beneficialOwners ?? []) as { fullName?: string | null }[]) {
+          if (o.fullName && (await sanctionsMatches(req.payload, req, o.fullName)).length) throw new APIError(`Do not approve: beneficial owner ${o.fullName} matches the sanctions list. Refer to compliance.`, 409)
+        }
         // High risk (a politically exposed person, or several risk factors) needs enhanced due diligence signed off by
         // compliance, and the approver must be a different person from the compliance officer who signed it off.
         if (originalDoc.riskRating === 'high') {
           if (originalDoc.eddStatus !== 'approved') throw new APIError('Do not approve: this is a high-risk applicant. Compliance must complete enhanced due diligence first.', 409)
           if (String(typeof originalDoc.eddBy === 'object' ? originalDoc.eddBy?.id : originalDoc.eddBy) === String(req.user.id)) throw new APIError('A different staff member must approve the application from the one who completed enhanced due diligence.', 403)
         }
+        // Documents: staff must have accepted each required document, and the proof of address must be current.
+        const verified = await req.payload.find({ collection: 'application-documents', req, depth: 0, limit: 50, pagination: false, overrideAccess: true, where: { and: [{ application: { equals: originalDoc.id } }, { verificationStatus: { equals: 'accepted' } }] } })
+        const accepted = new Set(verified.docs.map(d => d.kind))
+        const notAccepted = requiredDocuments(String(originalDoc.accountType ?? 'Everyday')).filter(k => k !== 'selfie' && !accepted.has(k as never))
+        if (notAccepted.length) throw new APIError(`Do not approve: check and accept ${notAccepted.map(k => documentLabels[k].toLowerCase()).join(', ')} first.`, 409)
+        const addressProblems = verified.docs.filter(d => d.kind === 'address').map(d => addressProofProblem(d.documentDate))
+        if (!addressProblems.some(p => p === null)) throw new APIError(`Do not approve: ${addressProblems[0] ?? 'no current proof of address.'}`, 409)
       }
       // Risk and sign-off fields are written only by these hooks, never from submitted data.
       for (const k of ['eddBy', 'eddAt', 'riskScore', 'riskRating', 'riskFactors'] as const) if (k in data) data[k] = originalDoc?.[k] ?? null
@@ -101,7 +115,7 @@ export const Applications: CollectionConfig = {
         data.status = 'submitted'
         data.submittedAt = new Date().toISOString()
         // Customer risk rating, worked out now from what was declared; high risk needs enhanced due diligence.
-        const risk = riskProfile({ jurisdiction: jurisdictionOf(merged.jurisdiction), accountType: merged.accountType, nationality: merged.nationality, politicallyExposed: merged.politicallyExposed === true, sourceOfFunds: merged.sourceOfFunds, employment: merged.employment, monthlyIncome: Number(merged.monthlyIncome ?? 0) })
+        const risk = riskProfile({ jurisdiction: jurisdictionOf(merged.jurisdiction), accountType: merged.accountType, nationality: merged.nationality, politicallyExposed: merged.politicallyExposed === true, sourceOfFunds: merged.sourceOfFunds, employment: merged.employment, monthlyIncome: Number(merged.monthlyIncome ?? 0), beneficialOwners: merged.accountType === 'Business' ? merged.beneficialOwners : [] })
         data.riskScore = risk.score
         data.riskRating = risk.rating
         data.riskFactors = risk.factors.join('\n') || 'None'
@@ -122,6 +136,16 @@ export const Applications: CollectionConfig = {
     { name: 'idType', type: 'select', options: ['NRC', 'SA ID', 'Passport'], defaultValue: 'NRC' },
     { name: 'jurisdiction', type: 'select', defaultValue: 'ZM', index: true, options: [{ label: 'Zambia', value: 'ZM' }, { label: 'South Africa', value: 'ZA' }], admin: { description: 'The country whose rules apply: identity documents, phone, provinces, currency, limits and reporting.' } },
     { name: 'sourceOfWealth', type: 'textarea', maxLength: 500, admin: { description: 'Required from politically exposed persons.' } },
+    { name: 'beneficialOwners', type: 'array', maxRows: 10, admin: { description: 'Business applications: everyone who owns 25% or more, or controls the business. Each is screened against the sanctions list at approval.', condition: d => d?.accountType === 'Business' }, fields: [
+      { name: 'fullName', type: 'text', maxLength: 120 },
+      { name: 'nationality', type: 'text', maxLength: 120 },
+      { name: 'idType', type: 'select', options: ['NRC', 'SA ID', 'Passport'] },
+      { name: 'idNumber', type: 'text', maxLength: 120 },
+      { name: 'birthDate', type: 'text', maxLength: 10 },
+      { name: 'ownershipPercent', type: 'number', min: 0, max: 100 },
+      { name: 'control', type: 'select', options: [{ label: 'Shareholder', value: 'shareholder' }, { label: 'Director', value: 'director' }, { label: 'Other control', value: 'other-control' }] },
+      { name: 'politicallyExposed', type: 'checkbox', defaultValue: false },
+    ] },
     { name: 'riskScore', type: 'number', access: { create: noField, update: noField }, admin: { readOnly: true, position: 'sidebar' } },
     { name: 'riskRating', type: 'select', index: true, options: ['low', 'medium', 'high'], access: { create: noField, update: noField }, admin: { readOnly: true, position: 'sidebar', description: 'Worked out when the application is submitted.' } },
     { name: 'riskFactors', type: 'textarea', access: { create: noField, update: noField }, admin: { readOnly: true, position: 'sidebar' } },

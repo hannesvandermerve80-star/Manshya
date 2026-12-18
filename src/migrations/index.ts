@@ -34,6 +34,7 @@ import * as migration_20261214_130106_card_physical_order from './20261214_13010
 import * as migration_20261217_143654_multi_currency from './20261217_143654_multi_currency';
 import * as migration_20261217_151138_account_restrictions from './20261217_151138_account_restrictions';
 import * as migration_20261218_064215_kyc_onboarding from './20261218_064215_kyc_onboarding';
+import * as migration_20261218_071932_kyc_part2 from './20261218_071932_kyc_part2';
 
 export const migrations = [
   {
@@ -214,6 +215,11 @@ export const migrations = [
   {
     up: migration_20261218_064215_kyc_onboarding.up,
     down: migration_20261218_064215_kyc_onboarding.down,
-    name: '20261218_064215_kyc_onboarding'
+    name: '20261218_064215_kyc_onboarding',
+  },
+  {
+    up: migration_20261218_071932_kyc_part2.up,
+    down: migration_20261218_071932_kyc_part2.down,
+    name: '20261218_071932_kyc_part2'
   },
 ];

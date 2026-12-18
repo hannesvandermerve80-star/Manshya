@@ -28,7 +28,7 @@ export const INTRO = (siteUrl: string): Reply[] => [
 
 const ASK: Record<Step, (d: Data, c: Ctx) => Reply[]> = {
   start: (_d, c) => [...INTRO(c.siteUrl), { type: 'buttons', text: 'Would you like to start your application?', buttons: [{ id: 'v:start', title: 'Start' }, { id: 'v:cancel', title: 'Not now' }] }],
-  accountType: () => [{ type: 'buttons', text: 'Which account would you like?', buttons: [{ id: 'v:Everyday', title: 'Everyday' }, { id: 'v:Savings', title: 'Savings' }, { id: 'v:Business', title: 'Business' }] }],
+  accountType: () => [{ type: 'buttons', text: 'Which account would you like? Business accounts need company documents and owner details: apply for those on our website.', buttons: [{ id: 'v:Everyday', title: 'Everyday' }, { id: 'v:Savings', title: 'Savings' }] }],
   fullName: () => [t('What is your full name, exactly as it appears on your ID?')],
   birthDate: () => [t('What is your date of birth? Please write it as DD/MM/YYYY, for example 25/03/1990. You must be 18 or older.')],
   nationality: () => [{ type: 'buttons', text: 'What is your nationality?', buttons: [{ id: 'v:Zambian', title: 'Zambian' }, { id: 'v:other', title: 'Other' }] }],
@@ -78,7 +78,7 @@ export function parseMoney(raw: string) {
 }
 
 const ACCEPT: Partial<Record<Step, (i: Incoming, d: Data) => Accept>> = {
-  accountType: i => { const v = pick(valueOf(i), ['Everyday', 'Savings', 'Business']); return v ? { ok: true, patch: { accountType: v }, next: 'fullName' } : bad('Please tap Everyday, Savings or Business.') },
+  accountType: i => { const v = pick(valueOf(i), ['Everyday', 'Savings']); return v ? { ok: true, patch: { accountType: v }, next: 'fullName' } : bad('Please tap Everyday or Savings. Business accounts are opened on our website.') },
   fullName: i => { const v = valueOf(i).replace(/\s+/g, ' '); return v.length >= 3 && v.length <= 100 && /\s/.test(v) && !/[0-9@]/.test(v) ? { ok: true, patch: { fullName: v }, next: 'birthDate' } : bad('Please write your first name and surname, as on your ID.') },
   birthDate: i => { const iso = parseDate(valueOf(i)); const e = iso ? field('birthDate', iso) : 'Use DD/MM/YYYY, for example 25/03/1990.'; return e ? bad(e) : { ok: true, patch: { birthDate: iso }, next: 'nationality' } },
   nationality: i => { const v = valueOf(i); if (v.toLowerCase() === 'other') return { ok: true, patch: {}, next: 'nationality' } ; return v.length >= 3 && v.length <= 60 && !/[0-9@]/.test(v) ? { ok: true, patch: { nationality: v.charAt(0).toUpperCase() + v.slice(1) }, next: 'idType' } : bad('Please tell me your nationality.') },
