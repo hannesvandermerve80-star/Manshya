@@ -25,3 +25,14 @@ test('market: guesses, currency mapping, contact fallbacks', () => {
   assert.match(m.notYetText(m.MARKET_INFO.ZA), /^In South Africa, loans, debit cards, .* and mobile money payouts are not available yet\./)
   assert.equal(m.isMarket('ZA'), true); assert.equal(m.isMarket('US'), false)
 })
+
+test('market: public pages show no fixed kwacha amounts (they follow the country switch)', async () => {
+  const { readFile, readdir } = await import('node:fs/promises')
+  const files = ['src/components/manshya/App.tsx', 'src/components/manshya/FxExchange.tsx', ...(await readdir('src/components/manshya/motion')).map(f => `src/components/manshya/motion/${f}`)]
+  // Allowed: the Zambian loan range in the source list (replaced per country by marketItems).
+  const fixed = /\+K \d|>K \{|>K \d|`K \$\{|'K '|">ZMW<|1 ZMW =|\(ZMW\)/
+  for (const f of files) {
+    const lines = (await readFile(f, 'utf8')).split('\n')
+    lines.forEach((l, i) => assert.ok(!fixed.test(l), `${f}:${i + 1} has a fixed kwacha amount`))
+  }
+})

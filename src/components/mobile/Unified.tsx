@@ -209,7 +209,7 @@ export function Signed({ userId, name, lockable, onLockChanged, onSignOut }: { u
       <section className="content-card"><div className="section-head"><div><span>DOCUMENTS</span><h2>Get a document</h2></div></div>
         <div className="one-doc-buttons"><button className={`app-button ${doc === 'statement' ? 'primary' : 'secondary'}`} aria-pressed={doc === 'statement'} onClick={() => { setProof(null); setDoc(doc === 'statement' ? null : 'statement') }}>Bank statement</button><button className={`app-button ${doc === 'letter' ? 'primary' : 'secondary'}`} aria-pressed={doc === 'letter'} onClick={() => { setProof(null); setDoc(doc === 'letter' ? null : 'letter') }}>Proof of account</button></div></section>
       <div className="one-form">{doc === 'statement' && <Statements account={account as Account} />}{doc === 'letter' && <ConfirmationLetter />}{proof && <ProofOfPayment reference={proof} onClose={() => setProof(null)} />}
-        <SpendTracker data={data} />
+        <SpendTracker data={data} currency={account.currency} />
         <Transactions data={data} filters={filters} setFilters={f => { setFilters(f); setPage(1) }} page={page} setPage={setPage} onProof={ref => { setDoc(null); setProof(ref); window.scrollTo({ top: 0, behavior: 'smooth' }) }} /></div></div>
   } else if (screen === 'cards') body = <div className="page"><PageHead title="Cards" /><div className="one-form">{gate(<Cards account={account} />)}</div></div>
   else if (screen === 'insurance') body = <div className="page"><PageHead title="Insurance" /><div className="one-form"><div className="content-card"><p className="one-muted">Cover is provided by the insurer.</p><SupportForm topic="Insurance enquiry" signedIn customerId={userId} /></div></div></div>
@@ -320,7 +320,7 @@ function OpenAccountForm({ type, customerId, currencies, onDone }: { type: 'Ever
 }
 
 /** Money out this month, grouped by what it was for (like Capitec's Track). */
-function SpendTracker({ data }: { data: Data }) {
+function SpendTracker({ data, currency }: { data: Data; currency?: string | null }) {
   const t = data.spendTracker
   if (!t) return null
   const total = t.categories.reduce((n, c) => n + c.amount, 0), top = Math.max(1, ...t.categories.map(c => c.amount))
@@ -328,8 +328,8 @@ function SpendTracker({ data }: { data: Data }) {
   const diff = t.previousTotal ? Math.round(((total - t.previousTotal) / t.previousTotal) * 100) : null
   return <section className="content-card spend-card"><div className="section-head"><div><span>SPENDING TRACKER</span><h2>Where your money went</h2></div></div>
     {!t.categories.length ? <p className="one-muted">Nothing has gone out of this account in {month} yet. Payments, transfers and withdrawals will be grouped here.</p> : <>
-      <p className="spend-total"><strong>{money(total)}</strong><span>out in {month}{diff === null ? '' : diff === 0 ? ', the same as last month' : `, ${Math.abs(diff)}% ${diff > 0 ? 'more' : 'less'} than last month`}</span></p>
-      <ul className="spend-list">{t.categories.map((c, i) => <li key={c.name}><div><span>{c.name}</span><b>{money(c.amount)}</b></div><i style={{ width: `${Math.max(4, (c.amount / top) * 100)}%` }} className={`cat-${i % 5}`} /></li>)}</ul></>}
+      <p className="spend-total"><strong>{formatMoney(total, currency)}</strong><span>out in {month}{diff === null ? '' : diff === 0 ? ', the same as last month' : `, ${Math.abs(diff)}% ${diff > 0 ? 'more' : 'less'} than last month`}</span></p>
+      <ul className="spend-list">{t.categories.map((c, i) => <li key={c.name}><div><span>{c.name}</span><b>{formatMoney(c.amount, currency)}</b></div><i style={{ width: `${Math.max(4, (c.amount / top) * 100)}%` }} className={`cat-${i % 5}`} /></li>)}</ul></>}
   </section>
 }
 

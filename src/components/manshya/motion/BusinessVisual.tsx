@@ -1,4 +1,5 @@
 'use client'
+import { useMarket } from '../useMarket'
 import { useState } from 'react'
 import CountUp from './CountUp'
 
@@ -15,17 +16,18 @@ const cards = [
   { t: 'Team cards', d: 'Physical and virtual cards with spending limits.' },
   { t: 'Credit and FX', d: 'Working capital and foreign exchange when you need them.' },
 ]
-const money = (n: number) => `K ${n.toLocaleString('en-ZM', { minimumFractionDigits: 2 })}`
+const money = (n: number, symbol = 'K') => `${symbol} ${n.toLocaleString('en-ZM', { minimumFractionDigits: 2 })}`
 
 export default function BusinessVisual() {
+  const { info: m } = useMarket()
   const [range, setRange] = useState<Range>('7 days'), r = ranges[range]
   return <div className="relative">
-    <div data-parallax="-24" className="mx-chip absolute -top-4 right-3 z-10 hidden items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-[11px] shadow-xl sm:flex"><span className="text-[#067554]">✓</span><span><b>Invoice paid</b> +K 4,200.00</span></div>
+    <div data-parallax="-24" className="mx-chip absolute -top-4 right-3 z-10 hidden items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-[11px] shadow-xl sm:flex"><span className="text-[#067554]">✓</span><span><b>Invoice paid</b> +{m.symbol} 4,200.00</span></div>
     <div data-parallax="26" className="mx-chip absolute right-[-12px] top-[44%] z-10 hidden items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-[11px] shadow-xl sm:flex" style={{ animationDelay: '1.2s' }}><span className="text-[#067554]">↻</span><span><b>Payroll scheduled</b></span></div>
     <div data-tilt className="mx-tilt rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-6 shadow-xl sm:p-8">
       <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-semibold">Cash-flow forecast</h3><p className="text-xs text-[var(--muted)]">Money in and money out, week by week</p></div>
         <div role="tablist" aria-label="Forecast range" className="flex gap-1 rounded-xl bg-[var(--soft)] p-1">{(Object.keys(ranges) as Range[]).map(k => <button key={k} role="tab" aria-selected={k === range} onClick={() => setRange(k)} className={`min-h-9 rounded-lg px-3 text-xs font-semibold transition ${k === range ? 'bg-[#0B1F3A] text-white' : ''}`}>{k}</button>)}</div></div>
-      <p className="mt-5 text-3xl font-semibold tabular-nums"><CountUp value={r.total} format={n => money(Math.round(n))} /></p>
+      <p className="mt-5 text-3xl font-semibold tabular-nums"><CountUp value={r.total} format={n => money(Math.round(n), m.symbol)} /></p>
       <div className="mt-4" data-inview><svg viewBox="0 0 500 140" preserveAspectRatio="none" className="h-44 w-full" role="img" aria-label="Illustrative cash-flow chart showing money in and money out"><defs><linearGradient id="bz-fill" x1="0" y1="0" x2="0" y2="1"><stop stopColor="#14C38E" stopOpacity=".3" /><stop offset="1" stopColor="#14C38E" stopOpacity="0" /></linearGradient></defs>
         {[30, 70, 110].map(y => <line key={y} x1="0" x2="500" y1={y} y2={y} stroke="var(--line)" strokeDasharray="3 6" />)}
         <path className="mx-morph-d" d={`${pathFor(r.in)} V140 H0Z`} fill="url(#bz-fill)" />
