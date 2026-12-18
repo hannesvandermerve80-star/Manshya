@@ -1,5 +1,5 @@
 import { APIError, type CollectionConfig } from 'payload'
-import { noField, ownerOrStaff, staffField } from './banking-access'
+import { noField, staffField, ownerOrRoles, CUSTOMER_SERVICE } from './banking-access'
 
 /**
  * A customer asks to move money out; the amount is reserved (held) from that moment. One staff member approves it and
@@ -11,7 +11,7 @@ export const WithdrawalRequests: CollectionConfig = {
   admin: { group: 'Banking operations', useAsTitle: 'reference', defaultColumns: ['reference', 'account', 'amount', 'status', 'createdAt'] },
   // Nobody edits a request directly (admin panel or API): staff decide it on the staff queue (/staff/queue), where the
   // decision, the money and the reservation move together in one ledger transaction (src/lib/staff-decisions.ts).
-  access: { create: () => false, read: ownerOrStaff, update: () => false, delete: () => false },
+  access: { create: () => false, read: ownerOrRoles(...CUSTOMER_SERVICE), update: () => false, delete: () => false },
   hooks: {
     beforeChange: [({ data, originalDoc, operation, req }) => {
       if (operation === 'update' && originalDoc && data.status !== undefined && data.status !== originalDoc.status && req.context?.staffDecision !== true) throw new APIError('Decide this request on the staff queue (/staff/queue).', 403)

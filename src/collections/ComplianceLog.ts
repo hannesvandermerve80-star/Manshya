@@ -5,7 +5,7 @@ import { hasRole, noField } from './banking-access'
 export const ComplianceLog: CollectionConfig = {
   slug: 'compliance-log',
   admin: { group: 'Compliance', useAsTitle: 'kind', defaultColumns: ['kind', 'user', 'staff', 'detail', 'createdAt'], description: 'Written automatically. Read only.' },
-  access: { create: () => false, read: hasRole('compliance'), update: () => false, delete: () => false },
+  access: { create: () => false, read: hasRole('compliance', 'audit'), update: () => false, delete: () => false },
   fields: [
     { name: 'kind', type: 'select', required: true, index: true, access: { create: noField, update: noField }, options: [
       { label: 'KYC level changed', value: 'kyc-level' }, { label: 'Screening match opened', value: 'screening-hit' },

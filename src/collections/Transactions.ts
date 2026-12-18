@@ -1,11 +1,11 @@
 import type { CollectionConfig } from 'payload'
-import { noField, ownerOrStaff } from './banking-access'
+import { noField, ownerOrRoles, MONEY_READERS } from './banking-access'
 
 /** The ledger. Rows are immutable: nobody can edit or delete a posted transaction. Corrections are new rows. */
 export const Transactions: CollectionConfig = {
   slug: 'transactions',
   admin: { group: 'Banking operations', useAsTitle: 'reference', defaultColumns: ['createdAt', 'account', 'type', 'direction', 'amount', 'balanceAfter'] },
-  access: { create: () => false, read: ownerOrStaff, update: () => false, delete: () => false },
+  access: { create: () => false, read: ownerOrRoles(...MONEY_READERS), update: () => false, delete: () => false },
   fields: [
     { name: 'reference', type: 'text', unique: true, index: true, required: true },
     { name: 'account', type: 'relationship', relationTo: 'accounts', required: true, index: true },

@@ -24,7 +24,7 @@ export const ATMCashEvents: CollectionConfig = {
   slug: 'atm-cash-events',
   labels: { singular: 'ATM cash event', plural: 'ATM cash events' },
   admin: { group: 'ATM network', useAsTitle: 'reference', defaultColumns: ['reference', 'atm', 'kind', 'status', 'valueKwacha', 'differenceKwacha', 'createdAt'], description: 'Put the ATM in maintenance and settle its unconfirmed payouts first. A second operations staff member must approve before the cash is booked.' },
-  access: { create: hasRole('operations'), read: hasRole('operations', 'compliance', 'teller'), update: hasRole('operations'), delete: () => false },
+  access: { create: hasRole('operations'), read: hasRole('operations', 'compliance', 'teller', 'finance', 'audit'), update: hasRole('operations'), delete: () => false },
   hooks: {
     beforeChange: [async ({ context, data, operation, originalDoc, req }) => {
       if (operation === 'create') {

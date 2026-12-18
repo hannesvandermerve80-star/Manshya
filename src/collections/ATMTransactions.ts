@@ -11,7 +11,7 @@ export const ATMTransactions: CollectionConfig = {
   slug: 'atm-transactions',
   labels: { singular: 'ATM transaction', plural: 'ATM transactions' },
   admin: { group: 'ATM network', useAsTitle: 'reference', defaultColumns: ['reference', 'terminal', 'type', 'status', 'amount', 'createdAt'] },
-  access: { create: () => false, read: hasRole('operations', 'teller', 'compliance', 'support'), update: hasRole('operations'), delete: () => false },
+  access: { create: () => false, read: hasRole('operations', 'teller', 'compliance', 'support', 'audit'), update: hasRole('operations'), delete: () => false },
   hooks: {
     /** Staff settle a payout the machine never confirmed. Only that decision can be saved; everything else stays locked. */
     beforeChange: [async ({ context, data, originalDoc, req }) => {

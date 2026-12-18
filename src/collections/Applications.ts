@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto'
 import { APIError, type CollectionConfig } from 'payload'
-import { editableDraft, noField, ownerOrStaff, roleOf, staff, staffField, isStaff } from './banking-access'
+import { editableDraft, noField, roleOf, staff, staffField, isStaff, ownerOrRoles, CUSTOMER_SERVICE, superAdminOnly } from './banking-access'
 import { validateApplication, type ApplicationValues } from '../lib/application-validation'
 import { generateAccountNumber } from '../lib/ledger'
 import { notifyEmail } from '../lib/notify'
@@ -16,7 +16,7 @@ export const Applications: CollectionConfig = {
   admin: { useAsTitle: 'fullName', group: 'Banking applications', defaultColumns: ['fullName', 'accountType', 'status', 'createdAt'] },
   access: {
     create: ({ req }) => req.user?.collection === 'users' && req.context.applicationMutation === true,
-    read: ownerOrStaff, update: editableDraft, delete: staff,
+    read: ownerOrRoles(...CUSTOMER_SERVICE), update: editableDraft, delete: superAdminOnly,
   },
   hooks: {
     afterChange: [async ({ doc, previousDoc, req }) => {

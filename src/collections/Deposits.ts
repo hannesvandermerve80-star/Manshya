@@ -10,7 +10,7 @@ export const Deposits: CollectionConfig = {
   slug: 'deposits',
   admin: { group: 'Banking operations', useAsTitle: 'externalReference', defaultColumns: ['externalReference', 'account', 'amountKwacha', 'method', 'createdAt'] },
   // Deposits are recorded on the teller desk (src/lib/staff-money.ts): the credit and the record commit together.
-  access: { create: () => false, read: hasRole('teller', 'operations', 'compliance', 'support'), update: () => false, delete: () => false },
+  access: { create: () => false, read: hasRole('teller', 'operations', 'compliance', 'support', 'finance', 'audit'), update: () => false, delete: () => false },
   hooks: {
     beforeChange: [({ data, req }) => {
       if (req.context?.staffDecision !== true) throw new APIError('Record deposits on the teller desk (/staff/teller).', 403)

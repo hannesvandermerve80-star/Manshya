@@ -7,7 +7,7 @@ export const Adjustments: CollectionConfig = {
   admin: { group: 'Banking operations', useAsTitle: 'reason', defaultColumns: ['account', 'kind', 'direction', 'amountKwacha', 'createdAt'] },
   // Staff create and decide adjustments on the staff queue (src/lib/staff-money.ts), where the posting and the record
   // commit in one ledger transaction. No other path can create or change one.
-  access: { create: () => false, read: hasRole('operations', 'compliance', 'teller', 'support'), update: () => false, delete: () => false },
+  access: { create: () => false, read: hasRole('operations', 'compliance', 'teller', 'support', 'finance', 'audit'), update: () => false, delete: () => false },
   hooks: {
     beforeChange: [({ data, req }) => {
       if (req.context?.staffDecision !== true) throw new APIError('Post and decide adjustments on the staff queue (/staff/queue).', 403)

@@ -1,7 +1,7 @@
 import { allowedCurrencies, CURRENCY_INFO, currencyOf, isCurrency, JURISDICTION_INFO, jurisdictionOf } from '../lib/currency'
 import { APIError, type CollectionConfig } from 'payload'
 import type { FieldAccess } from 'payload'
-import { hasRole, hasRoleField, noField, ownerOrStaff } from './banking-access'
+import { hasRole, hasRoleField, noField, ownerOrRoles, MONEY_READERS } from './banking-access'
 
 /** Directors' ID numbers and phones: the owning customer (the collection already limits them to their own accounts) and the staff who approve accounts. */
 const directorsRead: FieldAccess = args => args.req.user?.collection === 'users' || hasRoleField('operations', 'compliance')(args)
@@ -20,7 +20,7 @@ export const accountStatuses = ['pending-approval', 'approved', 'active', 'froze
 export const Accounts: CollectionConfig = {
   slug: 'accounts',
   admin: { group: 'Banking operations', useAsTitle: 'accountNumber', defaultColumns: ['accountNumber', 'owner', 'type', 'status', 'balanceDisplay'] },
-  access: { create: () => false, read: ownerOrStaff, update: hasRole('operations', 'compliance'), delete: () => false },
+  access: { create: () => false, read: ownerOrRoles(...MONEY_READERS), update: hasRole('operations', 'compliance'), delete: () => false },
   hooks: {
     beforeChange: [async ({ data, originalDoc, req, operation }) => {
       if (operation === 'create') {

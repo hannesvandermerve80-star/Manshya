@@ -10,7 +10,7 @@ export const ScreeningHits: CollectionConfig = {
   slug: 'screening-hits',
   admin: { group: 'Compliance', useAsTitle: 'screenedName', defaultColumns: ['screenedName', 'listedName', 'status', 'createdAt'], description: 'Possible sanctions matches. Outflows are blocked while a hit is open.' },
   // Decided on the staff queue only (src/lib/staff-decisions.ts), where the decision and its audit event commit together.
-  access: { create: () => false, read: hasRole('compliance', 'operations'), update: () => false, delete: () => false },
+  access: { create: () => false, read: hasRole('compliance', 'operations', 'audit'), update: () => false, delete: () => false },
   hooks: {
     beforeChange: [({ data, originalDoc, operation, req }) => {
       if (operation !== 'update' || !originalDoc || req.context?.staffDecision === true) return data

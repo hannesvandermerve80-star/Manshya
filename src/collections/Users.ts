@@ -1,5 +1,5 @@
 import type { CollectionConfig } from 'payload'
-import { noField, isStaff } from './banking-access'
+import { noField, isStaff, hasRole, superAdminOnly } from './banking-access'
 import { APIError } from 'payload'
 import { kycLevels, screenCustomer } from '../lib/compliance'
 
@@ -11,10 +11,10 @@ export const Users: CollectionConfig = {
   },
   access: {
     admin: () => false,
-    create: ({ req }) => isStaff(req) || req.context.publicSignup === true,
-    read: ({ req }) => isStaff(req) ? true : req.user?.collection === 'users' ? { id: { equals: req.user.id } } : false,
-    update: ({ req }) => isStaff(req) ? true : req.user?.collection === 'users' && req.context.accountMutation === true ? { id: { equals: req.user.id } } : false,
-    delete: ({ req }) => isStaff(req),
+    create: ({ req }) => hasRole('operations')({ req } as never) === true || req.context.publicSignup === true,
+    read: ({ req }) => hasRole('operations', 'compliance', 'support', 'teller', 'audit')({ req } as never) === true ? true : req.user?.collection === 'users' ? { id: { equals: req.user.id } } : false,
+    update: ({ req }) => hasRole('operations', 'compliance')({ req } as never) === true ? true : isStaff(req) ? false : req.user?.collection === 'users' && req.context.accountMutation === true ? { id: { equals: req.user.id } } : false,
+    delete: superAdminOnly,
   },
   hooks: {
     beforeChange: [async ({ data, originalDoc, operation, req }) => {
