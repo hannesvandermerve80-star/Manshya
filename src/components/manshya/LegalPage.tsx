@@ -1,4 +1,5 @@
 'use client';
+import { BOTH_REGULATORS, phonesText } from '@/lib/market'
 import type { LegalDoc } from '@/lib/legal';
 
 export default function LegalPage({ doc, onBack }: { doc: LegalDoc; onBack: () => void }) {
@@ -33,7 +34,7 @@ export default function LegalPage({ doc, onBack }: { doc: LegalDoc; onBack: () =
                 </ol>
               </section>
             ))}
-            <p className="mt-12 border-t border-[var(--line)] pt-6 text-sm text-[var(--muted)]">Manshya is a division of VINK Group Pty Ltd (registration number 2018/079316/07). Manshya Bank is licensed by the Bank of Zambia. Questions: call +260 955 548 500.</p>
+            <p className="mt-12 border-t border-[var(--line)] pt-6 text-sm text-[var(--muted)]">Manshya is a division of VINK Group Pty Ltd (registration number 2018/079316/07). {BOTH_REGULATORS} Questions: call {phonesText()}.</p>
           </div>
         </div>
       </section>

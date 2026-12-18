@@ -1,5 +1,7 @@
 'use client'
 
+import { useMarket } from '../manshya/useMarket'
+import { marketForCurrency } from '@/lib/market'
 import { AtmApprove } from '../manshya/AtmApprove'
 import { checkDirectors, MAX_OTHER_DIRECTORS, type Director } from '@/lib/directors'
 import { PayQr } from '../manshya/ScanPay'
@@ -59,6 +61,7 @@ function Brand({ compact = false }: { compact?: boolean }) {
 
 /* ---------- sign in ---------- */
 export function SignIn({ notice, onDone }: { notice: string; onDone: () => void }) {
+  const { info: m } = useMarket()
   const [email, setEmail] = useState(''), [password, setPassword] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState(''), [errors, setErrors] = useState<Record<string, string>>({}), [forgot, setForgot] = useState(false)
   async function submit(e: FormEvent) {
     e.preventDefault(); setBusy(true); setError(''); setErrors({})
@@ -73,7 +76,7 @@ export function SignIn({ notice, onDone }: { notice: string; onDone: () => void 
         <div className="auth-slide-shade" />
         <div className="auth-slide-copy"><span className="auth-kicker">YOUR MONEY, CLEARLY</span><h1>Bank from anywhere.<br /><em>Stay in control.</em></h1></div>
       </article></div>
-      <div className="auth-trust"><span><b>Locks</b> when you step away</span><span><b>Alerts</b> for money in and out</span><span><b>Licensed</b> by the Bank of Zambia</span></div>
+      <div className="auth-trust"><span><b>Locks</b> when you step away</span><span><b>Alerts</b> for money in and out</span><span><b>Serving</b> South Africa and Zambia</span></div>
     </section>
     <section className="auth-panel">
       <div className="auth-mobile-brand"><Image src="/assets/manshya-bank-logo.png" alt="Manshya Bank" width={203} height={50} priority unoptimized /></div>
@@ -87,7 +90,7 @@ export function SignIn({ notice, onDone }: { notice: string; onDone: () => void 
         <button type="button" className="auth-link" onClick={() => setForgot(true)}>Forgot your password?</button>
       </form>}
       <div className="auth-explore"><span>New to Manshya?</span><a href="/apply">Apply for an account</a></div>
-      <div className="auth-disclaimer"><span>Run by VINK Group Pty Ltd</span><p>Licensed by the Bank of Zambia · +260 955 548 500</p></div>
+      <div className="auth-disclaimer"><span>Run by VINK Group Pty Ltd</span><p>{m.regulator} · {m.phone}</p></div>
     </section>
   </main>
 }
@@ -108,6 +111,7 @@ function Tiles({ items, onPick }: { items: [string, string, IconName][]; onPick:
 }
 
 export function Signed({ userId, name, lockable, onLockChanged, onSignOut }: { userId: number | string; name: string; lockable: boolean; onLockChanged: () => void; onSignOut: () => void }) {
+  const { info: m } = useMarket()
   const [screen, setScreen] = useState<ScreenId>('home'), [sub, setSub] = useState<string | null>(null)
   const [data, setData] = useState<Data | null>(null), [error, setError] = useState('')
   const [filters, setFilters] = useState<Filters>(noFilters), [page, setPage] = useState(1), [proof, setProof] = useState<string | null>(null), [doc, setDoc] = useState<'statement' | 'letter' | null>(null), [current, setCurrent] = useState(''), [unread, setUnread] = useState(0)
@@ -226,7 +230,7 @@ export function Signed({ userId, name, lockable, onLockChanged, onSignOut }: { u
     <aside className={`sidebar ${collapsed ? 'collapsed' : ''}`}>
       <div className="sidebar-head"><Brand compact={collapsed} /><button aria-label={collapsed ? 'Expand menu' : 'Collapse menu'} onClick={() => setCollapsed(!collapsed)}><Icon name="menu" /></button></div>
       <nav aria-label="Main">{groups.map(g => <div key={g}><span>{g}</span>{nav.filter(n => n.group === g).map(n => <button key={n.id} className={screen === n.id ? 'active' : ''} aria-current={screen === n.id ? 'page' : undefined} onClick={() => go(n.id)}><Icon name={n.icon} /><strong>{n.label}</strong></button>)}</div>)}</nav>
-      <a className="sidebar-support" href="tel:+260955548500"><Icon name="support" /><span><strong>Need help?</strong><small>+260 955 548 500</small></span></a>
+      <a className="sidebar-support" href={`tel:${m.tel}`}><Icon name="support" /><span><strong>Need help?</strong><small>{m.phone}</small></span></a>
     </aside>
     <div className="app-frame">
       <header className="app-header">
@@ -246,21 +250,23 @@ export function Signed({ userId, name, lockable, onLockChanged, onSignOut }: { u
 }
 
 function Receive({ data, account }: { data: Data; account: Account }) {
+  const m = marketForCurrency(account?.currency)
   return <div className="content-card"><h2>Receive money</h2>
     <PayQr accountNumber={account.accountNumber} />
     <dl className="one-dl">{([['Bank', 'Manshya Bank'], ['Account number', account.accountNumber], ['Account type', account.type]] as const).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
-    <p className="one-muted">To add money from another bank or mobile money, pay using your account number as the reference. {data.depositInstructions ?? 'Call +260 955 548 500 for deposit details.'}</p>
+    <p className="one-muted">To add money from another bank or mobile money, pay using your account number as the reference. {data.depositInstructions ?? `Call ${m.phone} for deposit details.`}</p>
     <button className={secondary} onClick={() => void navigator.clipboard?.writeText(account.accountNumber)}>Copy account number</button></div>
 }
 
 function Footer({ installEvent, onSignOut }: { installEvent: { prompt: () => Promise<void> } | null; onSignOut: () => void }) {
+  const { info: m } = useMarket()
   const [standalone, setStandalone] = useState(true), [ios, setIos] = useState(false)
   useEffect(() => { setStandalone(window.matchMedia('(display-mode: standalone)').matches || (navigator as unknown as { standalone?: boolean }).standalone === true); setIos(/iphone|ipad|ipod/i.test(navigator.userAgent)) }, [])
   return <div className="one-footer">
     {!standalone && (installEvent ? <button className="app-button secondary" onClick={() => void installEvent.prompt()}>Add Manshya to your home screen</button> : ios ? <Banner>Safari: Share → Add to Home Screen</Banner> : null)}
-    <a href="tel:+260955548500" className="app-button secondary">Call us: +260 955 548 500</a>
+    <a href={`tel:${m.tel}`} className="app-button secondary">Call us: {m.phone}</a>
     <button className="app-button secondary" onClick={onSignOut}>Sign out</button>
-    <p>VINK Group Pty Ltd · Licensed by the Bank of Zambia</p>
+    <p>VINK Group Pty Ltd · {m.regulator.replace(/\.$/, '')}</p>
   </div>
 }
 
@@ -270,6 +276,7 @@ function Footer({ installEvent, onSignOut }: { installEvent: { prompt: () => Pro
  * directors (the customer is the first director).
  */
 function OpenAccountForm({ type, customerId, currencies, onDone }: { type: 'Everyday' | 'Business'; customerId: number | string; currencies: string[]; onDone: () => Promise<void> }) {
+  const { info: m } = useMarket()
   const [currency, setCurrency] = useState(currencies[0] ?? 'ZMW')
   const [businessName, setBusinessName] = useState(''), [registrationNumber, setRegistrationNumber] = useState(''), [password, setPassword] = useState('')
   const [directors, setDirectors] = useState<Director[]>([])
@@ -283,7 +290,7 @@ function OpenAccountForm({ type, customerId, currencies, onDone }: { type: 'Ever
     try {
       const r = await api<{ message: string; directors?: number }>('account-open', { type, currency, businessName, registrationNumber, password, customerId, ...(type === 'Business' ? { directors } : {}) })
       // Only a server that saved every director may confirm the request; otherwise staff must be told.
-      if (type === 'Business' && directors.length && r.directors !== directors.length) { setPassword(''); await onDone(); setErr('Your account was requested, but the other directors were not saved. Call +260 955 548 500 so we can add them.'); return }
+      if (type === 'Business' && directors.length && r.directors !== directors.length) { setPassword(''); await onDone(); setErr(`Your account was requested, but the other directors were not saved. Call ${m.phone} so we can add them.`); return }
       setDone(r.message); setPassword(''); await onDone()
     }
     catch (x) { const y = x as Error & { errors?: Record<string, string> }; setErr(y.message); setFe(y.errors ?? {}) } finally { setBusy(false) }
@@ -327,6 +334,7 @@ function SpendTracker({ data }: { data: Data }) {
 }
 
 function HomeScreen({ name, lockable, data, account, unread, go, refresh }: { name: string; lockable: boolean; data: Data; account: Account; unread: number; go: (s: ScreenId, sub?: string | null) => void; refresh: (open?: string) => Promise<void> }) {
+  const m = marketForCurrency(account?.currency)
   const commitShown = showCommitment(data, account)
   const favKey = 'manshya.favourites'
   const [favs, setFavs] = useState<string[]>([]), [editing, setEditing] = useState(false)
@@ -350,7 +358,7 @@ function HomeScreen({ name, lockable, data, account, unread, go, refresh }: { na
   const grow: Feature[] = [
     ['Savings', 'save', () => go('accounts', 'savings')], ['Loans', 'loans', () => go('accounts', 'loans')], ['Insurance', 'insurance', () => go('insurance')],
     ['Exchange', 'globe', () => go('fx')], ['Notifications', 'bell', () => go('more', 'notifications'), unread ? `${unread} new` : undefined], ['Security', 'profile', () => go('profile')],
-    ['Call us', 'support', () => { window.location.href = 'tel:+260955548500' }],
+    ['Call us', 'support', () => { window.location.href = `tel:${m.tel}` }],
   ]
   const grid = (items: Feature[]) => <div className="feature-grid">{items.map(([label, icon, fn, badge]) => <button key={label} className={`${editing ? 'editing' : ''} ${favs.includes(label) ? 'pinned' : ''}`} aria-pressed={editing ? favs.includes(label) : undefined} onClick={editing ? () => togglePin(label) : fn}><span><Icon name={icon} size={22} /></span><strong>{label}</strong>{badge && <small>{badge}</small>}</button>)}</div>
   const slides: { badge: string; title: string; cta: string; fn: () => void }[] = [
@@ -372,8 +380,8 @@ function HomeScreen({ name, lockable, data, account, unread, go, refresh }: { na
     </section>
     {!data.live && <Banner>Money services are not on yet.</Banner>}
     {account.status === 'pending-approval' && <Banner>Awaiting approval. We never ask for your PIN, password or codes.</Banner>}
-    {(account.restrictions?.noDebits || account.restrictions?.noCredits) && <Banner tone="error">{restrictionText(account.restrictions)} Call +260 955 548 500 for help.</Banner>}
-    {['frozen', 'closed', 'declined'].includes(account.status) && <Banner tone="error">This account is {account.status}. Call +260 955 548 500 for help.</Banner>}
+    {(account.restrictions?.noDebits || account.restrictions?.noCredits) && <Banner tone="error">{restrictionText(account.restrictions)} Call {m.phone} for help.</Banner>}
+    {['frozen', 'closed', 'declined'].includes(account.status) && <Banner tone="error">This account is {account.status}. Call {m.phone} for help.</Banner>}
     {commitShown && !data.commitment!.paidAt && <button className="one-nudge" onClick={() => go('accounts', 'commitment')}><b>Founding commitment fee:</b> {money(data.commitment!.feeNgwee)} <span>Open</span></button>}
     <section className="content-card feature-panel favourites"><div className="section-head"><div><span>FAVOURITES</span><h2>Your shortcuts</h2></div><button className="app-button secondary small" onClick={() => setEditing(e => !e)}>{editing ? 'Done' : 'Edit'}</button></div>
       {editing && <p className="one-muted">Tap to pin (up to 4).</p>}

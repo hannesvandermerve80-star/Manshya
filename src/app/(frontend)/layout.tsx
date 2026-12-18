@@ -8,6 +8,7 @@ import {
   sanitizeHtmlAttribute,
 } from "@/lib/make-site-settings"
 import "./styles.css"
+import { MarketProvider } from "@/components/manshya/useMarket"
 
 // Fonts are downloaded at build time and served from this site, so visitors never contact Google to read a page.
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" })
@@ -81,7 +82,7 @@ export default function RootLayout({
           </a>
         )}
         <div id="root" tabIndex={-1}>
-          {children}
+          <MarketProvider>{children}</MarketProvider>
         </div>
         {googleAnalyticsId && (
           <>

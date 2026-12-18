@@ -17,8 +17,19 @@
  *  - Prohibition and Prevention of Money Laundering Act, 2001 (Act No. 14 of 2001)
  *  - Cyber Security Act, 2025 and Cyber Crimes Act, 2025
  *  - Competition and Consumer Protection Act, 2010
+ *
+ * SOUTH AFRICA: the section "Customers in South Africa" is a separate DRAFT FOR LEGAL REVIEW by a
+ * South African attorney, against: Banks Act, 1990; Financial Sector Regulation Act, 2017; Financial
+ * Intelligence Centre Act, 2001; Protection of Personal Information Act, 2013; Electronic
+ * Communications and Transactions Act, 2002; National Credit Act, 2005; Consumer Protection Act, 2008
+ * (to the extent it applies to financial services); Currency and Exchanges Act, 1933 and the Exchange
+ * Control Regulations. No South African banking licence has been granted: do not change the
+ * regulatory-status clause until it has.
  */
 export const termsMeta = { version: '1.2', updated: '5 December 2026' }
+
+import { phonesText } from './market'
+const PHONES = phonesText()
 
 export type TermsSection = { title: string; clauses: string[] }
 
@@ -28,6 +39,7 @@ export const termsSummary = [
   'We must verify who you are under Zambian anti-money-laundering law, and we may be unable to tell you why if we refuse or report something.',
   'We handle your personal data under the Data Protection Act, 2021, and you have rights over it.',
   'Zambian law governs these Terms, and you can complain to us first and then to the authorities.',
+  'If you are a customer in South Africa, a separate section applies to you: South African banking services are subject to regulatory approval, and South African law governs your use of them.',
 ]
 
 export const termsSections: TermsSection[] = [
@@ -44,13 +56,13 @@ export const termsSections: TermsSection[] = [
     title: 'Who we are',
     clauses: [
       'Manshya Bank Ltd (“Manshya”, “we”, “us”, “our”) is a division of VINK Group Pty Ltd, registration number 2018/079316/07.',
-      'Our registered office is iMpandala Farmhouse, Shiwa Ng’andu Estate, Off Great North Road, Shiwa Ng’andu District, Muchinga Province, Zambia. You can reach us on +260 955 548 500 or through the Contact page on our website.',
+      `Our registered office is iMpandala Farmhouse, Shiwa Ng’andu Estate, Off Great North Road, Shiwa Ng’andu District, Muchinga Province, Zambia. You can reach us on ${PHONES} or through the Contact page on our website.`,
     ],
   },
   {
     title: 'Our regulatory status',
     clauses: [
-      'Manshya Bank is licensed by the Bank of Zambia to carry on banking business under Zambian banking law. You can ask us for our licence details by calling +260 955 548 500.',
+      `Manshya Bank is licensed by the Bank of Zambia to carry on banking business under Zambian banking law. You can ask us for our licence details by calling ${PHONES}.`,
       'Submitting an application records your interest. It does not open a bank account until we approve it, and it does not oblige us to provide any product or you to take one.',
             'Descriptions of products on our website show what we intend to offer. They are subject to regulatory requirements and to our approval of your application. Some features described may not yet be available.',
     ],
@@ -72,7 +84,7 @@ export const termsSections: TermsSection[] = [
     clauses: [
       'You must be at least 18 years old and able to enter into a binding contract under Zambian law. If you apply for a business, you must have authority to bind that business.',
       'The information you give us must be true, complete and up to date. Please tell us promptly if it changes.',
-      'Keep your login details secret. You are responsible for activity under your login unless it results from our failure to protect your information. Tell us immediately on +260 955 548 500 if you suspect that someone else has used your login.',
+      `Keep your login details secret. You are responsible for activity under your login unless it results from our failure to protect your information. Tell us immediately on ${PHONES} if you suspect that someone else has used your login.`,
       'Apply only for yourself or for a business you are authorised to represent.',
     ],
   },
@@ -155,7 +167,7 @@ export const termsSections: TermsSection[] = [
     title: 'Security, cards and digital channels',
     clauses: [
       'Never share your PIN, password or one-time codes with anyone. We will never ask for your password or PIN by phone, email or message.',
-      'Tell us immediately on +260 955 548 500 if a card, device or credential is lost, stolen or compromised. We will block it as soon as reasonably practicable after you tell us.',
+      `Tell us immediately on ${PHONES} if a card, device or credential is lost, stolen or compromised. We will block it as soon as reasonably practicable after you tell us.`,
       'You are not liable for transactions made after you have told us about the loss or compromise. Before then, you are liable only if you acted fraudulently or with gross negligence, or failed to follow these security duties, subject to the law and the product terms. [DRAFTING CHOICE]',
       'We may apply security measures such as identity checks, device checks and limits to protect you and us.',
     ],
@@ -168,7 +180,7 @@ export const termsSections: TermsSection[] = [
       'We keep your personal data secure and only for as long as we need it, including for any period the law requires us to keep records.',
       'We may share your information with service providers working for us under contract, with regulators and authorities such as the Bank of Zambia, the Financial Intelligence Centre, the Zambia Revenue Authority and the courts, with credit reference agencies, and with other companies in our group, in each case only as the law permits. We will transfer personal data outside Zambia only as the Act allows.',
       'We keep information about your affairs confidential. We disclose it only where you agree, where the law requires or permits it, or where it is otherwise lawful to do so.',
-      'We use one essential cookie to keep you signed in, and no advertising or tracking cookies. We will ask for your consent before using any optional cookie. See our Cookie Notice at /cookies and our Privacy Notice at /privacy, which also explains how we handle your personal data in more detail.',
+      'We use two essential cookies, to keep you signed in and to recognise your device, and no advertising or tracking cookies. We will ask for your consent before using any optional cookie. See our Cookie Notice at /cookies and our Privacy Notice at /privacy, which also explains how we handle your personal data in more detail.',
     ],
   },
   {
@@ -213,7 +225,7 @@ export const termsSections: TermsSection[] = [
   {
     title: 'Complaints',
     clauses: [
-      'If you are unhappy with our Services, please tell us first. Call +260 955 548 500, use the Contact page and choose “Complaint” as the topic, or write to our registered office.',
+      `If you are unhappy with our Services, please tell us first. Call ${PHONES}, use the Contact page and choose “Complaint” as the topic, or write to our registered office.`,
       'We will acknowledge your complaint, look into it fairly and reply in writing, and explain how you can take it further if you are still not satisfied.',
       'If we do not resolve your complaint, you may take it to the Bank of Zambia, which supervises banks, to the Competition and Consumer Protection Commission, to the Data Protection Commissioner for personal data matters, or to the courts of Zambia.',
     ],
@@ -241,9 +253,24 @@ export const termsSections: TermsSection[] = [
     ],
   },
   {
+    title: 'Customers in South Africa (draft for legal review)',
+    clauses: [
+      'This section applies if you live in South Africa or hold a rand (ZAR) account. Where it differs from the rest of these Terms, this section applies to you.',
+      'Regulatory status: South African banking services are subject to regulatory approval. Manshya is not registered as a bank under the Banks Act, 1990. Until the approvals needed are granted, we may limit or decline South African applications and services, and we will tell you before any change that affects you.',
+      'Deposit protection: rand balances are covered by the Corporation for Deposit Insurance only if they are held with a bank that is a member of it. Manshya is not a member, so rand balances are not covered by it today.',
+      'Identification: we verify who you are and keep records as the Financial Intelligence Centre Act, 2001 requires, and we may be unable to tell you why if we refuse or report something.',
+      'Your personal information: we process it under the Protection of Personal Information Act, 2013 as set out in our Privacy Notice, including the section for customers in South Africa.',
+      'Electronic communications: you agree that we may communicate with you and conclude agreements electronically, as the Electronic Communications and Transactions Act, 2002 allows.',
+      'Credit: loans are not offered to customers in South Africa today. Any future credit agreement will follow the National Credit Act, 2005, including its pre-agreement disclosures and affordability assessment.',
+      'Currency exchange: conversions between rand and kwacha follow the Exchange Control Regulations and are reported as they require.',
+      'Complaints: tell us first, using the Contact page. If you are not satisfied with our answer, you may refer the complaint to the National Financial Ombud Scheme South Africa or to the Financial Sector Conduct Authority, as they allow.',
+      'Governing law: for customers in South Africa, the laws of the Republic of South Africa govern these Terms and the courts of South Africa have jurisdiction, without taking away any protection you have that cannot be excluded. DRAFTING CHOICE for counsel to confirm.',
+    ],
+  },
+  {
     title: 'Contact us',
     clauses: [
-      'Manshya Bank Ltd, a division of VINK Group Pty Ltd, iMpandala Farmhouse, Shiwa Ng’andu Estate, Off Great North Road, Shiwa Ng’andu District, Muchinga Province, Zambia. Telephone: +260 955 548 500.',
+      `Manshya Bank Ltd, a division of VINK Group Pty Ltd, iMpandala Farmhouse, Shiwa Ng’andu Estate, Off Great North Road, Shiwa Ng’andu District, Muchinga Province, Zambia. Telephone: ${PHONES}.`,
     ],
   },
 ]

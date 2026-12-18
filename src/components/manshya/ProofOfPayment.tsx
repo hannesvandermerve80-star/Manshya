@@ -1,4 +1,5 @@
 'use client'
+import { marketForCurrency } from '@/lib/market'
 import { useEffect, useState } from 'react'
 import logo from './assets/manshya-logo.png'
 import { api, Banner, card, primary, secondary } from './banking-ui'
@@ -32,6 +33,7 @@ export default function ProofOfPayment({ reference, onClose }: { reference: stri
   useEffect(() => { setP(null); setError(''); api<{ proof: Proof }>('proof-of-payment', { reference }).then(r => setP(r.proof)).catch(e => setError(e instanceof Error ? e.message : 'Could not load your proof of payment.')) }, [reference])
   if (error) return <Banner tone="error">{error}</Banner>
   if (!p) return <div role="status" className={card}>Preparing your proof of payment…</div>
+  const pm = marketForCurrency(p.currency)
   const rows: [string, string][] = [['Payment reference', p.reference], ['Date and time', when(p.paidAt)], ['Amount paid', formatMoney(p.amount)], ['Type', p.kind], ['Paid from', `${p.fromHolder}, account ${p.fromAccount}`], ...(p.toAccount || p.toName ? [['Paid to', [p.toName, p.toAccount ? `account ${p.toAccount}` : ''].filter(Boolean).join(', ')] as [string, string]] : []), ['Description', p.narrative], ['Status', 'Successful']]
   return <div className="space-y-5">
     <div className={`${card} flex flex-wrap items-center justify-between gap-4`}>
@@ -41,14 +43,14 @@ export default function ProofOfPayment({ reference, onClose }: { reference: stri
     <article id="proof-of-payment" className="mx-auto max-w-[760px] rounded-2xl border border-[var(--line)] bg-white p-8 text-[15px] leading-7 text-[#10202f] sm:p-12">
       <header className="flex flex-wrap items-start justify-between gap-4 border-b border-[#d7e0e7] pb-5">
         <div>{/* eslint-disable-next-line @next/next/no-img-element */}<img src={logo.src} alt="Manshya" width={190} height={43} className="h-auto w-[190px]" /><p className="mt-2 text-xs text-[#4b5d6b]">Manshya Bank Ltd, a division of VINK Group Pty Ltd</p></div>
-        <div className="text-right text-xs leading-5 text-[#4b5d6b]">iMpandala Farmhouse, Shiwa Ng’andu Estate<br />Off Great North Road, Shiwa Ng’andu District<br />Muchinga Province, Zambia<br />+260 955 548 500</div>
+        <div className="text-right text-xs leading-5 text-[#4b5d6b]">iMpandala Farmhouse, Shiwa Ng’andu Estate<br />Off Great North Road, Shiwa Ng’andu District<br />Muchinga Province, Zambia<br />{pm.phone}</div>
       </header>
       <h3 className="mt-6 text-lg font-bold tracking-wide text-[#0B1F3A]">PROOF OF PAYMENT</h3>
       <p className="mt-1 text-sm">Issued: <b>{when(p.issuedAt)}</b></p>
       <dl className="mt-4 divide-y divide-[#d7e0e7] rounded-lg border border-[#d7e0e7] px-4 text-sm">
         {rows.map(([k, v]) => <div key={k} className="flex flex-wrap justify-between gap-x-6 gap-y-1 py-2"><dt className="text-[#4b5d6b]">{k}</dt><dd className="font-medium sm:text-right">{v}</dd></div>)}
       </dl>
-      <p className="mt-5 text-sm">This confirms that the payment above left the account shown. To check that it is genuine, call +260 955 548 500 and quote the payment reference.</p>
+      <p className="mt-5 text-sm">This confirms that the payment above left the account shown. To check that it is genuine, call {pm.phone} and quote the payment reference.</p>
       <p className="mt-6 border-t border-[#d7e0e7] pt-3 text-xs text-[#4b5d6b]">Issued electronically. It does not show whether the receiving bank or wallet has credited the money.</p>
     </article>
   </div>

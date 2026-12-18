@@ -1,4 +1,5 @@
 'use client';
+import { BOTH_REGULATORS, phonesText } from '@/lib/market'
 import { termsMeta, termsSections, termsSummary } from '@/lib/terms';
 
 export default function TermsPage({ onBack }: { onBack: () => void }) {
@@ -9,7 +10,7 @@ export default function TermsPage({ onBack }: { onBack: () => void }) {
           <button className="mb-7 min-h-11 text-sm text-[var(--muted)]" onClick={onBack}>Home / Terms and Conditions</button>
           <p className="eyebrow">MANSHYA LEGAL</p>
           <h1 className="mt-3 max-w-[760px] text-[36px] leading-tight font-semibold tracking-[-1px] md:text-[52px]">Terms and Conditions</h1>
-          <p className="mt-5 max-w-[720px] text-lg leading-8 text-[var(--muted)]">The rules that apply when you use Manshya, written to follow the laws of Zambia. Version {termsMeta.version}, last updated {termsMeta.updated}.</p>
+          <p className="mt-5 max-w-[720px] text-lg leading-8 text-[var(--muted)]">The rules that apply when you use Manshya, written to follow the laws of Zambia, with a draft section for customers in South Africa. Version {termsMeta.version}, last updated {termsMeta.updated}.</p>
         </div>
       </section>
       <section className="section">
@@ -33,7 +34,7 @@ export default function TermsPage({ onBack }: { onBack: () => void }) {
                 </ol>
               </section>
             ))}
-            <p className="mt-12 border-t border-[var(--line)] pt-6 text-sm text-[var(--muted)]">Manshya is a division of VINK Group Pty Ltd (registration number 2018/079316/07). Manshya Bank is licensed by the Bank of Zambia. Questions about these Terms: call +260 955 548 500.</p>
+            <p className="mt-12 border-t border-[var(--line)] pt-6 text-sm text-[var(--muted)]">Manshya is a division of VINK Group Pty Ltd (registration number 2018/079316/07). {BOTH_REGULATORS} Questions about these Terms: call {phonesText()}.</p>
           </div>
         </div>
       </section>

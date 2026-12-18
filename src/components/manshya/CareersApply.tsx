@@ -1,4 +1,6 @@
 'use client'
+import { MARKET_INFO } from '@/lib/market'
+import { useMarket } from './useMarket'
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Banner, Field, card, primary, secondary } from './banking-ui'
@@ -12,7 +14,7 @@ type Up = { name: string; size: number; progress: number; error?: string; done?:
 const emptyEdu = (kind: Edu['kind'] = 'Academic'): Edu => ({ kind, qualification: '', institution: '', fieldOfStudy: '', yearCompleted: '', country: '', membershipBody: '', membershipNumber: '' })
 const emptyExp = (): Exp => ({ employer: '', position: '', startDate: '', endDate: '', current: false, responsibilities: '', achievements: '' })
 const STEPS = ['Position', 'Personal information', 'Academic qualifications', 'Professional experience', 'Documents', 'Declarations', 'Review and submit']
-const PROVINCES = ['Central', 'Copperbelt', 'Eastern', 'Luapula', 'Lusaka', 'Muchinga', 'Northern', 'North-Western', 'Southern', 'Western', 'Outside Zambia']
+const OUTSIDE = 'Outside South Africa and Zambia'
 
 function TextArea({ id, label, value, onChange, hint, rows = 4 }: { id: string; label: string; value: string; onChange: (v: string) => void; hint?: string; rows?: number }) {
   return <div><label htmlFor={id} className="text-sm font-medium">{label}</label><textarea id={id} rows={rows} className="field mt-2" value={value} onChange={e => onChange(e.target.value)} />{hint && <p className="mt-1 text-xs text-[var(--muted)]">{hint}</p>}</div>
@@ -22,7 +24,9 @@ export default function CareersApply({ slug }: { slug: string }) {
   const router = useRouter()
   const [v, setV] = useState<PublicVacancy | null>(null), [token, setToken] = useState(''), [loadError, setLoadError] = useState('')
   const [step, setStep] = useState(0), [open, setOpen] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState(''), [errors, setErrors] = useState<Record<string, string>>({})
-  const [p, setP] = useState({ firstName: '', middleName: '', surname: '', dateOfBirth: '', nationality: '', idNumber: '', email: '', phone: '', altPhone: '', address: '', city: '', province: '', country: 'Zambia', workAuthorisation: '' })
+  const [p, setP] = useState({ firstName: '', middleName: '', surname: '', dateOfBirth: '', nationality: '', idNumber: '', email: '', phone: '', altPhone: '', address: '', city: '', province: '', country: '', workAuthorisation: '' })
+  const { info: market } = useMarket()
+  useEffect(() => { setP(x => x.country ? x : { ...x, country: market.name }) }, [market.name])
   const [edu, setEdu] = useState<Edu[]>([emptyEdu()]), [highest, setHighest] = useState('')
   const [exp, setExp] = useState<Exp[]>([emptyExp()]), [years, setYears] = useState(''), [leadership, setLeadership] = useState('')
   const [ups, setUps] = useState<Record<string, Up>>({})
@@ -118,7 +122,7 @@ export default function CareersApply({ slug }: { slug: string }) {
           <dl className="mt-4 grid gap-3 sm:grid-cols-2 text-sm">{([['Position', v.title], ['Department', v.department], ['Job reference', v.reference], ['Employment type', v.employmentType], ['Application deadline', dateOnly(v.closingDate)], ['Location', v.location]] as [string, string][]).map(([k, x]) => <div key={k}><dt className="text-[var(--muted)]">{k}</dt><dd className="font-medium">{x}</dd></div>)}</dl>
           <button className={`${secondary} mt-6`} aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide position description' : 'Show position description'}</button>
           {open && <div className="mt-4 space-y-4 rounded-xl border border-[var(--line)] p-4 text-sm leading-6"><p>{v.summary}</p>{([['Responsibilities', v.responsibilities], ['Academic qualifications', v.academic], ['Professional qualifications', v.professional], ['Experience', v.experienceRequirements], ['Skills', v.skills], ['Additional requirements', v.additional]] as [string, string[] | undefined][]).filter(([, l]) => l?.length).map(([t, l]) => <div key={t}><h3 className="font-semibold">{t}</h3><ul className="mt-1 list-disc pl-5">{l!.map(x => <li key={x}>{x}</li>)}</ul></div>)}</div>}
-          {regulated && <div className="mt-6"><Banner>This is a regulated position. You will make additional declarations, and the bank will run a separate regulatory verification step. This application is not a submission to the Bank of Zambia.</Banner></div>}
+          {regulated && <div className="mt-6"><Banner>This is a regulated position. You will make additional declarations, and the bank will run a separate regulatory verification step. This application is not a submission to any regulator.</Banner></div>}
         </>}
         {step === 1 && <div className="grid gap-5 sm:grid-cols-2">
           <h2 className="text-xl font-semibold sm:col-span-2">Personal information</h2>
@@ -133,9 +137,9 @@ export default function CareersApply({ slug }: { slug: string }) {
           <Field id="ap" type="tel" label="Alternative contact number" value={p.altPhone} onChange={setField('altPhone')} error={err('personal.altPhone')} />
           <div className="sm:col-span-2"><Field id="ad" label="Residential address *" value={p.address} onChange={setField('address')} error={err('personal.address')} autoComplete="street-address" /></div>
           <Field id="ci" label="Town or city *" value={p.city} onChange={setField('city')} error={err('personal.city')} autoComplete="address-level2" />
-          <div><label htmlFor="pr" className="text-sm font-medium">Province</label><select id="pr" className="field mt-2" value={p.province} onChange={e => setField('province')(e.target.value)}><option value="">Select</option>{PROVINCES.map(x => <option key={x}>{x}</option>)}</select></div>
+          <div><label htmlFor="pr" className="text-sm font-medium">Province</label><select id="pr" className="field mt-2" value={p.province} onChange={e => setField('province')(e.target.value)}><option value="">Select</option>{(['ZA', 'ZM'] as const).map(c => <optgroup key={c} label={MARKET_INFO[c].name}>{MARKET_INFO[c].provinces.map(x => <option key={`${c}-${x}`} value={`${x}, ${MARKET_INFO[c].name}`}>{x}</option>)}</optgroup>)}<option>{OUTSIDE}</option></select></div>
           <Field id="co" label="Country *" value={p.country} onChange={setField('country')} error={err('personal.country')} autoComplete="country-name" />
-          <div><label htmlFor="wa" className="text-sm font-medium">Are you legally authorised to work in Zambia? *</label><select id="wa" className="field mt-2" value={p.workAuthorisation} onChange={e => setField('workAuthorisation')(e.target.value)}><option value="">Select</option>{WORK_AUTHORISATION.map(x => <option key={x}>{x}</option>)}</select>{err('personal.workAuthorisation') && <p className="mt-1 text-sm text-[var(--danger)]">{err('personal.workAuthorisation')}</p>}</div>
+          <div><label htmlFor="wa" className="text-sm font-medium">Are you legally authorised to work in the country where this position is based? *</label><select id="wa" className="field mt-2" value={p.workAuthorisation} onChange={e => setField('workAuthorisation')(e.target.value)}><option value="">Select</option>{WORK_AUTHORISATION.map(x => <option key={x}>{x}</option>)}</select>{err('personal.workAuthorisation') && <p className="mt-1 text-sm text-[var(--danger)]">{err('personal.workAuthorisation')}</p>}</div>
           <p className="text-xs leading-5 text-[var(--muted)] sm:col-span-2">We ask only for what we need to assess your application. Please do not give us details about your health, religion, politics or family.</p>
         </div>}
         {step === 2 && <div className="space-y-6">
@@ -192,12 +196,12 @@ export default function CareersApply({ slug }: { slug: string }) {
         </div>}
         {step === 5 && <div className="space-y-4">
           <h2 className="text-xl font-semibold">Declarations</h2>
-          {([['accuracy', 'I declare that the information and documents I have provided are true, complete and accurate.'], ['verification', 'I authorise Manshya Bank to verify my qualifications, employment history, references and identity, including with third parties.'], ['privacy', 'I consent to Manshya Bank processing my personal data for recruitment, in line with its Privacy Notice and the Zambian data protection law.'], ['falseInformation', 'I understand that false or misleading information may lead to disqualification, or to withdrawal of any offer or termination of appointment.'], ['conflictOfInterest', 'I have disclosed, or I have no, conflict of interest that may affect my suitability for this position.']] as [keyof typeof d, string][]).map(([k, t]) =>
+          {([['accuracy', 'I declare that the information and documents I have provided are true, complete and accurate.'], ['verification', 'I authorise Manshya Bank to verify my qualifications, employment history, references and identity, including with third parties.'], ['privacy', 'I consent to Manshya Bank processing my personal data for recruitment, in line with its Privacy Notice and the data protection law that applies (POPIA in South Africa, the Data Protection Act, 2021 in Zambia).'], ['falseInformation', 'I understand that false or misleading information may lead to disqualification, or to withdrawal of any offer or termination of appointment.'], ['conflictOfInterest', 'I have disclosed, or I have no, conflict of interest that may affect my suitability for this position.']] as [keyof typeof d, string][]).map(([k, t]) =>
             <div key={k}><label className="flex items-start gap-3 text-sm leading-6"><input type="checkbox" className="mt-1" checked={d[k] as boolean} onChange={e => setD(o => ({ ...o, [k]: e.target.checked }))} /><span>{t}</span></label>{err(`declarations.${k}`) && <p className="ml-8 text-sm text-[var(--danger)]">{err(`declarations.${k}`)}</p>}</div>)}
           <TextArea id="cd" label="Conflict of interest details (if any)" value={d.conflictDetails} onChange={val => setD(o => ({ ...o, conflictDetails: val }))} rows={3} />
           {v.photoPublication && <div><label className="flex items-start gap-3 text-sm leading-6"><input type="checkbox" className="mt-1" checked={d.photoPublication} onChange={e => setD(o => ({ ...o, photoPublication: e.target.checked }))} /><span>If I am appointed, I agree that my name, position and the selfie I took with this application may be published on the Manshya Bank website. I understand it is shown only after an HR administrator approves my appointment.</span></label>{err('declarations.photoPublication') && <p className="ml-8 text-sm text-[var(--danger)]">{err('declarations.photoPublication')}</p>}</div>}
           {regulated && <>
-            {([['regulatoryFitAndProper', 'I confirm that I am willing to meet the fit-and-proper requirements that apply to this position, and to complete the forms the bank and the Bank of Zambia require.'], ['regulatoryBackground', 'I confirm that I know of no matter, such as a conviction, insolvency, disqualification or regulatory sanction, that I have not disclosed and that could affect my fitness and propriety.']] as [keyof typeof d, string][]).map(([k, t]) =>
+            {([['regulatoryFitAndProper', 'I confirm that I am willing to meet the fit-and-proper requirements that apply to this position, and to complete the forms the bank and its regulators require.'], ['regulatoryBackground', 'I confirm that I know of no matter, such as a conviction, insolvency, disqualification or regulatory sanction, that I have not disclosed and that could affect my fitness and propriety.']] as [keyof typeof d, string][]).map(([k, t]) =>
               <div key={k}><label className="flex items-start gap-3 text-sm leading-6"><input type="checkbox" className="mt-1" checked={d[k] as boolean} onChange={e => setD(o => ({ ...o, [k]: e.target.checked }))} /><span>{t}</span></label>{err(`declarations.${k}`) && <p className="ml-8 text-sm text-[var(--danger)]">{err(`declarations.${k}`)}</p>}</div>)}
           </>}
           <div className="border-t border-[var(--line)] pt-4"><Field id="sg" label="Digital signature: type your full name *" value={sig} onChange={setSig} error={err('signatureName')} hint={`Date: ${new Date().toLocaleDateString('en-ZM', { timeZone: 'Africa/Lusaka', day: '2-digit', month: 'long', year: 'numeric' })}`} autoComplete="off" /></div>

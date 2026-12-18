@@ -1,4 +1,5 @@
 import { getPayload, APIError, type RequiredDataFromCollectionSlug } from 'payload'
+import { phonesText } from '@/lib/market'
 import { messages } from '@/lib/customer-messages'
 import config from '@payload-config'
 import { appAuth } from '@/lib/app-auth'
@@ -345,7 +346,7 @@ async function deviceSignIn(payload: Awaited<ReturnType<typeof getPayload>>, req
     try { result = await recordSignIn(payload, { ...input, deviceId: id }) }
     catch (e) { if (!(e instanceof Error && e.message === 'device-id-in-use')) throw e; id = newDeviceId(); setId(id); result = await recordSignIn(payload, { ...input, deviceId: id }) }
     if (result.isNew) {
-      const text = `New sign-in on ${result.label}. If this was not you, change your password now and call +260 955 548 500. Payments to others stay limited on this device until it is confirmed.`
+      const text = `New sign-in on ${result.label}. If this was not you, change your password now and call ${phonesText()}. Payments to others stay limited on this device until it is confirmed.`
       await addNotification(payload, undefined, userId, 'New sign-in', text, 'security')
       void emailAlert(payload, userId, 'New sign-in to your Manshya account', text, true)
     }
