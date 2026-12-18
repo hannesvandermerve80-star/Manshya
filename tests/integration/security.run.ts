@@ -51,11 +51,11 @@ const decideAs = (collection: 'withdrawal-requests' | 'bill-payments', id: unkno
   decisions.decideRequest(payload, staffOf(u), { collection, id: id as number, decision: data.status === 'approved' ? 'approve' : data.status === 'paid' ? 'pay' : 'reject', note: data.staffNote as string | undefined })
 // ATM cash moves only through approved cash events: recorded by one operations user, approved by another.
 const mkAtm = (id: string) => payload.create({ collection: 'atms', overrideAccess: true, data: { terminalId: id, displayName: 'Test ATM', status: 'maintenance', location: { address: 'Test road', city: 'Lusaka' }, newTerminalKey: `k${id}`.padEnd(40, 'x') } as never })
-const cashEvent = async (atm: number | string, kind: 'load' | 'unload' | 'count', notes: { notes20?: number; notes50?: number; notes100?: number }) => {
+const cashEvent = async (atm: number | string, kind: 'load' | 'unload' | 'count', notes: { notes10?: number; notes20?: number; notes50?: number; notes100?: number; notes200?: number }) => {
   const ev = await payload.create({ collection: 'atm-cash-events', ...asOps1(), data: { atm, kind, notes, reason: 'Test CIT slip 0001' } as never })
   return payload.update({ collection: 'atm-cash-events', id: ev.id, ...asOps2(), data: { status: 'approved' } as never })
 }
-const cassetteOf = async (id: number | string) => { const c = (await payload.findByID({ collection: 'atms', id, overrideAccess: true })).cash ?? {}; return { 20: c.notes20 ?? 0, 50: c.notes50 ?? 0, 100: c.notes100 ?? 0 } }
+const cassetteOf = async (id: number | string) => { const c = (await payload.findByID({ collection: 'atms', id, overrideAccess: true })).cash ?? {}; return { 20: c.notes20 ?? 0, 50: c.notes50 ?? 0, 100: c.notes100 ?? 0 } } // K20-K100 only: these checks load no K10 or K200 notes
 const cashAtm = await mkAtm(`C${run}`)
 await cashEvent(cashAtm.id, 'load', { notes20: 100, notes50: 100, notes100: 100 })
 const k20 = (n: number) => ({ atmId: cashAtm.id, notes: { 20: n }, direction: 'remove' as const })
@@ -3187,6 +3187,36 @@ await check('the general ledger cut-over runs once only', async () => {
     await payload.create({ collection: 'sanctions-entries', overrideAccess: true, data: { name: 'Chisenga Mwila Banda', listSource: `Test list ${run}` } as never })
     await refusedWith(payload.update({ collection: 'applications', id: bapp.id, overrideAccess: false, user: asStaff(ops), data: { status: 'approved' } as never }), /sanctions list/)
     assert.equal((await payload.findByID({ collection: 'users', id: biz.id, overrideAccess: true, depth: 0 })).jurisdiction, 'ZM')
+  })
+  await check('ATM notes K10 to K200: loaded by maker-checker, the customer\'s chosen mix is paid exactly, the cassettes and GL 1020 move together', async () => {
+    const atmLib = await import('../../src/lib/atm')
+    const t = await mkAtm(`N${run}`)
+    await cashEvent(t.id, 'load', { notes10: 30, notes20: 20, notes50: 20, notes100: 10, notes200: 10 })
+    const loaded = (await payload.findByID({ collection: 'atms', id: t.id, overrideAccess: true })).cash!
+    assert.equal(loaded.notes10, 30); assert.equal(loaded.notes200, 10)
+    await payload.update({ collection: 'atms', id: t.id, overrideAccess: true, data: { status: 'online' } as never })
+    const owner = await mkUser('atmnotes'), acc = await mkAccount(owner.id as number, 979)
+    await postDeposit(payload, undefined, { accountId: acc.id, amount: 300_000, method: 'cash', externalReference: `ATMN-${run}` })
+    // The customer chose 2 × K200 + 1 × K50 + 5 × K10 for K500 (not the fewest-notes mix).
+    const available = atmLib.cassetteOf(loaded)
+    const chosen = { '200': 2, '50': 1, '10': 5 }
+    assert.equal(atmLib.chosenNotesProblem(chosen, 500, available, 40), null)
+    assert.match(String(atmLib.chosenNotesProblem({ '200': 11 }, 2200, available, 40)), /enough K200/)
+    const glBefore = (await trialBalance(payload)).rows.find(r => r.code === '1020')!.balance
+    await postWithdrawal(payload, undefined, { accountId: acc.id, amount: 50_000, reference: `ATMN-W-${run}`, payout: 'ATM test', cassette: { atmId: t.id, notes: { 200: 2, 50: 1, 10: 5 }, direction: 'remove', atMachine: true } })
+    const after = (await payload.findByID({ collection: 'atms', id: t.id, overrideAccess: true })).cash!
+    assert.deepEqual([after.notes10, after.notes20, after.notes50, after.notes100, after.notes200], [25, 20, 19, 10, 8])
+    assert.equal((await trialBalance(payload)).rows.find(r => r.code === '1020')!.balance, glBefore - 50_000)
+    // Notes the machine lacks are refused and nothing moves.
+    const bal = await balance(acc.id as number)
+    await denied(postWithdrawal(payload, undefined, { accountId: acc.id, amount: 180_000, reference: `ATMN-X-${run}`, payout: 'ATM test', cassette: { atmId: t.id, notes: { 200: 9 }, direction: 'remove', atMachine: true } }))
+    assert.equal(await balance(acc.id as number), bal)
+    // A deposit of K10 and K200 notes goes into the cassettes and 1020 together.
+    await postDeposit(payload, undefined, { accountId: acc.id, amount: 41_000, method: 'atm', externalReference: `ATMN-D-${run}`, cassette: { atmId: t.id, notes: { 200: 2, 10: 1 }, direction: 'add' } })
+    const dep = (await payload.findByID({ collection: 'atms', id: t.id, overrideAccess: true })).cash!
+    assert.equal(dep.notes200, 10); assert.equal(dep.notes10, 26)
+    const failed = (await reconcile(payload)).checks.filter(c => !c.ok && !/cut-over/.test(c.name)).map(c => c.name)
+    assert.deepEqual(failed, [])
   })
   await check('money goes to someone else only through a saved beneficiary; own accounts need none', async () => {
     const asUser = { ...sender, collection: 'users' } as never

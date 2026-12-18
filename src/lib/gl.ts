@@ -295,5 +295,5 @@ export async function reconcile(payload: Payload, req?: Partial<PayloadRequest>)
 }
 
 /** Value of the notes in a cassette group, in ngwee. */
-export const cassetteValueNgwee = (cash: { notes20?: number | null; notes50?: number | null; notes100?: number | null } | null | undefined) =>
-  ((cash?.notes20 ?? 0) * 20 + (cash?.notes50 ?? 0) * 50 + (cash?.notes100 ?? 0) * 100) * 100
+export const cassetteValueNgwee = (cash: Partial<Record<'notes10' | 'notes20' | 'notes50' | 'notes100' | 'notes200', number | null>> | null | undefined) =>
+  ((cash?.notes10 ?? 0) * 10 + (cash?.notes20 ?? 0) * 20 + (cash?.notes50 ?? 0) * 50 + (cash?.notes100 ?? 0) * 100 + (cash?.notes200 ?? 0) * 200) * 100

@@ -1760,9 +1760,11 @@ export interface Atm {
    * Notes in the cassettes. Changed only by ATM cash events (load, unload, count, each approved by a second person) and by the machine as it pays out or takes deposits.
    */
   cash?: {
+    notes10?: number | null;
     notes20?: number | null;
     notes50?: number | null;
     notes100?: number | null;
+    notes200?: number | null;
   };
   /**
    * Required when creating a terminal. Write only. Paste a new random key (at least 32 characters) to connect or re-key this terminal. It is hashed and then discarded, so keep a copy for the terminal.
@@ -1774,7 +1776,7 @@ export interface Atm {
    */
   cashTotal?: string | null;
   /**
-   * Low means under K2,000 or fewer than 20 notes of any kind. Reload the machine.
+   * Low means under K2,000 or fewer than 20 notes of any denomination loaded. Reload the machine.
    */
   cashLevel?: string | null;
   connection?: string | null;
@@ -1905,9 +1907,11 @@ export interface AtmCashEvent {
    * For load and unload: the notes moved. For a count: every note found in the cassettes.
    */
   notes?: {
+    notes10?: number | null;
     notes20?: number | null;
     notes50?: number | null;
     notes100?: number | null;
+    notes200?: number | null;
   };
   valueKwacha?: string | null;
   /**
@@ -1926,17 +1930,21 @@ export interface AtmCashEvent {
    * Cassettes before the event. For a count, the cassettes when it was recorded: approval is refused if they have changed since.
    */
   before?: {
+    notes10?: number | null;
     notes20?: number | null;
     notes50?: number | null;
     notes100?: number | null;
+    notes200?: number | null;
   };
   /**
    * Cassettes after the event.
    */
   after?: {
+    notes10?: number | null;
     notes20?: number | null;
     notes50?: number | null;
     notes100?: number | null;
+    notes200?: number | null;
   };
   /**
    * Counts only: the ATM cash revision when the count was recorded. Approval requires it to be unchanged.
@@ -3821,9 +3829,11 @@ export interface AtmsSelect<T extends boolean = true> {
   cash?:
     | T
     | {
+        notes10?: T;
         notes20?: T;
         notes50?: T;
         notes100?: T;
+        notes200?: T;
       };
   newTerminalKey?: T;
   keyHash?: T;
@@ -3889,9 +3899,11 @@ export interface AtmCashEventsSelect<T extends boolean = true> {
   notes?:
     | T
     | {
+        notes10?: T;
         notes20?: T;
         notes50?: T;
         notes100?: T;
+        notes200?: T;
       };
   valueKwacha?: T;
   reason?: T;
@@ -3903,16 +3915,20 @@ export interface AtmCashEventsSelect<T extends boolean = true> {
   before?:
     | T
     | {
+        notes10?: T;
         notes20?: T;
         notes50?: T;
         notes100?: T;
+        notes200?: T;
       };
   after?:
     | T
     | {
+        notes10?: T;
         notes20?: T;
         notes50?: T;
         notes100?: T;
+        notes200?: T;
       };
   cashRevision?: T;
   differenceNgwee?: T;
