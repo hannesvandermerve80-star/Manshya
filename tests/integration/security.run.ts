@@ -4,7 +4,7 @@ import { getPayload } from 'payload'
 import config from '../../src/payload.config'
 import assert from 'node:assert/strict'
 import { luhnCheckDigit } from '../../src/lib/money'
-import { ensureGeneralLedger, inLedgerTransaction, loanOutstanding, postAdjustment, postDeposit, postLoanDisbursement, postLoanRepayment, postPayment, postTransfer, postWithdrawal } from '../../src/lib/ledger'
+import { ensureGeneralLedger, inLedgerTransaction, postAtmCashWithdrawal, reverseAtmCashWithdrawal, loanOutstanding, postAdjustment, postDeposit, postLoanDisbursement, postLoanRepayment, postPayment, postTransfer, postWithdrawal } from '../../src/lib/ledger'
 import { compareAndSetBalance, depositAccountFor, reconcile, settlementAccountFor, trialBalance, writeJournal } from '../../src/lib/gl'
 import { hashCashCode } from '../../src/lib/cash-code'
 import { isFenced, rollbackOrFence, resetFenceForTests } from '../../src/lib/db-transactions'
@@ -3337,6 +3337,104 @@ await check('the general ledger cut-over runs once only', async () => {
     // Nothing deletes these records.
     await denied(payload.delete({ collection: 'cash-currency-permissions', id: perm.id, ...as(st(c1)) }))
     await denied(payload.delete({ collection: 'atm-fees', id: fee.id, ...as(st(t1)) }))
+  })
+  await check('ATM withdrawals from a quote: rate and fees shown and locked, quote used once and only before it expires, account and machine bound; converted cash books both currencies; cash not paid returns money, fees and notes once', async () => {
+    const atmFx = await import('../../src/lib/atm-fx')
+    const st = (u: { id: number }) => ({ ...u, collection: 'admins' }) as never
+    const recAll = async () => { const rec = await reconcile(payload); assert.deepEqual(rec.checks.filter(c => !c.ok).map(c => `${c.name}: ${c.expected} vs ${c.actual}`), []) }
+    const gl = async (code: string, c: 'ZMW' | 'USD') => (await trialBalance(payload, undefined, c)).rows.find(r => r.code === code)?.balance ?? 0
+    const [t1, t2, c1, c2] = [await mkAdmin('treasury', 'aqw-t1'), await mkAdmin('treasury', 'aqw-t2'), await mkAdmin('compliance', 'aqw-c1'), await mkAdmin('compliance', 'aqw-c2')]
+    // US dollar cash on again in Zambia, with a fresh rate (the previous check left it off and the rate stale).
+    const perm = await payload.create({ collection: 'cash-currency-permissions', ...as(st(c1)), data: { country: 'ZM', currency: 'USD', action: 'enable', authorisationReference: `BoZ/AD2/${run}` } as never })
+    await payload.update({ collection: 'cash-currency-permissions', id: perm.id, ...as(st(c2)), data: { status: 'approved' } as never })
+    const rate = await payload.create({ collection: 'fx-rates', ...as(st(t1)), data: { from: 'ZMW', to: 'USD', rate: '0.0365', feeBps: 150, feeMinimumMajor: 10, source: `Dealer 2 ${run}` } as never })
+    await payload.update({ collection: 'fx-rates', id: rate.id, ...as(st(t2)), data: { status: 'approved' } as never })
+    const t = await payload.create({ collection: 'atms', overrideAccess: true, data: { terminalId: `QW${run}`, displayName: 'Quote test', status: 'maintenance', location: { address: 'Airport', city: 'Lusaka' }, newTerminalKey: `qw${run}`.padEnd(40, 'x'),
+      cassettes: [{ position: 'C1', currency: 'ZMW', denomination: 100, capacity: 500 }, { position: 'C2', currency: 'USD', denomination: 20, capacity: 500 }] } as never })
+    const ev = await payload.create({ collection: 'atm-cash-events', ...asOps1(), data: { atm: t.id, kind: 'load', lines: [{ position: 'C1', notes: 100 }, { position: 'C2', notes: 100 }], reason: 'CIT slip QW-1' } as never })
+    await payload.update({ collection: 'atm-cash-events', id: ev.id, ...asOps2(), data: { status: 'approved' } as never })
+    await payload.update({ collection: 'atms', id: t.id, overrideAccess: true, data: { status: 'online' } as never })
+    const owner = await mkUser('aqw'), acc = await mkAccount(owner.id as number, 991), other = await mkAccount((await mkUser('aqw2')).id as number, 992)
+    await postDeposit(payload, undefined, { accountId: acc.id, amount: 1_000_000, method: 'cash', externalReference: `QW-${run}` })
+    await postDeposit(payload, undefined, { accountId: other.id, amount: 1_000_000, method: 'cash', externalReference: `QW2-${run}` })
+    const rows = () => payload.findByID({ collection: 'atms', id: t.id, overrideAccess: true }).then(a => cassettesOf(a).map(c => c.notes))
+    let n = 0
+    const mkQuote = async (cashCurrency: 'ZMW' | 'USD', notes: Record<string, number>, over: Record<string, unknown> = {}) => {
+      const cashAmount = Object.entries(notes).reduce((s, [d, c]) => s + Number(d) * c, 0) * 100
+      const q = await atmFx.quoteAtmCash(payload, undefined, { country: 'ZM', accountCurrency: 'ZMW', cashCurrency, cashAmount })
+      const reference = `QATM${run}Q${++n}`
+      await payload.create({ collection: 'atm-quotes', overrideAccess: true, data: { reference, terminal: t.id, account: acc.id, owner: owner.id, country: 'ZM', cashCurrency, accountCurrency: 'ZMW', cashAmount, notes, rate: q.rate, inverseRate: q.inverseRate, cost: q.cost, fxFee: q.fxFee, atmFee: q.atmFee, debitAmount: q.debitAmount, converted: q.converted, rateReference: q.rateReference, feeReference: q.feeReference, expiresAt: new Date(Date.now() + 60_000).toISOString(), status: 'open', ...over } as never })
+      return { reference, q }
+    }
+    const record = (ref: string) => (posted: { reference: string }, q: { debitAmount: number; reference: string; notes: unknown; cashCurrency: string; cashAmount: number }, req: unknown) => payload.create({ collection: 'atm-transactions', req: req as never, overrideAccess: true, data: { reference: ref, terminal: t.id, type: 'withdrawal', status: 'authorized', account: acc.id, owner: owner.id, amount: q.debitAmount, notes: q.notes, cashCurrency: q.cashCurrency, cashAmount: q.cashAmount, quote: q.reference, ledgerReference: posted.reference } as never })
+    const pay = (quoteReference: string, ref: string, accountId: unknown = acc.id, atmId: unknown = t.id) => postAtmCashWithdrawal(payload, { quoteReference, accountId: accountId as number, atmId: atmId as number, reference: ref, ownerId: owner.id as number, record: record(ref) })
+    const statusOf = async (reference: string) => (await payload.find({ collection: 'atm-quotes', overrideAccess: true, limit: 1, where: { reference: { equals: reference } } })).docs[0]?.status
+    // Converted: US$100 in 5 × $20 from a kwacha account. Debit = cost + FX fee + ATM fee (the approved K15 USD fee).
+    const [z1020, u1020, z1970, u1970, z4300, z4100] = [await gl('1020', 'ZMW'), await gl('1020', 'USD'), await gl('1970', 'ZMW'), await gl('1970', 'USD'), await gl('4300', 'ZMW'), await gl('4100', 'ZMW')]
+    const usd = await mkQuote('USD', { 20: 5 })
+    assert.deepEqual([usd.q.cost, usd.q.fxFee, usd.q.atmFee, usd.q.debitAmount], [273_973, 4_110, 1_500, 279_583])
+    // Bound to its account and machine.
+    await denied(pay(usd.reference, `QW-X1-${run}`, other.id))
+    await denied(pay(usd.reference, `QW-X2-${run}`, acc.id, cashAtm.id))
+    assert.equal(await statusOf(usd.reference), 'open')
+    const bal0 = await balance(acc.id as number)
+    await pay(usd.reference, `QW-U1-${run}`)
+    assert.equal(await balance(acc.id as number), bal0 - 279_583)
+    assert.deepEqual(await rows(), [100, 95])
+    assert.equal(await gl('1020', 'USD') - u1020, -10_000); assert.equal(await gl('1970', 'USD') - u1970, 10_000)
+    assert.equal(await gl('1970', 'ZMW') - z1970, -273_973); assert.equal(await gl('4300', 'ZMW') - z4300, 4_110); assert.equal(await gl('4100', 'ZMW') - z4100, 1_500)
+    assert.equal(await gl('1020', 'ZMW'), z1020, 'no kwacha notes moved')
+    assert.equal(await statusOf(usd.reference), 'used')
+    await recAll()
+    // Used once: a second use is refused, nothing moves.
+    await denied(pay(usd.reference, `QW-U2-${run}`))
+    assert.equal(await balance(acc.id as number), bal0 - 279_583)
+    // The machine reports no cash paid: cost and both fees back, the dollars back in their cassette, both books unwound; once.
+    const tx = (await payload.find({ collection: 'atm-transactions', overrideAccess: true, limit: 1, where: { reference: { equals: `QW-U1-${run}` } } })).docs[0]
+    await reverseAtmCashWithdrawal(payload, undefined, { transactionId: tx.id, reason: 'test: no cash paid' })
+    assert.equal(await balance(acc.id as number), bal0)
+    assert.deepEqual(await rows(), [100, 100])
+    assert.deepEqual([await gl('1020', 'USD'), await gl('1970', 'USD'), await gl('1970', 'ZMW'), await gl('4300', 'ZMW'), await gl('4100', 'ZMW')], [u1020, u1970, z1970, z4300, z4100])
+    await denied(reverseAtmCashWithdrawal(payload, undefined, { transactionId: tx.id, reason: 'again' }))
+    assert.equal(await balance(acc.id as number), bal0)
+    await recAll()
+    // Expired: refused, nothing moves.
+    const old = await mkQuote('USD', { 20: 1 }, { expiresAt: new Date(Date.now() - 1_000).toISOString() })
+    await denied(pay(old.reference, `QW-E1-${run}`))
+    assert.equal(await balance(acc.id as number), bal0)
+    // Machine out of service: refused inside the posting, and the quote stays open (the whole transaction rolled back).
+    const svc = await mkQuote('USD', { 20: 1 })
+    await payload.update({ collection: 'atms', id: t.id, overrideAccess: true, data: { status: 'maintenance' } as never })
+    await assert.rejects(pay(svc.reference, `QW-M1-${run}`), /out of service/)
+    assert.equal(await statusOf(svc.reference), 'open')
+    assert.equal(await balance(acc.id as number), bal0)
+    await payload.update({ collection: 'atms', id: t.id, overrideAccess: true, data: { status: 'online' } as never })
+    // Same currency with the approved kwacha fee (K5 + 0.5%): K300 in 3 × K100, debit K306.50; ATM cash moves by K300 exactly.
+    const kw = await mkQuote('ZMW', { 100: 3 })
+    assert.deepEqual([kw.q.cost, kw.q.fxFee, kw.q.atmFee, kw.q.debitAmount, kw.q.converted], [30_000, 0, 650, 30_650, false])
+    const k4100 = await gl('4100', 'ZMW'), k1020 = await gl('1020', 'ZMW')
+    await pay(kw.reference, `QW-K1-${run}`)
+    assert.equal(await balance(acc.id as number), bal0 - 30_650)
+    assert.equal(await gl('1020', 'ZMW') - k1020, -30_000); assert.equal(await gl('4100', 'ZMW') - k4100, 650)
+    assert.deepEqual(await rows(), [97, 100])
+    await recAll()
+    // Staff resolve the unconfirmed payout as not paid: everything back, notes back, once.
+    const ktx = (await payload.find({ collection: 'atm-transactions', overrideAccess: true, limit: 1, where: { reference: { equals: `QW-K1-${run}` } } })).docs[0]
+    await payload.update({ collection: 'atm-transactions', id: ktx.id, overrideAccess: true, context: { atmSettlement: true }, data: { status: 'unconfirmed' } as never })
+    await payload.update({ collection: 'atm-transactions', id: ktx.id, ...asOps1(), data: { resolution: 'cash-not-paid', resolutionNote: 'Count agrees: no cash taken from C1' } as never })
+    assert.equal(await balance(acc.id as number), bal0)
+    assert.deepEqual(await rows(), [100, 100])
+    assert.equal(await gl('4100', 'ZMW'), k4100)
+    assert.equal((await payload.findByID({ collection: 'atm-transactions', id: ktx.id, overrideAccess: true })).status, 'reversed')
+    await recAll()
+    // More than the account holds: refused, quote stays open.
+    const big = await mkQuote('ZMW', { 100: 100 }, { debitAmount: 99_000_000 })
+    await denied(pay(big.reference, `QW-B1-${run}`))
+    assert.equal(await statusOf(big.reference), 'open')
+    // Quotes are server records only: customers and staff cannot write or delete them; payments read none.
+    await denied(payload.create({ collection: 'atm-quotes', ...as({ ...owner, collection: 'users' }), data: { reference: 'x' } as never }))
+    await denied(payload.update({ collection: 'atm-quotes', id: (await payload.find({ collection: 'atm-quotes', overrideAccess: true, limit: 1 })).docs[0].id, ...asOps1(), data: { status: 'open' } as never }))
+    await payload.find({ collection: 'atm-quotes', ...as({ ...owner, collection: 'users' }) }).then(r => assert.equal(r.docs.length, 0), (e: { status?: number }) => assert.equal(e.status, 403))
   })
   await check('Staff roles: each role reaches only the records its job needs; customer data is closed to HR and treasury; only super admins delete customers or applications', async () => {
     const roles = ['operations', 'teller', 'compliance', 'support', 'hr', 'treasury', 'finance', 'audit', 'super-admin'] as const

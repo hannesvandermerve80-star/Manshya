@@ -1,15 +1,23 @@
 'use client'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { formatMoney } from '@/lib/money'
+import { formatLedgerAmount, isLedgerCurrency } from '@/lib/currency'
 import { getDevice, NO_NOTES, NOTE_DENOMINATIONS, type Notes } from './device'
 import './atm.css'
 
 type Cfg = { terminal: { terminalId: string; name: string; city: string }; acceptsDeposits: boolean; cash: Record<string, number>; banking: boolean; limits: { perWithdrawal: number; perDay: number; minimum: number; perDeposit: number } }
 type Session = { token: string; name: string; account: { number: string; label: string } }
 type Receipt = { title: string; rows: [string, string][] }
-type Screen = 'pair' | 'booting' | 'down' | 'welcome' | 'code' | 'menu' | 'w-pick' | 'w-other' | 'w-notes' | 'w-confirm' | 'working' | 'take' | 'balance' | 'statement' | 'dep' | 't-to' | 't-amount' | 't-confirm' | 'ask' | 'bye'
+type Screen = 'pair' | 'booting' | 'down' | 'welcome' | 'code' | 'menu' | 'w-currency' | 'w-pick' | 'w-other' | 'w-notes' | 'w-confirm' | 'working' | 'take' | 'balance' | 'statement' | 'dep' | 't-to' | 't-amount' | 't-confirm' | 'ask' | 'bye'
 const KEY = 'manshya.atm.key'
 const kw = (n: number) => formatMoney(n)
+/** An amount in any currency the machine handles (kwacha in the usual K style). */
+const fmt = (n: number, c: string) => (c === 'ZMW' || !isLedgerCurrency(c) ? kw(n) : formatLedgerAmount(n, c))
+const symbolOf = (c: string) => ({ ZMW: 'K', ZAR: 'R', USD: 'US$', EUR: '€', GBP: '£', CHF: 'CHF ' } as Record<string, string>)[c] ?? `${c} `
+const notesText = (n: Record<string, number>, c: string) => Object.entries(n).filter(([, k]) => k > 0).sort((x, y) => Number(y[0]) - Number(x[0])).map(([d, k]) => `${k} × ${symbolOf(c)}${d}`).join(' + ')
+type CashCurrency = { currency: string; name: string; symbol: string; denominations: number[]; step: number; available: boolean; reason: string | null; converted: boolean }
+type CashList = { accountCurrency: string; currencies: CashCurrency[]; quoteSeconds: number; maxNotes: number }
+type Quote = { quote: string; expiresAt: string; cashCurrency: string; accountCurrency: string; cashAmount: number; notes: Record<string, number>; notesLabel: string; rate: string; inverseRate: string; cost: number; fxFee: number; atmFee: number; debitAmount: number; converted: boolean; options?: { notes: Record<string, number>; label: string }[] }
 const stamp = () => new Date().toLocaleString('en-GB', { timeZone: 'Africa/Lusaka', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 
 class CallError extends Error { constructor(message: string, readonly status: number) { super(message) } }
@@ -91,13 +99,13 @@ export default function AtmKiosk() {
   const [qr, setQr] = useState<{ code: string; img: string } | null>(null), [typed, setTyped] = useState(''), [codePin, setCodePin] = useState(''), [askPin, setAskPin] = useState(false), [amount, setAmount] = useState(''), [to, setTo] = useState(''), [toName, setToName] = useState('')
   const [notes, setNotes] = useState<Notes | null>(null), [payRef, setPayRef] = useState(''), [receipt, setReceipt] = useState<Receipt | null>(null), [entries, setEntries] = useState<{ date: string; text: string; direction: string; amount: number }[]>([])
   const [codeNotes, setCodeNotes] = useState<'any' | 'large' | 'small'>('any')
-  const [noteChoice, setNoteChoice] = useState<{ options: { notes: Notes; count: number; label: string }[]; available: number[]; maxNotes: number } | null>(null), [chosen, setChosen] = useState<Notes | null>(null), [custom, setCustom] = useState(false)
+  const [cashList, setCashList] = useState<CashList | null>(null), [cashCur, setCashCur] = useState('ZMW'), [quote, setQuote] = useState<Quote | null>(null), [quoteOptions, setQuoteOptions] = useState<{ notes: Record<string, number>; label: string }[]>([]), [mix, setMix] = useState<Record<string, number> | null>(null), [now, setNow] = useState(() => Date.now()), [paidCur, setPaidCur] = useState('ZMW')
   const [dep, setDep] = useState<Notes>({ ...NO_NOTES }), [idle, setIdle] = useState(0), [tKey, setTKey] = useState(() => crypto.randomUUID()), [pairKey, setPairKey] = useState('')
   const last = useRef(Date.now()), device = useRef(getDevice())
   const touch = useCallback(() => { last.current = Date.now(); setIdle(0) }, [])
 
   const run = useCallback(async <T,>(op: string, body: object = {}): Promise<T> => call<T>(key, op, { ...body, ...(session ? { session: session.token } : {}) }), [key, session])
-  const reset = useCallback(() => { setSession(null); setBal(null); setError(''); setTyped(''); setAmount(''); setTo(''); setToName(''); setNotes(null); setReceipt(null); setEntries([]); setDep({ ...NO_NOTES }); setNoteChoice(null); setChosen(null); setCustom(false); setTKey(crypto.randomUUID()); setScreen('welcome') }, [])
+  const reset = useCallback(() => { setSession(null); setBal(null); setError(''); setTyped(''); setAmount(''); setTo(''); setToName(''); setNotes(null); setReceipt(null); setEntries([]); setDep({ ...NO_NOTES }); setCashList(null); setQuote(null); setQuoteOptions([]); setMix(null); setTKey(crypto.randomUUID()); setScreen('welcome') }, [])
   const finish = useCallback(async () => { try { if (session) await run('end-session') } catch { /* already ended */ } reset() }, [run, session, reset])
 
   // Boot: use the saved terminal key, or ask for one.
@@ -153,9 +161,9 @@ export default function AtmKiosk() {
   const fail = (e: unknown) => { setError(e instanceof Error ? e.message : 'Something went wrong.'); if (e instanceof CallError && e.status === 401) { setSession(null); setScreen('welcome') } }
   const goMenu = () => { setError(''); setAmount(''); setTyped(''); setTo(''); setToName(''); setScreen('menu') }
 
-  async function payOut(reference: string, n: Record<string, number>, title: string, rows: [string, string][], total: number) {
-    setScreen('working'); const notesOut: Notes = { '10': n['10'] ?? 0, '20': n['20'] ?? 0, '50': n['50'] ?? 0, '100': n['100'] ?? 0, '200': n['200'] ?? 0 }; setNotes(notesOut)
-    let ok = false; try { ok = await device.current.dispense(notesOut) } catch { ok = false }
+  async function payOut(reference: string, n: Record<string, number>, title: string, rows: [string, string][], total: number, currency = 'ZMW') {
+    setScreen('working'); const notesOut = Object.fromEntries(Object.entries(n).map(([d, c]) => [d, Number(c) || 0])) as Notes; setNotes(notesOut); setPaidCur(currency)
+    let ok = false; try { ok = await device.current.dispense(notesOut, currency) } catch { ok = false }
     // Report the outcome, retrying a short while. A payout the bank never hears about is flagged for staff to settle.
     // The customer is told the money is back only when the bank confirms the refund (reversed: true).
     let refunded = false
@@ -163,25 +171,43 @@ export default function AtmKiosk() {
       try { const r = await call<{ reversed?: boolean }>(key, 'withdraw-result', { reference, dispensed: ok }); refunded = r.reversed === true; break }
       catch (e) { if (e instanceof CallError && e.status < 500) break; await new Promise(r => setTimeout(r, 1500 * (attempt + 1))) }
     }
-    if (!ok) { setError(refunded ? 'We could not pay out your cash. The money taken from your account has been returned.' : `We could not pay out your cash. Our team will check this payout and return any money taken. Keep this reference: ${reference}.`); setScreen(session ? 'menu' : 'welcome'); return }
-    setReceipt({ title, rows: [...rows, ['Amount', kw(total)], ['Reference', reference]] }); setScreen('take')
+    if (!ok) { setError(refunded ? 'We could not pay out your cash. The money taken from your account, fees included, has been returned.' : `We could not pay out your cash. Our team will check this payout and return any money taken. Keep this reference: ${reference}.`); setScreen(session ? 'menu' : 'welcome'); return }
+    setReceipt({ title, rows: [...rows, ['Amount', fmt(total, currency)], ['Reference', reference]] }); setScreen('take')
   }
-  async function withdraw(kwacha: number) {
+  /** Cash withdrawal starts with the banknote currencies this machine can pay; the customer chooses (never automatic). */
+  async function startWithdrawal() {
     setBusy(true); setError('')
     try {
-      // The customer's chosen notes; the bank checks them again and refuses a mix the machine cannot pay.
-      const r = await run<{ reference: string; amount: number; notes: Record<string, number>; balanceAfter: number }>('withdraw', { amount: String(kwacha), ...(chosen ? { notes: chosen } : {}) })
-      setBal(r.balanceAfter); await payOut(r.reference, r.notes, 'Cash withdrawal', [['Account', session?.account.number ?? ''], ['Balance after', kw(r.balanceAfter)]], r.amount)
-    } catch (e) { fail(e); setScreen('w-notes') } finally { setBusy(false) }
-  }
-  /** Load the note mixes this machine can pay for the amount, then let the customer choose. */
-  async function chooseNotes() {
-    setBusy(true); setError('')
-    try {
-      const r = await run<{ options: { notes: Notes; count: number; label: string }[]; available: number[]; maxNotes: number }>('note-options', { amount })
-      setNoteChoice(r); setChosen(r.options[0]?.notes ?? null); setCustom(false); setScreen('w-notes')
+      const r = await run<CashList>('cash-currencies')
+      setCashList(r); setQuote(null); setQuoteOptions([]); setMix(null); setAmount('')
+      const usable = r.currencies.filter(c => c.available)
+      if (!usable.length) { setError('This machine has no cash it can pay you right now. Please try another Manshya ATM.'); return }
+      // Only the account's own currency and nothing else to offer: straight to the amount.
+      if (r.currencies.length === 1 && usable[0].currency === r.accountCurrency) { setCashCur(usable[0].currency); setScreen('w-pick') } else setScreen('w-currency')
     } catch (e) { fail(e) } finally { setBusy(false) }
   }
+  /** A quote for the amount (fewest notes, or the notes chosen): rate, fees and total, locked for a short time. */
+  async function getQuote(notesChosen?: Record<string, number>) {
+    setBusy(true); setError('')
+    try {
+      const r = await run<Quote>('cash-quote', { currency: cashCur, amount: Number(amount), ...(notesChosen ? { notes: notesChosen } : {}) })
+      setQuote(r); setNow(Date.now()); if (r.options) setQuoteOptions(r.options); setMix(null)
+      if (screen !== 'w-notes' && screen !== 'w-confirm') setScreen('w-notes')
+    } catch (e) { fail(e) } finally { setBusy(false) }
+  }
+  async function withdrawQuoted() {
+    if (!quote) return
+    setBusy(true); setError('')
+    try {
+      const r = await run<{ reference: string; cashCurrency: string; cashAmount: number; notes: Record<string, number>; debitAmount: number; fxFee: number; atmFee: number; accountCurrency: string; balanceAfter: number }>('cash-withdraw', { quote: quote.quote })
+      if (r.accountCurrency === 'ZMW') setBal(r.balanceAfter)
+      const rows: [string, string][] = [['Account', session?.account.number ?? '']]
+      if (quote.converted) rows.push(['Rate', `1 ${quote.cashCurrency} = ${Number(quote.inverseRate).toFixed(4)} ${quote.accountCurrency}`], ['Exchange fee', fmt(r.fxFee, r.accountCurrency)])
+      rows.push(['ATM fee', fmt(r.atmFee, r.accountCurrency)], ['Total debit', fmt(r.debitAmount, r.accountCurrency)], ['Balance after', fmt(r.balanceAfter, r.accountCurrency)])
+      setQuote(null); await payOut(r.reference, r.notes, 'Cash withdrawal', rows, r.cashAmount, r.cashCurrency)
+    } catch (e) { fail(e); setQuote(null) } finally { setBusy(false) }
+  }
+  useEffect(() => { if (screen !== 'w-confirm' && screen !== 'w-notes') return; const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t) }, [screen])
   // Cash Send: the 10-digit code, then the 4-digit withdrawal PIN from the sender. An older 8-digit code has no PIN.
   async function redeem() {
     if (typed.length === 10 && !askPin) { setError(''); setCodePin(''); setAskPin(true); return }
@@ -210,13 +236,18 @@ export default function AtmKiosk() {
   const amountNgwee = Math.round((Number(amount) || 0) * 100)
   const rec = receipt
   const lim = cfg?.limits
-  const amountOk = amountNgwee > 0 && amountNgwee % 1000 === 0 && amountNgwee >= (lim?.minimum ?? 0) && amountNgwee <= (lim?.perWithdrawal ?? Infinity) && (bal === null || amountNgwee <= bal)
+  const curRow = cashList?.currencies.find(c => c.currency === cashCur)
+  const step = curRow?.step ?? 10
+  const own = !cashList || cashCur === cashList.accountCurrency
+  // Same currency as the account: the kwacha limits shown apply; converted amounts are checked by the bank with fees.
+  const amountOk = Number.isInteger(Number(amount)) && Number(amount) > 0 && Number(amount) % step === 0 && (!own || cashCur !== 'ZMW' || (amountNgwee >= (lim?.minimum ?? 0) && amountNgwee <= (lim?.perWithdrawal ?? Infinity) && (bal === null || amountNgwee <= bal)))
+  const quoteLeft = quote ? Math.max(0, Math.ceil((Date.parse(quote.expiresAt) - now) / 1000)) : 0
+  const mixTotal = (n: Record<string, number>) => Object.entries(n).reduce((t, [d, c]) => t + Number(d) * c, 0)
   const toggleLarge = () => setLarge(v => { const n = !v; try { window.localStorage.setItem('manshya.atm.large', n ? '1' : '0') } catch { /* ignore */ } return n })
   const err = error && <p className="atm-error" role="alert">{error}</p>
   const where = `${cfg?.terminal.name ?? 'ATM'}${cfg?.terminal.city ? ` · ${cfg.terminal.city}` : ''}`
   const goBack = (to: Screen) => () => { setError(''); setScreen(to) }
   const notesTotal = (n: Notes) => NOTE_DENOMINATIONS.reduce((sum, d) => sum + Number(d) * n[d], 0) * 100
-  const notesLabel = (n: Notes) => NOTE_DENOMINATIONS.filter(d => n[d]).map(d => `${n[d]} × K${d}`).join(' + ')
   const depTotal = notesTotal(dep)
   const shell = (children: ReactNode, o: { title?: string; back?: () => void; cls?: string; foot?: ReactNode } = {}) => <div className={`atm-screen ${o.cls ?? ''}`}>
     <header className="atm-header">
@@ -277,31 +308,43 @@ export default function AtmKiosk() {
           setError('')
           if (target === 'balance') void run<{ balance: number }>('balance').then(r => { setBal(r.balance); setScreen('balance') }).catch(fail)
           else if (target === 'statement') void run<{ entries: typeof entries }>('mini-statement').then(r => { setEntries(r.entries); setScreen('statement') }).catch(fail)
+          else if (target === 'w-pick') void startWithdrawal()
           else { setAmount(''); setTo(''); setScreen(target as Screen) }
         }}><span className="atm-tile-icon"><Icon name={icon} /></span><b>{label}</b><Icon name="chevron" size={19} /></button>)}</div>
       <Campaigns compact />
       <div className="atm-quick-footer"><a href="tel:+260955548500"><Icon name="help" size={18} />Help &amp; assistance</a><span><Icon name="shield" size={17} />Secure session</span></div></main>, { title: 'Secure session' })}
 
-    {screen === 'w-pick' && shell(<main className="atm-amount-layout"><section><div className="atm-title"><span className="atm-step">STEP 1 OF 3</span><h1>How much would you like?</h1><p>{bal !== null ? `Balance ${kw(bal)} · ` : ''}Up to {kw(lim?.perWithdrawal ?? 0)} each time.</p></div>
-      <div className="atm-amount-grid">{[100, 200, 300, 500, 1000, 2000].filter(v => v * 100 <= (lim?.perWithdrawal ?? 0)).map(v => <button key={v} className={amount === String(v) ? 'selected' : ''} disabled={bal !== null && v * 100 > bal} onClick={() => setAmount(String(v))}><small>KWACHA</small>{v.toLocaleString('en-GB')}</button>)}</div></section>
-      <aside className="atm-custom"><label>OTHER AMOUNT</label><div className="atm-amount-input"><span>K</span><output>{amount || '0'}</output></div>{err}<p>Enter a multiple of K10. Smallest {kw(lim?.minimum ?? 0)}.</p>
+    {screen === 'w-currency' && cashList && shell(<main className="atm-two-col"><section><span className="atm-step">STEP 1 OF 4</span><h1>Which currency would you like?</h1><p>Your account is in {cashList.accountCurrency}. Other banknotes are paid at the rate shown before you approve.</p></section>
+      <section className="atm-panel"><div className="atm-amount-grid">{cashList.currencies.map(c => <button key={c.currency} disabled={!c.available} className={cashCur === c.currency ? 'selected' : ''} onClick={() => { setError(''); setCashCur(c.currency); setAmount(''); setQuote(null); setScreen('w-pick') }}><small>{c.available ? (c.converted ? 'EXCHANGE RATE APPLIES' : 'YOUR CURRENCY') : (c.reason ?? 'NOT AVAILABLE').toUpperCase()}</small>{c.currency}<small>{c.name}</small></button>)}</div>{err}
+        <div className="atm-info"><Icon name="shield" size={19} /><p>We never change the currency for you. Choose another currency yourself if the one you want is not available.</p></div></section></main>, { back: goBack('menu'), title: 'Cash withdrawal' })}
+    {screen === 'w-pick' && shell(<main className="atm-amount-layout"><section><div className="atm-title"><span className="atm-step">STEP 2 OF 4</span><h1>How much would you like?</h1><p>{cashList && cashCur !== cashList.accountCurrency ? `${curRow?.name ?? cashCur} banknotes. You will see the rate and fees next.` : `${bal !== null && cashCur === 'ZMW' ? `Balance ${kw(bal)} · ` : ''}Up to ${kw(lim?.perWithdrawal ?? 0)} each time.`}</p></div>
+      <div className="atm-amount-grid">{(cashCur === 'ZMW' ? [100, 200, 300, 500, 1000, 2000] : [20, 50, 100, 200, 300, 500]).filter(v => v % step === 0).filter(v => !own || cashCur !== 'ZMW' || v * 100 <= (lim?.perWithdrawal ?? 0)).map(v => <button key={v} className={amount === String(v) ? 'selected' : ''} disabled={own && cashCur === 'ZMW' && bal !== null && v * 100 > bal} onClick={() => setAmount(String(v))}><small>{cashCur}</small>{v.toLocaleString('en-GB')}</button>)}</div></section>
+      <aside className="atm-custom"><label>OTHER AMOUNT</label><div className="atm-amount-input"><span>{symbolOf(cashCur).trim()}</span><output>{amount || '0'}</output></div>{err}<p>Enter a multiple of {symbolOf(cashCur)}{step}.{own && cashCur === 'ZMW' ? ` Smallest ${kw(lim?.minimum ?? 0)}.` : ''}</p>
         <Keypad value={amount} onChange={setAmount} max={5} allowZero />
-        <div className="atm-limit-row"><span>Daily limit</span><b>{kw(lim?.perDay ?? 0)}</b></div>
-        <button className="atm-primary" disabled={!amountOk || busy} onClick={() => void chooseNotes()}>{busy ? 'Please wait…' : 'Choose your notes'} <Icon name="arrow" /></button></aside></main>, { back: goBack('menu'), title: 'Cash withdrawal' })}
-    {screen === 'w-notes' && noteChoice && shell(<main className="atm-two-col"><section><span className="atm-step">STEP 2 OF 3</span><h1>Which notes would you like?</h1><p>{kw(amountNgwee)} · up to {noteChoice.maxNotes} notes.</p>
-      <div className="atm-amount-grid">{noteChoice.options.map(o => { const on = !custom && chosen !== null && notesLabel(chosen) === o.label; return <button key={o.label} className={on ? 'selected' : ''} onClick={() => { setCustom(false); setChosen(o.notes) }}><small>{o.count} NOTES</small>{o.label}</button> })}
-        <button className={custom ? 'selected' : ''} onClick={() => { setCustom(true); setChosen({ ...NO_NOTES }) }}><small>YOUR MIX</small>Choose my own</button></div></section>
-      <aside className="atm-custom">{custom && chosen ? <><label>YOUR NOTES</label>
-        {NOTE_DENOMINATIONS.filter(d => noteChoice.available.includes(Number(d))).map(d => <div key={d} className="atm-limit-row"><span>K{d}</span><b><button aria-label={`One fewer K${d}`} disabled={chosen[d] === 0} onClick={() => setChosen(c => c && ({ ...c, [d]: c[d] - 1 }))}>−</button> {chosen[d]} <button aria-label={`One more K${d}`} disabled={notesTotal({ ...chosen, [d]: chosen[d] + 1 }) > amountNgwee} onClick={() => setChosen(c => c && ({ ...c, [d]: c[d] + 1 }))}>+</button></b></div>)}
-        <div className="atm-limit-row"><span>Still to choose</span><b>{kw(amountNgwee - notesTotal(chosen))}</b></div></> : <p>{chosen ? notesLabel(chosen) : ''}</p>}{err}
-        <button className="atm-primary" disabled={!chosen || notesTotal(chosen) !== amountNgwee} onClick={() => { setError(''); setScreen('w-confirm') }}>Review withdrawal <Icon name="arrow" /></button></aside></main>, { back: goBack('w-pick'), title: 'Choose your notes' })}
-    {screen === 'w-confirm' && shell(<main className="atm-two-col"><section><span className="atm-step">STEP 3 OF 3</span><h1>Everything look right?</h1><p>Please confirm the details before we count your cash.</p>
+        {own && cashCur === 'ZMW' && <div className="atm-limit-row"><span>Daily limit</span><b>{kw(lim?.perDay ?? 0)}</b></div>}
+        <button className="atm-primary" disabled={!amountOk || busy} onClick={() => void getQuote()}>{busy ? 'Please wait…' : 'Choose your notes'} <Icon name="arrow" /></button></aside></main>, { back: goBack(cashList && cashList.currencies.length > 1 ? 'w-currency' : 'menu'), title: 'Cash withdrawal' })}
+    {screen === 'w-notes' && quote && shell(<main className="atm-two-col"><section><span className="atm-step">STEP 3 OF 4</span><h1>Which notes would you like?</h1><p>{fmt(quote.cashAmount, quote.cashCurrency)} · up to {cashList?.maxNotes ?? 40} notes.</p>
+      <div className="atm-amount-grid">{quoteOptions.map(o => { const on = !mix && notesText(quote.notes, quote.cashCurrency) === notesText(o.notes, quote.cashCurrency); return <button key={o.label} className={on ? 'selected' : ''} disabled={busy} onClick={() => void getQuote(o.notes)}><small>{(k => `${k} NOTE${k === 1 ? '' : 'S'}`)(Object.values(o.notes).reduce((t, c) => t + c, 0))}</small>{o.label}</button> })}
+        <button className={mix ? 'selected' : ''} onClick={() => setMix(Object.fromEntries((curRow?.denominations ?? []).map(d => [String(d), 0])))}><small>YOUR MIX</small>Choose my own</button></div></section>
+      <aside className="atm-custom">{mix ? <><label>YOUR NOTES</label>
+        {(curRow?.denominations ?? []).map(String).map(d => <div key={d} className="atm-limit-row"><span>{symbolOf(cashCur)}{d}</span><b><button aria-label={`One fewer ${symbolOf(cashCur)}${d}`} disabled={!mix[d]} onClick={() => setMix(c => c && ({ ...c, [d]: (c[d] ?? 0) - 1 }))}>−</button> {mix[d] ?? 0} <button aria-label={`One more ${symbolOf(cashCur)}${d}`} disabled={mixTotal({ ...mix, [d]: (mix[d] ?? 0) + 1 }) > Number(amount)} onClick={() => setMix(c => c && ({ ...c, [d]: (c[d] ?? 0) + 1 }))}>+</button></b></div>)}
+        <div className="atm-limit-row"><span>Still to choose</span><b>{symbolOf(cashCur)}{Number(amount) - mixTotal(mix)}</b></div>
+        <button className="atm-outline wide" disabled={busy || mixTotal(mix) !== Number(amount)} onClick={() => void getQuote(Object.fromEntries(Object.entries(mix).filter(([, c]) => c > 0)))}>Use these notes</button></> : <p>{quote.notesLabel}</p>}{err}
+        <button className="atm-primary" disabled={busy || !!mix} onClick={() => { setError(''); setScreen('w-confirm') }}>See rate, fees and total <Icon name="arrow" /></button></aside></main>, { back: goBack('w-pick'), title: 'Choose your notes' })}
+    {screen === 'w-confirm' && quote && shell(<main className="atm-two-col"><section><span className="atm-step">STEP 4 OF 4</span><h1>Everything look right?</h1><p>This is exactly what you get and what we take from your account. Nothing moves until you confirm.</p>
       <div className="atm-cash-illustration"><div className="atm-notes"><i /><i /><i /></div><span><Icon name="shield" />SECURE WITHDRAWAL</span></div></section>
-      <section className="atm-summary"><h2>Withdrawal summary</h2><div><span>From account</span><b>{session?.account.label}<small> {session?.account.number}</small></b></div><div><span>Withdrawal amount</span><strong>{kw(amountNgwee)}</strong></div>{chosen && <div><span>Your notes</span><b>{notesLabel(chosen)}</b></div>}<div><span>Transaction fee</span><b>K0.00</b></div><div className="total"><span>Total debit</span><strong>{kw(amountNgwee)}</strong></div>{err}
-        <button className="atm-primary" disabled={busy} onClick={() => void withdraw(Number(amount))}>{busy ? 'Please wait…' : 'Confirm & withdraw'} <Icon name="arrow" /></button><button className="atm-cancel" onClick={goBack('menu')}>Cancel transaction</button></section></main>, { back: goBack('w-notes'), title: 'Review transaction' })}
+      <section className="atm-summary"><h2>Withdrawal summary</h2><div><span>From account</span><b>{session?.account.label}<small> {session?.account.number}</small></b></div>
+        <div><span>You get</span><strong>{fmt(quote.cashAmount, quote.cashCurrency)}</strong></div><div><span>Your notes</span><b>{quote.notesLabel}</b></div>
+        {quote.converted && <><div><span>Exchange rate</span><b>1 {quote.cashCurrency} = {Number(quote.inverseRate).toFixed(4)} {quote.accountCurrency}</b></div><div><span>Cost of the notes</span><b>{fmt(quote.cost, quote.accountCurrency)}</b></div><div><span>Exchange fee</span><b>{fmt(quote.fxFee, quote.accountCurrency)}</b></div></>}
+        <div><span>ATM fee</span><b>{fmt(quote.atmFee, quote.accountCurrency)}</b></div>
+        <div className="total"><span>Total debit</span><strong>{fmt(quote.debitAmount, quote.accountCurrency)}</strong></div>
+        <p className="atm-quote-timer" aria-live="polite">{quoteLeft > 0 ? `Rate and fees held for ${quoteLeft} seconds.` : 'This quote has expired. The rate may have changed.'}</p>{err}
+        {quoteLeft > 0 ? <button className="atm-primary" disabled={busy} onClick={() => void withdrawQuoted()}>{busy ? 'Please wait…' : 'Confirm & withdraw'} <Icon name="arrow" /></button>
+          : <button className="atm-primary" disabled={busy} onClick={() => void getQuote(quote.notes)}>{busy ? 'Please wait…' : 'Get a new quote'} <Icon name="arrow" /></button>}
+        <button className="atm-cancel" onClick={goBack('menu')}>Cancel transaction</button></section></main>, { back: goBack('w-notes'), title: 'Review transaction' })}
 
     {screen === 'working' && shell(<div className="atm-center-stage"><div className="atm-orbit"><Icon name="banknote" size={42} /><i /></div><span className="atm-label">PAYING OUT SECURELY</span><h1>Counting your cash…</h1><p>Please wait. Do not walk away from the machine.</p>{device.current.simulated && <small className="atm-sim">Simulator: no real cash is paid out.</small>}</div>, { title: 'Secure transaction', foot: <><Icon name="shield" size={17} /> This may take a few moments. Please do not repeat the transaction.</> })}
-    {screen === 'take' && shell(<main className="atm-success"><section className="atm-success-copy"><div className="atm-success-mark"><Icon name="check" size={48} /></div><span className="atm-label">TRANSACTION APPROVED</span><h1>Please take your cash.</h1><p>{notes ? NOTE_DENOMINATIONS.map(d => [d, notes[d]]).filter(([, c]) => Number(c) > 0).map(([d, c]) => `${c} × K${d}`).join(' · ') : 'Your cash is ready below.'}</p><div className="atm-cash-slot"><i /><span>COLLECT CASH</span></div></section>
+    {screen === 'take' && shell(<main className="atm-success"><section className="atm-success-copy"><div className="atm-success-mark"><Icon name="check" size={48} /></div><span className="atm-label">TRANSACTION APPROVED</span><h1>Please take your cash.</h1><p>{notes ? notesText(notes, paidCur).replace(/ \+ /g, ' · ') : 'Your cash is ready below.'}</p><div className="atm-cash-slot"><i /><span>COLLECT CASH</span></div></section>
       <section className="atm-receipt-card"><div className="atm-receipt-head"><Logo /><span>APPROVED</span></div><div className="atm-receipt-amount"><small>{(rec?.title ?? 'Withdrawal').toUpperCase()}</small><strong>{rec ? rec.rows.find(r => r[0] === 'Amount')?.[1] : ''}</strong></div>{rec?.rows.filter(r => r[0] !== 'Amount').map(([k, v], i) => <div className="row" key={i}><span>{k}</span><b>{v}</b></div>)}
         <button className="atm-primary" onClick={() => setScreen(session ? 'ask' : 'bye')}>I have taken my cash <Icon name="arrow" /></button></section></main>, { cls: 'success', title: 'Transaction complete' })}
 

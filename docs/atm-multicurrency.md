@@ -67,6 +67,31 @@ dashboard; no hardware abstraction (XFS) or card-network (ISO 8583) adapters; En
 - **Fix:** a "cash not paid" settlement now returns every note of the payout, including K10 and K200 (before, only K20 to
   K100 were returned, so such settlements failed).
 
+## Step 3: what is built
+- **ATM country:** each ATM has a country (Zambia or South Africa; existing machines are Zambian). It decides the home
+  currency and which foreign banknotes the machine may pay (cash currency permissions).
+- **Currency choice** (`cash-currencies`): the machine lists the banknote currencies it holds in cassettes in service.
+  Each is marked available, or unavailable with the reason (not allowed in this country, no exchange rate right now).
+  The customer chooses; the machine never changes currency on its own.
+- **Quote** (`cash-quote`): amount in whole units of the chosen currency, in multiples its banknotes can make (US$5,
+  K10…), the notes (fewest, a suggested mix, or the customer's own mix, checked against the cassettes), the rate (only an
+  approved, fresh one), the exchange fee, the approved ATM fee and the total debit. Limits (per withdrawal, per day,
+  available funds) apply to the total debit in the account's currency, fees included. Rand limits: `ATM_*_ZAR`.
+  The quote is held for `ATM_QUOTE_SECONDS` (default 60) and stored as an ATM cash quote.
+- **Withdrawal** (`cash-withdraw`): uses the quote once, in one database transaction with the debit, the journals, the
+  notes leaving the cassettes and the ATM transaction (authorised). Refused, with nothing moved, if the quote is used,
+  expired, for another account or machine, or the machine is out of service. The ATM transaction keeps the cash currency
+  and amount, the fees and the quote.
+- **Journals:** same currency: account against ATM cash (1020), ATM fee to fee income (4100). Converted: in the account
+  currency, account against the FX position (1970), exchange fee to FX income (4300), ATM fee to 4100; in the banknote
+  currency, the FX position (1970) against ATM cash (1020) with the notes.
+- **Cash not paid** (machine report or staff resolution): the full debit (cost and both fees) comes back, both journals
+  are mirrored and the notes return to the cassettes of their currency, once.
+- **Quick kwacha withdrawal** (no quote): kept only for kwacha accounts at Zambian machines with no ATM fee in force;
+  otherwise the machine asks for a quote, so fees are always shown before approval.
+- **ATM screens:** currency → amount → notes → summary (rate, cost, exchange fee, ATM fee, total, time left) →
+  confirm; an expired quote offers a new one. The receipt shows the currency, rate, fees and total debit.
+
 ## Regulatory note
 Paying out banknotes other than the country's own currency requires exchange-control approval: in Zambia from the Bank of
 Zambia, in South Africa as or through an authorised dealer under the SARB's Financial Surveillance Department. The
@@ -74,3 +99,8 @@ permission switch records that approval; legal counsel must confirm what each ap
 
 ## Effect on money
 Step 1 moves no money and changes no existing posting: it adds books, settings and the quote calculation only.
+
+Step 3 adds two new kinds of posting, both through `post()` with balanced journals. A withdrawal from a quote takes the
+quoted total from the account, never more; ATM cash (1020) falls by exactly the notes paid, in their currency. Fee income
+(4100) and FX income (4300) rise by the fees shown. The FX position (1970) carries the converted amount in both
+currencies, for treasury to manage. Nothing changes for existing kwacha withdrawals while no ATM fee is approved.

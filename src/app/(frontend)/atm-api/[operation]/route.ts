@@ -3,11 +3,13 @@ import { cashSendDispensed, cashSendNotPaid, collectCashCode } from '@/lib/staff
 import config from '@payload-config'
 import { randomUUID } from 'node:crypto'
 import type { Atm, Account } from '@/payload-types'
-import { atmHash, atmLimits, cassettesOf, notesIn, chosenNotesProblem, DENOMINATIONS, maxNotes, newSecret, noteCount, noteOptions, notesValue, planNotes, safeEqual, startOfLusakaDay, toNotes } from '@/lib/atm'
+import { atmHash, atmLimits, atmLimitsFor, cashOptions, chosenCashProblem, describeCash, noteStep, planCash, cassettesOf, notesIn, chosenNotesProblem, DENOMINATIONS, maxNotes, newSecret, noteCount, noteOptions, notesValue, planNotes, safeEqual, startOfLusakaDay, toNotes } from '@/lib/atm'
 import { cashCodeMatches, isCashCodeFormat } from '@/lib/cash-code'
-import { heldAmount, isBankingLive, maskName, postAdjustment, postDeposit, postTransfer, postWithdrawal, recordHeartbeat, requireBankingLive, cashAccountOfPosting, inLedgerTransaction } from '@/lib/ledger'
+import { heldAmount, isBankingLive, maskName, postAdjustment, postAtmCashWithdrawal, reverseAtmCashWithdrawal, postDeposit, postTransfer, postWithdrawal, recordHeartbeat, requireBankingLive, cashAccountOfPosting, inLedgerTransaction } from '@/lib/ledger'
 import { formatMoney, isValidAccountNumber, parseKwacha } from '@/lib/money'
 import { rateLimit, readJsonObject } from '@/lib/request-security'
+import { approvedCashRate, atmFeeFor, cashCurrencyAllowed, quoteAtmCash } from '@/lib/atm-fx'
+import { currencyOf, formatLedgerAmount, isLedgerCurrency, LEDGER_CURRENCY_INFO, ledgerCurrencies, type LedgerCurrency } from '@/lib/currency'
 
 /**
  * Host API for Manshya ATM terminals. Every call carries the terminal's key (Authorization: Bearer ...).
@@ -84,6 +86,17 @@ function amountFrom(value: unknown) {
   const n = parseKwacha(value)
   if (!n || n <= 0) throw new APIError('Enter an amount in kwacha.', 400)
   return n
+}
+
+const countryOf = (a: Atm) => (a.country === 'ZA' ? 'ZA' : 'ZM') as 'ZM' | 'ZA'
+/** Seconds a cash quote stays valid (rate and fees locked). */
+const quoteSeconds = () => { const n = Number(process.env.ATM_QUOTE_SECONDS); return Number.isInteger(n) && n >= 15 && n <= 300 ? n : 60 }
+/** Cash taken today by this customer from accounts in `currency` (debits including fees), Lusaka day. */
+async function takenToday(payload: Payload, ownerId: number, currency: 'ZMW' | 'ZAR') {
+  const ids = (await payload.find({ collection: 'accounts', overrideAccess: true, depth: 0, limit: 50, pagination: false, select: { currency: true }, where: { owner: { equals: ownerId } } })).docs.filter(a => currencyOf(a.currency) === currency).map(a => a.id)
+  if (!ids.length) return 0
+  const rows = (await payload.find({ collection: 'atm-transactions', overrideAccess: true, depth: 0, limit: 500, pagination: false, select: { amount: true }, where: { and: [{ account: { in: ids } }, { type: { in: ['withdrawal', 'cash-code'] } }, { status: { in: ['authorized', 'completed', 'unconfirmed'] } }, { createdAt: { greater_than_equal: startOfLusakaDay() } }] } })).docs
+  return rows.reduce((n, r) => n + (r.amount ?? 0), 0)
 }
 
 /** A refund refused because the payout was already settled as paid. */
@@ -169,6 +182,20 @@ export async function POST(request: Request, context: { params: Promise<{ operat
         await cashSendDispensed(payload, { ...tx, terminalLabel: `ATM ${atm.terminalId}` })
         return json({ ok: true })
       }
+      // A withdrawal from a quote: everything taken (cost and fees) comes back, and the notes return to their cassettes.
+      if (tx.quote) {
+        try {
+          await reverseAtmCashWithdrawal(payload, undefined, { transactionId: tx.id, reason: `ATM ${atm.terminalId} did not pay out cash`, resolution: { note: 'Machine reported that no cash was paid out. Money and fees returned.' } })
+          return json({ ok: true, reversed: true })
+        } catch (error) {
+          if (error instanceof APIError && error.status === 409 && /settled as paid/.test(error.message)) return bad(error.message, 409)
+          await inLedgerTransaction(payload, undefined, async req => {
+            const fresh = await payload.findByID({ collection: 'atm-transactions', id: tx.id, req: req as PayloadRequest, overrideAccess: true, depth: 0 })
+            if (fresh.status === 'authorized' || fresh.status === 'unconfirmed') await payload.update({ collection: 'atm-transactions', id: tx.id, req: req as PayloadRequest, overrideAccess: true, depth: 0, context: { atmSettlement: true }, data: { status: 'unconfirmed', note: 'Machine reported a failed payout and the automatic reversal did not post. Staff must reverse it.' } })
+          })
+          return bad('We could not return the money automatically. Staff have been alerted.', 409)
+        }
+      }
       // The machine did not pay out: put the money back and return the notes to the cassette count.
       const accountId = typeof tx.account === 'object' ? tx.account!.id : tx.account!
       try {
@@ -222,6 +249,9 @@ export async function POST(request: Request, context: { params: Promise<{ operat
 
     if (operation === 'withdraw') {
       if (own.type === 'Savings') return bad('Cash is paid from your Everyday or Business account.', 409)
+      // The quick kwacha withdrawal (no quote) is only for kwacha accounts at Zambian machines with no ATM fee. Anything
+      // else (rand accounts, foreign notes, a fee) needs a quote the customer approved: see cash-quote and cash-withdraw.
+      if (currencyOf(own.currency) !== 'ZMW' || countryOf(atm) !== 'ZM' || await atmFeeFor(payload, undefined, { country: 'ZM', cashCurrency: 'ZMW', accountCurrency: 'ZMW' })) return bad('Get a cash quote first, so you can see the fees before you approve.', 409)
       if (!cassettesOf(atm).length) return bad('This machine has no cash loaded.', 409)
       const amount = amountFrom(body.amount), lim = atmLimits()
       if (amount % 1000 !== 0) return bad('Choose an amount in multiples of K10.')
@@ -237,6 +267,75 @@ export async function POST(request: Request, context: { params: Promise<{ operat
         const entry = await postWithdrawal(payload, undefined, { accountId: own.id, amount, reference, payout: `ATM ${atm.terminalId}`, cassette: { atmId: atm.id, notes: asNotes(plan), direction: 'remove', atMachine: true },
           then: (posted, req) => payload.create({ collection: 'atm-transactions', req: req as PayloadRequest, overrideAccess: true, depth: 0, data: { reference, terminal: atm.id, type: 'withdrawal', status: 'authorized', account: own.id, owner: ownerId, amount, notes: toNotes(plan), ledgerReference: posted.reference } }) })
         return json({ reference, amount, notes: toNotes(plan), balanceAfter: entry.balanceAfter })
+      } catch (e) {
+        return bad(e instanceof Error ? e.message : 'We could not complete the withdrawal.', e instanceof APIError ? e.status : 409)
+      }
+    }
+
+    if (operation === 'cash-currencies') {
+      // The banknote currencies this machine can pay now: notes in a cassette in service, allowed in this country, and
+      // (for a currency other than the account's) a current approved rate. Unavailable ones are listed with the reason;
+      // the customer chooses, the machine never switches currency by itself.
+      const a = await payload.findByID({ collection: 'atms', id: atm.id, overrideAccess: true, depth: 0 })
+      const accountCurrency = currencyOf(own.currency), country = countryOf(a)
+      const rows = await Promise.all(ledgerCurrencies.map(async (c: LedgerCurrency) => {
+        const notes = notesIn(cassettesOf(a), c, true), denominations = LEDGER_CURRENCY_INFO[c].notes.filter(d => (notes[d] ?? 0) > 0)
+        if (!denominations.length) return null
+        const reason = !(await cashCurrencyAllowed(payload, undefined, country, c)) ? 'Not available in this country.'
+          : c !== accountCurrency && !(await approvedCashRate(payload, undefined, accountCurrency, c)) ? 'No exchange rate right now.' : null
+        return { currency: c, name: LEDGER_CURRENCY_INFO[c].name, symbol: LEDGER_CURRENCY_INFO[c].symbol, denominations, step: noteStep(c), available: !reason, reason, converted: c !== accountCurrency }
+      }))
+      return json({ country, accountCurrency, currencies: rows.filter(Boolean), quoteSeconds: quoteSeconds(), maxNotes: maxNotes() })
+    }
+
+    if (operation === 'cash-quote') {
+      // Shows the customer exactly what they will get and pay before anything moves: notes, rate, fees, total. The quote
+      // is locked for a short time and is used once, inside the same transaction as the debit.
+      if (own.type === 'Savings') return bad('Cash is paid from your Everyday or Business account.', 409)
+      const currency = typeof body.currency === 'string' ? body.currency.toUpperCase() : ''
+      if (!isLedgerCurrency(currency)) return bad('Choose a currency.')
+      const major = Number(body.amount)
+      if (!Number.isSafeInteger(major) || major <= 0) return bad('Enter a whole amount.')
+      if (major % noteStep(currency) !== 0) return bad(`Choose an amount in multiples of ${LEDGER_CURRENCY_INFO[currency].symbol}${noteStep(currency)}.`)
+      const a = await payload.findByID({ collection: 'atms', id: atm.id, overrideAccess: true, depth: 0 })
+      const available = notesIn(cassettesOf(a), currency, true)
+      let plan: Record<number, number> | null
+      if (body.notes !== undefined && body.notes !== null) {
+        const problem = chosenCashProblem(currency, body.notes, major, available)
+        if (problem) return bad(problem, 409)
+        plan = Object.fromEntries(Object.entries(body.notes as Record<string, number>).map(([k, v]) => [Number(k), v]))
+      } else if (Array.isArray(body.denominations)) {
+        const allowed = LEDGER_CURRENCY_INFO[currency].notes.filter(d => (body.denominations as unknown[]).map(Number).includes(d))
+        if (!allowed.length) return bad('Choose at least one kind of note.')
+        plan = planCash(currency, major, available, allowed)
+      } else plan = planCash(currency, major, available)
+      if (!plan) return bad('This machine cannot pay that exact amount. Try a different amount.', 409)
+      const accountCurrency = currencyOf(own.currency), lim = atmLimitsFor(accountCurrency), country = countryOf(a)
+      const q = await quoteAtmCash(payload, undefined, { country, accountCurrency, cashCurrency: currency, cashAmount: major * 100 })
+      if (!q.converted && q.cashAmount < lim.minimumWithdrawal) return bad(`The smallest withdrawal is ${formatLedgerAmount(lim.minimumWithdrawal, accountCurrency)}.`)
+      if (q.debitAmount > lim.perWithdrawal) return bad(`The most you can take out at an ATM in one go is ${formatLedgerAmount(lim.perWithdrawal, accountCurrency)}, fees included.`)
+      if ((await takenToday(payload, ownerId, accountCurrency)) + q.debitAmount > lim.perDayWithdrawal) return bad(`This would take you over your ATM limit of ${formatLedgerAmount(lim.perDayWithdrawal, accountCurrency)} a day.`, 409)
+      if ((own.balance ?? 0) - await heldAmount(payload, undefined, own.id) < q.debitAmount) return bad('Insufficient funds.', 409)
+      const reference = `Q${ref()}`, expiresAt = new Date(Date.now() + quoteSeconds() * 1000).toISOString()
+      const notes = Object.fromEntries(LEDGER_CURRENCY_INFO[currency].notes.map(d => [String(d), plan![d] ?? 0]))
+      await payload.create({ collection: 'atm-quotes', overrideAccess: true, depth: 0, data: { reference, terminal: atm.id, account: own.id, owner: ownerId, country, cashCurrency: currency, accountCurrency, cashAmount: q.cashAmount, notes, rate: q.rate, inverseRate: q.inverseRate, cost: q.cost, fxFee: q.fxFee, atmFee: q.atmFee, debitAmount: q.debitAmount, converted: q.converted, rateReference: q.rateReference, feeReference: q.feeReference, expiresAt, status: 'open' } })
+      const options = body.notes || Array.isArray(body.denominations) ? undefined : cashOptions(currency, major, available).map(p => ({ notes: Object.fromEntries(Object.entries(p).filter(([, c]) => c).map(([d, c]) => [d, c])), label: describeCash(currency, p) }))
+      return json({ quote: reference, expiresAt, seconds: quoteSeconds(), cashCurrency: currency, accountCurrency, cashAmount: q.cashAmount, notes, notesLabel: describeCash(currency, plan), rate: q.rate, inverseRate: q.inverseRate, cost: q.cost, fxFee: q.fxFee, atmFee: q.atmFee, debitAmount: q.debitAmount, converted: q.converted, options })
+    }
+
+    if (operation === 'cash-withdraw') {
+      if (own.type === 'Savings') return bad('Cash is paid from your Everyday or Business account.', 409)
+      const quote = typeof body.quote === 'string' && /^QATM[A-Z0-9]{6,40}$/.test(body.quote) ? body.quote : ''
+      if (!quote) return bad('Get a cash quote first.')
+      const accountCurrency = currencyOf(own.currency), lim = atmLimitsFor(accountCurrency)
+      const open = (await payload.find({ collection: 'atm-quotes', overrideAccess: true, depth: 0, limit: 1, where: { reference: { equals: quote } } })).docs[0]
+      if (open && open.status === 'open' && (await takenToday(payload, ownerId, accountCurrency)) + open.debitAmount > lim.perDayWithdrawal) return bad(`This would take you over your ATM limit of ${formatLedgerAmount(lim.perDayWithdrawal, accountCurrency)} a day.`, 409)
+      const reference = ref()
+      try {
+        const { entry, quote: q } = await postAtmCashWithdrawal(payload, { quoteReference: quote, accountId: own.id, atmId: atm.id, reference, ownerId,
+          // The authorised record commits with the debit and the notes, so a cash count always sees this open payout.
+          record: (posted, q, req) => payload.create({ collection: 'atm-transactions', req: req as PayloadRequest, overrideAccess: true, depth: 0, data: { reference, terminal: atm.id, type: 'withdrawal', status: 'authorized', account: own.id, owner: ownerId, amount: q.debitAmount, notes: q.notes as Record<string, number>, cashCurrency: q.cashCurrency, cashAmount: q.cashAmount, quote: q.reference, fees: { fxFee: q.fxFee, atmFee: q.atmFee, currency: q.accountCurrency }, ledgerReference: posted.reference } }) })
+        return json({ reference, cashCurrency: q.cashCurrency, cashAmount: q.cashAmount, notes: q.notes, debitAmount: q.debitAmount, fxFee: q.fxFee, atmFee: q.atmFee, accountCurrency: q.accountCurrency, balanceAfter: entry.balanceAfter })
       } catch (e) {
         return bad(e instanceof Error ? e.message : 'We could not complete the withdrawal.', e instanceof APIError ? e.status : 409)
       }

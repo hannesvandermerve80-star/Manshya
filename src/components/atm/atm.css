@@ -293,3 +293,7 @@
   .atm-receipt div { display: flex; justify-content: space-between; gap: 8px; }
   .atm-receipt h2, .atm-receipt h3, .atm-receipt p { margin: 2px 0; text-align: center; }
 }
+
+/* Cash quote: the time the rate and fees are held. */
+.atm-quote-timer { margin: 0.5rem 0 0; font-size: 0.95em; font-weight: 600; color: #0b1f3a; }
+.atm-contrast .atm-quote-timer { color: #fff; }

@@ -41,6 +41,7 @@ import * as migration_20261218_084330_fraud_scoring from './20261218_084330_frau
 import * as migration_20261218_182329_staff_mfa from './20261218_182329_staff_mfa';
 import * as migration_20261218_204441_atm_fx_foundation from './20261218_204441_atm_fx_foundation';
 import * as migration_20261218_212014_atm_cassettes from './20261218_212014_atm_cassettes';
+import * as migration_20261218_214353_atm_fx_withdraw from './20261218_214353_atm_fx_withdraw';
 
 export const migrations = [
   {
@@ -256,6 +257,11 @@ export const migrations = [
   {
     up: migration_20261218_212014_atm_cassettes.up,
     down: migration_20261218_212014_atm_cassettes.down,
-    name: '20261218_212014_atm_cassettes'
+    name: '20261218_212014_atm_cassettes',
+  },
+  {
+    up: migration_20261218_214353_atm_fx_withdraw.up,
+    down: migration_20261218_214353_atm_fx_withdraw.down,
+    name: '20261218_214353_atm_fx_withdraw'
   },
 ];
