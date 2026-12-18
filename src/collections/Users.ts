@@ -1,5 +1,5 @@
 import type { CollectionConfig } from 'payload'
-import { noField } from './banking-access'
+import { noField, isStaff } from './banking-access'
 import { APIError } from 'payload'
 import { kycLevels, screenCustomer } from '../lib/compliance'
 
@@ -11,10 +11,10 @@ export const Users: CollectionConfig = {
   },
   access: {
     admin: () => false,
-    create: ({ req }) => req.user?.collection === 'admins' || req.context.publicSignup === true,
-    read: ({ req }) => req.user?.collection === 'admins' ? true : req.user?.collection === 'users' ? { id: { equals: req.user.id } } : false,
-    update: ({ req }) => req.user?.collection === 'admins' ? true : req.user?.collection === 'users' && req.context.accountMutation === true ? { id: { equals: req.user.id } } : false,
-    delete: ({ req }) => req.user?.collection === 'admins',
+    create: ({ req }) => isStaff(req) || req.context.publicSignup === true,
+    read: ({ req }) => isStaff(req) ? true : req.user?.collection === 'users' ? { id: { equals: req.user.id } } : false,
+    update: ({ req }) => isStaff(req) ? true : req.user?.collection === 'users' && req.context.accountMutation === true ? { id: { equals: req.user.id } } : false,
+    delete: ({ req }) => isStaff(req),
   },
   hooks: {
     beforeChange: [async ({ data, originalDoc, operation, req }) => {

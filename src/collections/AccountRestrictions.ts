@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { APIError, type CollectionConfig } from 'payload'
-import { hasRole, noField, roleOf } from './banking-access'
+import { hasRole, noField, roleOf, isStaff } from './banking-access'
 import { restrictionKinds } from '../lib/restrictions'
 import { addNotification } from '../lib/alerts'
 
@@ -28,7 +28,7 @@ export const AccountRestrictions: CollectionConfig = {
   },
   hooks: {
     beforeChange: [async ({ data, operation, originalDoc, req }) => {
-      if (!req.user || req.user.collection !== 'admins') throw new APIError('Only staff can restrict accounts.', 403)
+      if (!isStaff(req)) throw new APIError('Only staff can restrict accounts.', 403)
       const me = String(req.user.id)
       if (operation === 'create') {
         if (!(restrictionKinds as readonly string[]).includes(String(data.kind))) throw new APIError('Choose no debits, no credits or no movement.', 400)

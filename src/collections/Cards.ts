@@ -2,7 +2,7 @@ import { currencyOf } from '../lib/currency'
 import { APIError, type CollectionConfig } from 'payload'
 import { sql } from '@payloadcms/db-sqlite'
 import { getCardProcessor, type CardNetwork } from '../lib/card-processor'
-import { hasRole, noField, ownerOrStaff } from './banking-access'
+import { hasRole, noField, ownerOrStaff, isStaff } from './banking-access'
 
 /**
  * Debit card lifecycle: requested -> issued (staff add the last 4 digits and expiry) -> active (customer activates)
@@ -27,7 +27,7 @@ export const Cards: CollectionConfig = {
       // With a connected processor, marking a requested card issued orders it there: the processor returns the
       // reference, last 4 digits and expiry, so staff do not type them.
       const issuesAtProcessor = Boolean(processor && operation === 'update' && originalDoc && data.status === 'issued' && originalDoc.status === 'requested' && !originalDoc.processorRef && !data.processorRef)
-      if (operation === 'update' && originalDoc && req.user?.collection === 'admins') {
+      if (operation === 'update' && originalDoc && isStaff(req)) {
         if (data.status === 'issued' && processor && !issuesAtProcessor && !(data.processorRef ?? originalDoc.processorRef)) throw new APIError('Enter the card processor reference before marking the card as issued.', 400)
         if (data.status === 'issued' && !issuesAtProcessor && !((data.last4 ?? originalDoc.last4) && (data.expiry ?? originalDoc.expiry))) throw new APIError('Enter the last 4 digits and the expiry (MM/YY) before marking the card as issued.', 400)
         if (data.status && !['issued', 'cancelled', 'blocked'].includes(data.status) && data.status !== originalDoc.status) throw new APIError('Staff can set issued, blocked or cancelled. Customers activate their own card.', 400)

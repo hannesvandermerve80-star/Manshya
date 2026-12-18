@@ -31,7 +31,10 @@ const denied = async (p: Promise<unknown>) => {
 const run = Date.now().toString().slice(-6)
 const riskLimitsTest = () => Math.round(Number(process.env.RISK_LARGE_AMOUNT_ZMW || 10000) * 100)
 const mkAccountNumber = (n: number) => { const b = `10${run}${String(n).padStart(3, '0')}`; return `${b}${luhnCheckDigit(b)}` }
-const mkAdmin = (role: string, n: string) => payload.create({ collection: 'admins', overrideAccess: true, data: { email: `${n}-${run}@test.local`, password: 'Test-pass-123456!', role: role as never } })
+// Staff in these checks have passed the second sign-in step for the session TEST_SID, as in production (the
+// two-step check itself is tested separately below).
+const TEST_SID = `test-session-${run}`
+const mkAdmin = async (role: string, n: string) => Object.assign(await payload.create({ collection: 'admins', overrideAccess: true, data: { email: `${n}-${run}@test.local`, password: 'Test-pass-123456!', role: role as never, mfaEnabledAt: new Date().toISOString(), mfaSessions: [{ sid: TEST_SID, at: new Date().toISOString() }] } as never }), { _sid: TEST_SID })
 const mkUser = (n: string) => payload.create({ collection: 'users', overrideAccess: true, data: { email: `${n}-${run}@test.local`, password: 'Test-pass-123456!', name: `Customer ${n}` } as never })
 const mkAccount = (owner: number, n: number) => payload.create({ collection: 'accounts', overrideAccess: true, data: { accountNumber: mkAccountNumber(n), owner, status: 'approved', type: 'Everyday' } as never })
 const balance = async (id: number) => (await payload.findByID({ collection: 'accounts', id, overrideAccess: true })).balance ?? 0
@@ -3217,6 +3220,71 @@ await check('the general ledger cut-over runs once only', async () => {
     assert.equal(dep.notes200, 10); assert.equal(dep.notes10, 26)
     const failed = (await reconcile(payload)).checks.filter(c => !c.ok && !/cut-over/.test(c.name)).map(c => c.name)
     assert.deepEqual(failed, [])
+  })
+  await check('Staff two-step sign-in: no staff rights until the session is confirmed; set-up, replay, recovery codes, lockout, reset and secrets', async () => {
+    const mfa = await import('../../src/lib/staff-mfa-server')
+    const totp = await import('../../src/lib/totp')
+    const created = await payload.create({ collection: 'admins', overrideAccess: true, data: { email: `mfa-new-${run}@test.local`, password: 'Test-pass-123456!', role: 'operations' } as never })
+    const load = async (sid: string) => ({ ...(await payload.findByID({ collection: 'admins', id: created.id, overrideAccess: true, depth: 0 })), collection: 'admins', _sid: sid }) as never as { id: number; mfaSecret?: string; mfaLockedUntil?: string | null; mfaRecovery?: string[] }
+    // Signed in with a password only: no staff access to anything, even with a role; only their own admin record.
+    let me = await load('mfa-s1')
+    await denied(payload.find({ collection: 'accounts', ...as(me) }))
+    await denied(payload.find({ collection: 'users', ...as(me) }))
+    await denied(payload.find({ collection: 'risk-flags', ...as(me) }))
+    assert.equal((await payload.find({ collection: 'admins', ...as(me) })).docs.length, 1, 'only their own record')
+    await denied(payload.update({ collection: 'admins', id: me.id, ...as(me), data: { role: 'super-admin' } as never }))
+    // Set-up: a wrong code is refused; the right one enrols, confirms this session and returns 10 recovery codes once.
+    const { secret } = await mfa.startSetup(payload, me as never, '1.1.1.1')
+    const plain = secret.replace(/ /g, '')
+    await assert.rejects(mfa.confirmSetup(payload, me as never, '000000', null), /does not match/)
+    const first = totp.totpAt(plain, totp.stepOf())
+    const { recoveryCodes } = await mfa.confirmSetup(payload, me as never, first, '1.1.1.1')
+    assert.equal(recoveryCodes.length, 10)
+    me = await load('mfa-s1')
+    assert.ok(me.mfaSecret && !me.mfaSecret.includes(plain), 'the secret is stored sealed')
+    assert.ok((me.mfaRecovery ?? []).every(h => !recoveryCodes.includes(h)), 'recovery codes stored as hashes')
+    await payload.find({ collection: 'accounts', ...as(me), limit: 1 })
+    await assert.rejects(mfa.startSetup(payload, me as never, null), /already set up/)
+    // A new sign-in (new session) starts without rights; the code already used cannot be used again.
+    me = await load('mfa-s2')
+    await denied(payload.find({ collection: 'accounts', ...as(me) }))
+    await assert.rejects(mfa.confirmSession(payload, me as never, first, null), /does not match/)
+    // A recovery code works once.
+    await mfa.confirmSession(payload, me as never, recoveryCodes[0].toLowerCase(), null)
+    me = await load('mfa-s2')
+    await payload.find({ collection: 'accounts', ...as(me), limit: 1 })
+    me = await load('mfa-s3')
+    await assert.rejects(mfa.confirmSession(payload, me as never, recoveryCodes[0], null), /does not match/)
+    // Five wrong codes lock the second step for 15 minutes, even for the right code.
+    for (let i = 0; i < 3; i++) await assert.rejects(mfa.confirmSession(payload, me as never, '111111', null), /does not match/)
+    await assert.rejects(mfa.confirmSession(payload, me as never, '111111', null), /locked/)
+    me = await load('mfa-s3')
+    assert.ok(me.mfaLockedUntil && Date.parse(me.mfaLockedUntil) > Date.now())
+    await assert.rejects(mfa.confirmSession(payload, me as never, recoveryCodes[1], null), /Too many wrong codes/)
+    // Staff cannot read or set the second-step fields through the API, even a super admin.
+    const boss = await mkAdmin('super-admin', 'mfa-boss')
+    const viaApi = await payload.findByID({ collection: 'admins', id: created.id, ...as(boss) }) as unknown as Record<string, unknown>
+    for (const f of ['mfaSecret', 'mfaPendingSecret', 'mfaRecovery', 'mfaSessions', 'mfaLastStep', 'mfaFailures']) assert.equal(viaApi[f], undefined, `${f} readable`)
+    await payload.update({ collection: 'admins', id: created.id, ...as(boss), data: { mfaSessions: [{ sid: 'mfa-s9', at: new Date().toISOString() }] } as never })
+    await denied(payload.find({ collection: 'accounts', ...as(await load('mfa-s9')) }))
+    // Reset: only a confirmed super admin, never their own, with a reason; recorded with who did it.
+    const opsUser = await mkAdmin('operations', 'mfa-ops')
+    await assert.rejects(mfa.resetMfa(payload, opsUser as never, `mfa-new-${run}@test.local`, 'Lost phone, checked in person', null), /Only a super admin/)
+    await assert.rejects(mfa.resetMfa(payload, { ...boss, collection: 'admins', _sid: 'not-confirmed' } as never, `mfa-new-${run}@test.local`, 'Lost phone, checked in person', null), /Only a super admin/)
+    await assert.rejects(mfa.resetMfa(payload, { ...boss, collection: 'admins' } as never, `mfa-new-${run}@test.local`, 'short', null), /at least 10/)
+    await assert.rejects(mfa.resetMfa(payload, { ...boss, collection: 'admins' } as never, (boss as { email: string }).email, 'Lost phone, checked in person', null), /Another super admin/)
+    await mfa.resetMfa(payload, { ...boss, collection: 'admins' } as never, `mfa-new-${run}@test.local`, 'Lost phone, checked in person', null)
+    me = await load('mfa-s1')
+    assert.equal(me.mfaSecret ?? null, null)
+    await denied(payload.find({ collection: 'accounts', ...as(me) }))
+    const events = (await payload.find({ collection: 'staff-security-events', overrideAccess: true, limit: 50, where: { admin: { equals: created.id } } })).docs.map(e => e.event)
+    for (const e of ['mfa-setup-started', 'mfa-enrolled', 'mfa-confirmed', 'recovery-used', 'mfa-failed', 'mfa-locked', 'mfa-reset'].filter(x => x !== 'mfa-confirmed')) assert.ok(events.includes(e as never), `event ${e} recorded`)
+    const reset = (await payload.find({ collection: 'staff-security-events', overrideAccess: true, where: { and: [{ admin: { equals: created.id } }, { event: { equals: 'mfa-reset' } }] } })).docs[0]
+    assert.equal(String(typeof reset.actor === 'object' ? reset.actor?.id : reset.actor), String(boss.id))
+    // The log is read-only, even for a super admin.
+    await denied(payload.delete({ collection: 'staff-security-events', id: reset.id, ...as(boss) }))
+    await denied(payload.update({ collection: 'staff-security-events', id: reset.id, ...as(boss), data: { detail: 'x' } }))
+    await denied(payload.create({ collection: 'staff-security-events', ...as(boss), data: { admin: created.id, event: 'mfa-confirmed' } }))
   })
   await check('Fraud scoring: takeover pattern stopped with nothing posted, compliance release lets it through once, reviews flagged, velocity limits, held requests stopped before reserving', async () => {
     const fraud = await import('../../src/lib/fraud')

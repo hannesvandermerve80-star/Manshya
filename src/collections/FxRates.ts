@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { APIError, type CollectionConfig } from 'payload'
-import { hasRole, noField, roleOf } from './banking-access'
+import { hasRole, noField, roleOf, isStaff } from './banking-access'
 import { isCurrency } from '../lib/currency'
 import { formatRate, fxTermsProblem, parseRate } from '../lib/fx-rates'
 
@@ -25,7 +25,7 @@ export const FxRates: CollectionConfig = {
   },
   hooks: {
     beforeChange: [({ data, operation, originalDoc, req }) => {
-      if (!req.user || req.user.collection !== 'admins') throw new APIError('Only treasury staff can manage exchange rates.', 403)
+      if (!isStaff(req)) throw new APIError('Only treasury staff can manage exchange rates.', 403)
       if (operation === 'create') {
         const from = data.from, to = data.to
         if (!isCurrency(from) || !isCurrency(to)) throw new APIError('Choose two different currencies.', 400)

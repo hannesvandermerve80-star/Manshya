@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { APIError, type CollectionConfig, type Payload, type PayloadRequest } from 'payload'
-import { hasRole, hasRoleField } from './banking-access'
+import { hasRole, hasRoleField, isStaff } from './banking-access'
 import { APPLICATION_STATUSES, CATEGORY_OPTIONS, DOC_VERIFICATION, EMPLOYMENT_TYPES, WORK_AUTHORISATION, defaultDocuments, jobReference, slugify, type CareerCategory } from '../lib/careers'
 import { sendEmail } from '../lib/notify'
 import { syncLeaderFromApplication } from '../lib/careers-publish'
@@ -8,7 +8,7 @@ import { syncLeaderFromApplication } from '../lib/careers-publish'
 const hr = hasRole('hr')
 const hrField = hasRoleField('hr')
 const never = () => false
-const actorOf = (req: PayloadRequest) => (req.user?.collection === 'admins' ? String(req.user.email ?? 'staff') : 'system')
+const actorOf = (req: PayloadRequest) => (isStaff(req) ? String(req.user.email ?? 'staff') : 'system')
 
 /** Append-only record of who changed what. Written by hooks, never editable. */
 export async function audit(payload: Payload, req: PayloadRequest | undefined, action: string, target: string, detail = '') {

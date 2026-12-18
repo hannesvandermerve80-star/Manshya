@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { APIError, type CollectionConfig } from 'payload'
-import { noField, ownerOrStaff, roleOf } from './banking-access'
+import { noField, ownerOrStaff, roleOf, isStaff } from './banking-access'
 
 export const ApplicationDocuments: CollectionConfig = {
   slug: 'application-documents',
@@ -9,7 +9,7 @@ export const ApplicationDocuments: CollectionConfig = {
     create: ({ req }) => req.user?.collection === 'users' && req.context.documentUpload === true,
     read: ownerOrStaff,
     // Staff record whether a document checks out (and the date on a proof of address); nothing else is ever changed.
-    update: ({ req }) => req.user?.collection === 'admins' && ['super-admin', 'operations', 'compliance'].includes(roleOf(req) ?? ''),
+    update: ({ req }) => isStaff(req) && ['super-admin', 'operations', 'compliance'].includes(roleOf(req) ?? ''),
     delete: () => false,
   },
   upload: {
@@ -21,7 +21,7 @@ export const ApplicationDocuments: CollectionConfig = {
   hooks: {
     beforeValidate: [async ({ data, operation, originalDoc, req }) => {
       if (operation === 'update' && data && originalDoc) {
-        if (req.user?.collection !== 'admins') throw new APIError('Only staff can check documents.', 403)
+        if (!isStaff(req)) throw new APIError('Only staff can check documents.', 403)
         const status = data.verificationStatus
         if (!['accepted', 'rejected'].includes(String(status))) throw new APIError('Accept or reject the document.', 400)
         const note = String(data.verificationNote ?? '').trim().slice(0, 300)

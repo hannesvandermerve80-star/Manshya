@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto'
 import { APIError, type CollectionConfig } from 'payload'
-import { editableDraft, noField, ownerOrStaff, roleOf, staff, staffField } from './banking-access'
+import { editableDraft, noField, ownerOrStaff, roleOf, staff, staffField, isStaff } from './banking-access'
 import { validateApplication, type ApplicationValues } from '../lib/application-validation'
 import { generateAccountNumber } from '../lib/ledger'
 import { notifyEmail } from '../lib/notify'
@@ -58,8 +58,8 @@ export const Applications: CollectionConfig = {
       }
       const merged = { ...originalDoc, ...data }
       const submit = req.context.submitApplication === true
-      if (req.user?.collection === 'admins' && data.status && data.status !== originalDoc?.status && !['super-admin', 'operations'].includes(roleOf(req) ?? '')) throw new APIError('Your role cannot change an application’s status.', 403)
-      if (req.user?.collection === 'admins' && data.status === 'approved' && originalDoc?.status !== 'approved') {
+      if (isStaff(req) && data.status && data.status !== originalDoc?.status && !['super-admin', 'operations'].includes(roleOf(req) ?? '')) throw new APIError('Your role cannot change an application’s status.', 403)
+      if (isStaff(req) && data.status === 'approved' && originalDoc?.status !== 'approved') {
         const ownerId = typeof originalDoc.owner === 'object' ? originalDoc.owner.id : originalDoc.owner
         const owner = await req.payload.findByID({ collection: 'users', id: ownerId, depth: 0, overrideAccess: true, req })
         if (otpRequired() && (!owner.emailVerifiedAt || !owner.phoneVerifiedAt)) throw new APIError('Do not approve: the applicant has not verified both their email and phone number.', 400)
@@ -92,7 +92,7 @@ export const Applications: CollectionConfig = {
       for (const k of ['eddBy', 'eddAt', 'riskScore', 'riskRating', 'riskFactors'] as const) if (k in data) data[k] = originalDoc?.[k] ?? null
       // Enhanced due diligence is recorded by compliance only, once, on a submitted high-risk application.
       if (operation === 'update' && data.eddStatus !== undefined && data.eddStatus !== originalDoc?.eddStatus) {
-        if (req.user?.collection !== 'admins' || !['super-admin', 'compliance'].includes(roleOf(req) ?? '')) throw new APIError('Only compliance can record enhanced due diligence.', 403)
+        if (!isStaff(req) || !['super-admin', 'compliance'].includes(roleOf(req) ?? '')) throw new APIError('Only compliance can record enhanced due diligence.', 403)
         if (originalDoc?.eddStatus !== 'required' || !['approved', 'declined'].includes(String(data.eddStatus))) throw new APIError('Enhanced due diligence is recorded once, on a high-risk application.', 409)
         if (String(data.eddNote ?? '').trim().length < 20) throw new APIError('Record what was checked (source of wealth, adverse media, senior management sign-off), at least 20 characters.', 400)
         data.eddBy = req.user.id

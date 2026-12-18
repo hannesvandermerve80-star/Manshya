@@ -1,4 +1,5 @@
 import { APIError, getPayload } from 'payload'
+import { isStaffUser, MFA_PENDING_MESSAGE } from '@/lib/staff-mfa'
 import config from '@payload-config'
 import { checkOrigin, rateLimit, readJsonObject } from '@/lib/request-security'
 import { rateLimitSubject } from '@/lib/rate-limit'
@@ -19,7 +20,7 @@ export async function POST(request: Request, context: { params: Promise<{ operat
     checkOrigin(request)
     const payload = await getPayload({ config })
     const { user } = await payload.auth({ headers: request.headers })
-    if (!user || user.collection !== 'admins') { rateLimit(request, 'queue-auth'); return json({ error: 'Sign in as staff first.' }, 401) }
+    if (!user || !isStaffUser(user as never)) { if (user?.collection === 'admins') return json({ error: MFA_PENDING_MESSAGE }, 403); rateLimit(request, 'queue-auth'); return json({ error: 'Sign in as staff first.' }, 401) }
     // Signed-in staff are rate-limited too, before the body is read.
     rateLimitSubject(`admin:${user.id}`, 'queue-decision')
     // The same role reading as the rest of the staff area (an account from before roles existed has full access).

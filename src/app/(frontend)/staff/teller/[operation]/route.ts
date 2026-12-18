@@ -1,4 +1,5 @@
 import { APIError, getPayload } from 'payload'
+import { isStaffUser, MFA_PENDING_MESSAGE } from '@/lib/staff-mfa'
 import config from '@payload-config'
 import { checkOrigin, rateLimit, readJsonObject } from '@/lib/request-security'
 import { rateLimitSubject } from '@/lib/rate-limit'
@@ -17,7 +18,7 @@ export async function POST(request: Request, context: { params: Promise<{ operat
     checkOrigin(request)
     const payload = await getPayload({ config })
     const { user } = await payload.auth({ headers: request.headers })
-    if (!user || user.collection !== 'admins') { rateLimit(request, 'teller-auth'); return json({ error: 'Sign in as staff first.' }, 401) }
+    if (!user || !isStaffUser(user as never)) { if (user?.collection === 'admins') return json({ error: MFA_PENDING_MESSAGE }, 403); rateLimit(request, 'teller-auth'); return json({ error: 'Sign in as staff first.' }, 401) }
     rateLimitSubject(`admin:${user.id}`, 'teller-action')
     const staff = { id: user.id, role: roleOf({ user }) }
     const { operation } = await context.params

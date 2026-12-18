@@ -1,4 +1,5 @@
 import { headers } from 'next/headers'
+import { staffRoleFor } from '@/lib/staff-page'
 import { getPayload } from 'payload'
 import config from '@payload-config'
 import { formatMoney } from '@/lib/money'
@@ -17,7 +18,7 @@ const nextDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_00
 export default async function FinancialStatements({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const payload = await getPayload({ config })
   const { user } = await payload.auth({ headers: await headers() })
-  const role = user?.collection === 'admins' ? roleOf({ user }) : null
+  const role = staffRoleFor(user)
   if (!role || !['super-admin', 'finance', 'operations', 'compliance', 'treasury', 'audit'].includes(role)) {
     return <main className="mx-auto max-w-3xl px-5 py-20"><h1 className="text-3xl font-semibold">Financial statements</h1><p className="mt-4 text-[var(--muted)]">Sign in to the <a className="underline" href="/admin">admin panel</a> with a finance, operations, compliance, treasury or audit role.</p></main>
   }

@@ -1,5 +1,5 @@
 import { APIError, type CollectionConfig } from 'payload'
-import { hasRole, noField, roleOf } from './banking-access'
+import { hasRole, noField, roleOf, isStaff } from './banking-access'
 import { nextReviewDue } from '../lib/kyc'
 
 const idOf = (v: unknown) => (v && typeof v === 'object' ? (v as { id: number | string }).id : (v as number | string))
@@ -15,7 +15,7 @@ export const KycReviews: CollectionConfig = {
   labels: { singular: 'KYC review', plural: 'KYC reviews' },
   admin: { group: 'Compliance', useAsTitle: 'id', defaultColumns: ['customer', 'outcome', 'newRating', 'nextDue', 'createdAt'], description: 'Periodic customer due diligence reviews. See /staff/reports/kyc-reviews for customers due.' },
   access: {
-    create: ({ req }) => req.user?.collection === 'admins' && ['super-admin', 'compliance'].includes(roleOf(req) ?? ''),
+    create: ({ req }) => isStaff(req) && ['super-admin', 'compliance'].includes(roleOf(req) ?? ''),
     read: hasRole('compliance', 'audit'),
     update: () => false,
     delete: () => false,
@@ -23,7 +23,7 @@ export const KycReviews: CollectionConfig = {
   hooks: {
     beforeChange: [async ({ data, operation, req }) => {
       if (operation !== 'create') throw new APIError('Reviews are not changed after they are recorded.', 409)
-      if (!req.user || req.user.collection !== 'admins') throw new APIError('Only compliance records KYC reviews.', 403)
+      if (!isStaff(req)) throw new APIError('Only compliance records KYC reviews.', 403)
       const customer = await req.payload.findByID({ collection: 'users', id: idOf(data.customer), req, depth: 0, overrideAccess: true }).catch(() => { throw new APIError('Choose the customer.', 400) })
       const notes = String(data.notes ?? '').trim()
       if (notes.length < 20 || notes.length > 2000) throw new APIError('Record what was checked (identity still valid, address, activity against the profile, screening), at least 20 characters.', 400)

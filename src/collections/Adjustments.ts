@@ -1,5 +1,5 @@
 import { APIError, type CollectionConfig } from 'payload'
-import { hasRole, noField } from './banking-access'
+import { hasRole, noField, isStaff } from './banking-access'
 
 /** Staff post bank charges, refunds, reversals and corrections. Each one is a new ledger entry with a reason. Nothing is ever edited. */
 export const Adjustments: CollectionConfig = {
@@ -22,7 +22,7 @@ export const Adjustments: CollectionConfig = {
     { name: 'reason', type: 'text', required: true, maxLength: 200, access: { update: noField }, admin: { description: 'Shown to the customer.' } },
     { name: 'relatedReference', type: 'text', access: { update: noField }, admin: { description: 'The transaction reference this reverses or refunds.' } },
     { name: 'transaction', type: 'relationship', relationTo: 'transactions', access: { create: noField, update: noField }, admin: { readOnly: true } },
-    { name: 'status', type: 'select', defaultValue: 'posted', options: [{ label: 'Posted', value: 'posted' }, { label: 'Waiting for a second approver', value: 'pending-approval' }, { label: 'Rejected', value: 'rejected' }], access: { create: noField, update: ({ req }) => req.user?.collection === 'admins' }, admin: { position: 'sidebar', description: 'A debit waits here until a different staff member approves it. Set Posted to approve or Rejected to refuse.' } },
+    { name: 'status', type: 'select', defaultValue: 'posted', options: [{ label: 'Posted', value: 'posted' }, { label: 'Waiting for a second approver', value: 'pending-approval' }, { label: 'Rejected', value: 'rejected' }], access: { create: noField, update: ({ req }) => isStaff(req) }, admin: { position: 'sidebar', description: 'A debit waits here until a different staff member approves it. Set Posted to approve or Rejected to refuse.' } },
     { name: 'decisionNote', type: 'text', maxLength: 200, access: { create: noField }, admin: { description: 'Required when rejecting.' } },
     { name: 'approvedBy', type: 'relationship', relationTo: 'admins', access: { create: noField, update: noField }, admin: { readOnly: true } },
     { name: 'decidedAt', type: 'date', access: { create: noField, update: noField }, admin: { readOnly: true } },

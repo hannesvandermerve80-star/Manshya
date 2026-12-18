@@ -9,7 +9,7 @@ const cell = (value: unknown) => { const t = String(value ?? ''); return /^[=+\-
 export async function GET(request: Request) {
   const payload = await getPayload({ config })
   const { user } = await payload.auth({ headers: await headers() })
-  const role = user?.collection === 'admins' ? roleOf({ user }) : null
+  const role = roleOf({ user })
   if (!role || role === 'support') return new Response('Forbidden', { status: 403 })
   const url = new URL(request.url)
   const ok = (v: string | null) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null)

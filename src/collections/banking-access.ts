@@ -1,15 +1,21 @@
 import type { Access, FieldAccess, Where } from 'payload'
+import { isStaffUser } from '../lib/staff-mfa'
 
-export const staff: Access = ({ req }) => req.user?.collection === 'admins'
+/**
+ * Staff rights need a staff account whose session passed the second sign-in step (src/lib/staff-mfa.ts). Use isStaff
+ * (or roleOf) for every staff check; never test req.user.collection === 'admins' on its own.
+ */
+export function isStaff<R extends { user?: unknown }>(req: R): req is R & { user: NonNullable<R['user']> } { return isStaffUser(req.user as never) }
+export const staff: Access = ({ req }) => isStaff(req)
 export const ownerOrStaff: Access = ({ req }) => {
-  if (req.user?.collection === 'admins') return true
+  if (isStaff(req)) return true
   if (req.user?.collection !== 'users') return false
   return { owner: { equals: req.user.id } }
 }
-export const staffField: FieldAccess = ({ req }) => req.user?.collection === 'admins'
+export const staffField: FieldAccess = ({ req }) => isStaff(req)
 export const noField: FieldAccess = () => false
 export const editableDraft: Access = ({ req }) => {
-  if (req.user?.collection === 'admins') return true
+  if (isStaff(req)) return true
   if (req.user?.collection !== 'users' || req.context.applicationMutation !== true) return false
   return { and: [{ owner: { equals: req.user.id } }, { status: { in: ['draft', 'needs-information'] } }] } as Where
 }
@@ -17,6 +23,6 @@ export const editableDraft: Access = ({ req }) => {
 /** Staff roles. Admins created before roles existed (no role set) keep full access. */
 export type StaffRole = 'super-admin' | 'operations' | 'teller' | 'compliance' | 'support' | 'hr' | 'treasury' | 'finance' | 'audit'
 export const roleOf = (req: { user?: { collection?: string; role?: string | null } | null }): StaffRole | null =>
-  req.user?.collection === 'admins' ? ((req.user.role as StaffRole | null | undefined) ?? 'super-admin') : null
+  req.user && isStaffUser(req.user as never) ? ((req.user.role as StaffRole | null | undefined) ?? 'super-admin') : null
 export const hasRole = (...roles: StaffRole[]): Access => ({ req }) => { const r = roleOf(req); return r === 'super-admin' || (r !== null && roles.includes(r)) }
 export const hasRoleField = (...roles: StaffRole[]): FieldAccess => ({ req }) => { const r = roleOf(req); return r === 'super-admin' || (r !== null && roles.includes(r)) }
