@@ -1,5 +1,5 @@
 import type { CollectionConfig } from 'payload'
-import { hasRole } from './banking-access'
+import { hasRole, isStaff } from './banking-access'
 import { positionOptions } from '../lib/positions'
 
 /**
@@ -11,7 +11,7 @@ export const Leaders: CollectionConfig = {
   labels: { singular: 'Leader', plural: 'Board and executive team' },
   admin: { group: 'Website', useAsTitle: 'name', defaultColumns: ['name', 'role', 'team', 'published', 'order'] },
   access: {
-    read: ({ req }) => (req.user?.collection === 'admins' ? true : { published: { equals: true } }),
+    read: ({ req }) => (isStaff(req) ? true : { published: { equals: true } }),
     create: hasRole('operations'), update: hasRole('operations'), delete: hasRole('operations'),
   },
   fields: [

@@ -1,4 +1,5 @@
 import { headers } from 'next/headers'
+import { staffRoleFor } from '@/lib/staff-page'
 import { getPayload } from 'payload'
 import config from '@payload-config'
 import { roleOf } from '@/collections/banking-access'
@@ -18,7 +19,7 @@ export const metadata = { title: 'Staff queue', robots: { index: false, follow: 
 export default async function StaffQueue() {
   const payload = await getPayload({ config })
   const { user } = await payload.auth({ headers: await headers() })
-  const role = user?.collection === 'admins' ? roleOf({ user }) : null
+  const role = staffRoleFor(user)
   if (role !== 'super-admin' && role !== 'operations' && role !== 'compliance') {
     return <main className="mx-auto max-w-3xl px-5 py-20"><h1 className="text-3xl font-semibold">Staff queue</h1><p className="mt-4 text-[var(--muted)]">Sign in to the <a className="underline" href="/admin">admin panel</a> with an operations, compliance or super-admin account, then open this page again.</p></main>
   }

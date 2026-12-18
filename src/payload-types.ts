@@ -194,6 +194,7 @@ export interface Config {
     'fx-rates': FxRate;
     devices: Device;
     'login-events': LoginEvent;
+    'staff-security-events': StaffSecurityEvent;
     leaders: Leader;
     vacancies: Vacancy;
     'job-applications': JobApplication;
@@ -251,6 +252,7 @@ export interface Config {
     'fx-rates': FxRatesSelect<false> | FxRatesSelect<true>;
     devices: DevicesSelect<false> | DevicesSelect<true>;
     'login-events': LoginEventsSelect<false> | LoginEventsSelect<true>;
+    'staff-security-events': StaffSecurityEventsSelect<false> | StaffSecurityEventsSelect<true>;
     leaders: LeadersSelect<false> | LeadersSelect<true>;
     vacancies: VacanciesSelect<false> | VacanciesSelect<true>;
     'job-applications': JobApplicationsSelect<false> | JobApplicationsSelect<true>;
@@ -531,6 +533,33 @@ export interface Admin {
   role?:
     | ('super-admin' | 'operations' | 'teller' | 'compliance' | 'support' | 'hr' | 'treasury' | 'finance' | 'audit')
     | null;
+  /**
+   * When this person set up their authenticator app. Empty: not set up yet. A super admin can reset it at /staff/security.
+   */
+  mfaEnabledAt?: string | null;
+  mfaSecret?: string | null;
+  mfaPendingSecret?: string | null;
+  mfaLastStep?: number | null;
+  mfaRecovery?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  mfaSessions?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  mfaFailures?: number | null;
+  mfaLockedUntil?: string | null;
   createdBy?:
     | ({
         relationTo: 'users';
@@ -2431,6 +2460,50 @@ export interface LoginEvent {
   createdAt: string;
 }
 /**
+ * Written automatically. Read only.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "staff-security-events".
+ */
+export interface StaffSecurityEvent {
+  id: number;
+  admin: number | Admin;
+  event:
+    | 'mfa-setup-started'
+    | 'mfa-enrolled'
+    | 'mfa-confirmed'
+    | 'mfa-failed'
+    | 'mfa-locked'
+    | 'recovery-used'
+    | 'mfa-reset';
+  /**
+   * For a reset: the super admin who did it.
+   */
+  actor?: (number | null) | Admin;
+  detail?: string | null;
+  ip?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
  * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "leaders".
  */
@@ -3286,6 +3359,10 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'login-events';
         value: number | LoginEvent;
+      } | null)
+    | ({
+        relationTo: 'staff-security-events';
+        value: number | StaffSecurityEvent;
       } | null)
     | ({
         relationTo: 'leaders';
@@ -4362,6 +4439,21 @@ export interface LoginEventsSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "staff-security-events_select".
+ */
+export interface StaffSecurityEventsSelect<T extends boolean = true> {
+  admin?: T;
+  event?: T;
+  actor?: T;
+  detail?: T;
+  ip?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "leaders_select".
  */
 export interface LeadersSelect<T extends boolean = true> {
@@ -4587,6 +4679,14 @@ export interface CareersAuditSelect<T extends boolean = true> {
  */
 export interface AdminsSelect<T extends boolean = true> {
   role?: T;
+  mfaEnabledAt?: T;
+  mfaSecret?: T;
+  mfaPendingSecret?: T;
+  mfaLastStep?: T;
+  mfaRecovery?: T;
+  mfaSessions?: T;
+  mfaFailures?: T;
+  mfaLockedUntil?: T;
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;
@@ -4880,6 +4980,7 @@ export interface CollectionQueryWidget {
       | 'fx-rates'
       | 'devices'
       | 'login-events'
+      | 'staff-security-events'
       | 'leaders'
       | 'vacancies'
       | 'job-applications'
@@ -4949,6 +5050,7 @@ export interface ActivityWidget {
           | 'fx-rates'
           | 'devices'
           | 'login-events'
+          | 'staff-security-events'
           | 'leaders'
           | 'vacancies'
           | 'job-applications'

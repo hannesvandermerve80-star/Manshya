@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic'
 export async function GET(request: Request) {
   const payload = await getPayload({ config })
   const { user } = await payload.auth({ headers: await headers() })
-  const role = user?.collection === 'admins' ? roleOf({ user }) : null
+  const role = roleOf({ user })
   if (role !== 'super-admin' && role !== 'compliance') return Response.json({ error: 'Not allowed.' }, { status: 403, headers: { 'Cache-Control': 'no-store' } })
   const url = new URL(request.url)
   const range = exportRange(url.searchParams.get('from'), url.searchParams.get('to'))

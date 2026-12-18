@@ -47,6 +47,7 @@ import { AccountRestrictions } from './collections/AccountRestrictions'
 import { KycReviews } from './collections/KycReviews'
 import { Devices } from './collections/Devices'
 import { LoginEvents } from './collections/LoginEvents'
+import { StaffSecurityEvents } from './collections/StaffSecurityEvents'
 import { ensureAtmCashOpening, ensureGeneralLedger } from './lib/ledger'
 import { ATMCashEvents } from './collections/ATMCashEvents'
 import { Holds } from './collections/Holds'
@@ -138,7 +139,7 @@ const baseConfig: Omit<Config, 'db' | 'editor' | 'secret'> = {
     supportedLanguages: { 'en': adminLanguage },
   },
   // Menu groups appear in this order (stable within a group): the day-to-day banking work first, administration last.
-  collections: byMenuGroup([Admins, Media, Folders, Tags, Users, Applications, ApplicationDocuments, SupportRequests, OtpChallenges, Accounts, Transactions, Deposits, CommitmentFees, WithdrawalRequests, Notifications, Beneficiaries, BillPayments, Cards, CashOutCodes, ATMs, ATMTransactions, ATMSessions, ATMCashEvents, Holds, CardTransactions, GatewayMessages, SanctionsEntries, ScreeningHits, ComplianceLog, TellerDrawers, TellerTransactions, Leaders, WhatsappSessions, PushSubscriptions, ...careersCollections, Adjustments, RiskFlags, ScheduledTransfers, LoanApplications, GlAccounts, JournalEntries, FxRates, AccountRestrictions, KycReviews, Devices, LoginEvents]),
+  collections: byMenuGroup([Admins, Media, Folders, Tags, Users, Applications, ApplicationDocuments, SupportRequests, OtpChallenges, Accounts, Transactions, Deposits, CommitmentFees, WithdrawalRequests, Notifications, Beneficiaries, BillPayments, Cards, CashOutCodes, ATMs, ATMTransactions, ATMSessions, ATMCashEvents, Holds, CardTransactions, GatewayMessages, SanctionsEntries, ScreeningHits, ComplianceLog, TellerDrawers, TellerTransactions, Leaders, WhatsappSessions, PushSubscriptions, ...careersCollections, Adjustments, RiskFlags, ScheduledTransfers, LoanApplications, GlAccounts, JournalEntries, FxRates, AccountRestrictions, KycReviews, Devices, LoginEvents, StaffSecurityEvents]),
   onInit: async payload => {
     // First: SQLite in WAL mode with a busy timeout, before anything writes.
     await prepareSqlite(payload, databaseUrl)

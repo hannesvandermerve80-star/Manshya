@@ -1,5 +1,5 @@
 import type { CollectionConfig } from 'payload'
-import { hasRole } from './banking-access'
+import { hasRole, isStaff } from './banking-access'
 import { logCompliance, screenAllAgainst } from '../lib/compliance'
 import { inLedgerTransaction } from '../lib/ledger'
 
@@ -19,7 +19,7 @@ export const SanctionsEntries: CollectionConfig = {
       // The audit event and the screening of every customer commit together. If screening fails part-way, nobody
       // slips through: the outflow check screens each customer live against every active entry.
       await inLedgerTransaction(req.payload, undefined, async tx => {
-        await logCompliance(req.payload, tx, { kind: 'list-change', staff: req.user?.collection === 'admins' ? req.user.id : null, detail: `${operation === 'create' ? 'Added' : 'Changed'} list entry "${doc.name}" (${doc.listSource}${doc.active ? '' : ', inactive'})${!screeningChanged ? ': source reference only' : ''}` })
+        await logCompliance(req.payload, tx, { kind: 'list-change', staff: isStaff(req) ? req.user.id : null, detail: `${operation === 'create' ? 'Added' : 'Changed'} list entry "${doc.name}" (${doc.listSource}${doc.active ? '' : ', inactive'})${!screeningChanged ? ': source reference only' : ''}` })
         if (screeningChanged && doc.active) await screenAllAgainst(req.payload, tx, doc.id)
       })
     }],

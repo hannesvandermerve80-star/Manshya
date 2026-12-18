@@ -14,7 +14,7 @@ const privateCollections = [
   'scheduled-transfers', 'deposits', 'atm-sessions', 'atm-transactions', 'atms', 'cash-out-codes',
   'commitment-fees', 'otp-challenges', 'risk-flags', 'whatsapp-sessions', 'push-subscriptions',
   'job-applications', 'job-application-documents', 'support-requests', 'careers-audit', 'vacancies',
-  'folders', 'tags', 'gl-accounts', 'journal-entries', 'fx-rates', 'account-restrictions', 'kyc-reviews', 'atm-cash-events', 'holds', 'card-transactions', 'devices', 'login-events',
+  'folders', 'tags', 'gl-accounts', 'journal-entries', 'fx-rates', 'account-restrictions', 'kyc-reviews', 'atm-cash-events', 'holds', 'card-transactions', 'devices', 'login-events', 'staff-security-events',
   'gateway-messages', 'sanctions-entries', 'screening-hits', 'compliance-log', 'teller-drawers', 'teller-transactions',
 ]
 // Public by design: site images and published leadership profiles.
@@ -171,6 +171,16 @@ await check('the teller page shows nothing to an anonymous visitor, and teller a
     const r = await call(`/staff/teller/${op}`, { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify({ branch: 'Probe', kind: 'float-in', amount: '100', countedCash: '0', decision: 'approve', id: '1' }) })
     expect(r.status === 401 && /Sign in as staff/.test(r.body?.error ?? ''), `POST /staff/teller/${op}: expected 401 sign-in refusal, got ${r.status}: ${r.text.slice(0, 120)}`)
     expect(!r.body || r.body.ok !== true, `POST /staff/teller/${op} succeeded anonymously`)
+  }
+})
+
+await check('staff two-step sign-in: the page asks to sign in, and every action is refused anonymously', async () => {
+  const page = await call('/staff/security')
+  expect(page.status === 200 && /Sign in to the/.test(page.text), `expected the sign-in message, got ${page.status}`)
+  expect(!/Set up two-step|Confirm it is you|Reset another/.test(page.text), 'security content shown to an anonymous visitor')
+  for (const op of ['status', 'setup-start', 'setup-confirm', 'verify', 'reset']) {
+    const r = await call(`/staff/security/${op}`, { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify({ code: '123456', email: 'x@test.local', reason: 'probe probe probe' }) })
+    expect(r.status === 401 && /Sign in to the back office/.test(r.body?.error ?? ''), `POST /staff/security/${op}: expected 401, got ${r.status}: ${r.text.slice(0, 120)}`)
   }
 })
 
