@@ -145,6 +145,7 @@ export async function handlePublic(operation: string, request: Request, payload:
 }
 
 export async function handlePost(operation: string, request: Request, payload: Payload, user: User, deviceId?: string) {
+  const fraudDevice = async () => { const d = await deviceFor(payload, user.id, deviceId); return d ? { firstSeenAt: d.firstSeenAt, trustedBy: d.trustedBy } : null }
   // Account takeover protection: from a device the customer has not confirmed (and that is under a day old), nothing
   // can move money to others, add beneficiaries, change contact details or reveal card details.
   if ((['beneficiary-save', 'cash-send', 'bill-pay', 'schedule-create', 'contact-change-send', 'contact-change-verify', 'atm-approve'] as const).includes(operation as never)) await requireTrustedDevice(payload, user.id, deviceId)
@@ -207,7 +208,7 @@ export async function handlePost(operation: string, request: Request, payload: P
       if (!otpRequired()) {
         // Codes are switched off: the password is the only check, and the new contact is NOT marked as verified.
         const previous = user.email
-        await payload.update({ collection: 'users', id: user.id, overrideAccess: true, depth: 0, data: kind === 'email' ? { email: value } : { verifiedPhone: value } })
+        await payload.update({ collection: 'users', id: user.id, overrideAccess: true, depth: 0, data: { ...(kind === 'email' ? { email: value } : { verifiedPhone: value }), contactChangedAt: new Date().toISOString() } as never })
         await addNotification(payload, undefined, user.id, kind === 'email' ? 'Email address changed' : 'Mobile number changed', `Your ${kind === 'email' ? 'email address' : 'mobile number'} was changed (not confirmed with a code).`, 'security')
         void emailAlert(payload, user.id, kind === 'email' ? 'Your email address was changed' : 'Your mobile number was changed', `The ${kind === 'email' ? 'email address' : 'mobile number'} on your Manshya profile was changed.`, true)
         if (kind === 'email' && previous !== value) void import('./notify').then(m => m.notifyEmail(previous, 'Manshya: your email address was changed', `The email address on your Manshya login was changed to ${value}. If this was not you, call +260 955 548 500 immediately.`))
@@ -219,7 +220,7 @@ export async function handlePost(operation: string, request: Request, payload: P
     const previousEmail = user.email
     if (!otpRequired()) return json({ ok: true })
     await verifyOtp(payload, user.id, kind, value, text(body.code, 12).replace(/\s/g, ''))
-    if (kind === 'email') await payload.update({ collection: 'users', id: user.id, overrideAccess: true, depth: 0, data: { email: value } })
+    await payload.update({ collection: 'users', id: user.id, overrideAccess: true, depth: 0, data: { ...(kind === 'email' ? { email: value } : {}), contactChangedAt: new Date().toISOString() } as never })
     await addNotification(payload, undefined, user.id, kind === 'email' ? 'Email address changed' : 'Mobile number changed', `Your ${kind === 'email' ? 'email address' : 'mobile number'} was changed and confirmed with a code.`, 'security')
     void emailAlert(payload, user.id, kind === 'email' ? 'Your email address was changed' : 'Your mobile number was changed', `The ${kind === 'email' ? 'email address' : 'mobile number'} on your Manshya profile was changed.`, true)
     if (kind === 'email' && previousEmail !== value) void import('./notify').then(m => m.notifyEmail(previousEmail, 'Manshya: your email address was changed', `The email address on your Manshya login was changed to ${value}. If this was not you, call +260 955 548 500 immediately.`))
@@ -346,7 +347,7 @@ export async function handlePost(operation: string, request: Request, payload: P
     if (pending.totalDocs >= 5) return json({ error: 'You have 5 payments waiting. Please wait for them to be processed.' }, 409)
     const reference = `BP-${randomUUID().slice(0, 8).toUpperCase()}`
     // The amount is reserved now, atomically with the availability check; paying it spends the hold, failing releases it.
-    await createHeldRequest(payload, { collection: 'bill-payments', accountId: account.id, amount: amount!, reference, data: { owner: user.id, category: category as 'other', biller, customerReference } })
+    await createHeldRequest(payload, { collection: 'bill-payments', accountId: account.id, amount: amount!, reference, data: { owner: user.id, category: category as 'other', biller, customerReference }, fraud: { channel: 'bill-payment', counterparty: `${biller}|${customerReference}`, device: await fraudDevice() } })
     return json({ ok: true, reference, message: messages.billPending(reference, biller) })
   }
 
@@ -459,7 +460,7 @@ export async function handlePost(operation: string, request: Request, payload: P
     await confirmAppPin(payload, user, body.appPin)
     // Limits and compliance are checked inside createCashSend, after a repeated request is recognised, so a retry
     // returns the first send instead of being counted again.
-    const result = await createCashSend(payload, { ownerId: user.id, accountId: account.id, amount: amount!, pin: body.withdrawalPin as string, requestKey: typeof body.requestKey === 'string' ? body.requestKey : '' })
+    const result = await createCashSend(payload, { ownerId: user.id, accountId: account.id, amount: amount!, pin: body.withdrawalPin as string, requestKey: typeof body.requestKey === 'string' ? body.requestKey : '', fraud: { channel: 'cash-send', device: await fraudDevice() } })
     if (result.repeated) return json({ ok: true, repeated: true, reference: result.reference, amount: result.amount, expiresAt: result.expiresAt, message: messages.cashSendExists(result.reference) })
     await addNotification(payload, undefined, user.id, 'Cash Send created', `Cash Send ${result.reference} for ${formatMoney(result.amount)} is reserved from account ${account.accountNumber}. It can be collected until ${new Date(result.expiresAt).toLocaleString('en-GB', { timeZone: 'Africa/Lusaka', dateStyle: 'medium', timeStyle: 'short' })}. Share the code and PIN only with the person collecting it.`, 'money')
     return json({ ok: true, repeated: false, reference: result.reference, code: result.code, amount: result.amount, expiresAt: result.expiresAt, message: `Cash Send ${result.reference} is ready.` })

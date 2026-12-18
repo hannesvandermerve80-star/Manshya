@@ -271,7 +271,7 @@ export async function POST(request: Request, context: { params: Promise<{ operat
       const to = typeof body.toAccountNumber === 'string' ? body.toAccountNumber.replace(/\s/g, '') : ''
       const amount = amountFrom(body.amount)
       const key = typeof body.idempotencyKey === 'string' && body.idempotencyKey.length >= 16 && body.idempotencyKey.length <= 80 ? body.idempotencyKey : randomUUID()
-      const result = await postTransfer(payload, { fromAccountNumber: own.accountNumber, toAccountNumber: to, amount, narrative: `Sent at ATM ${atm.terminalId}`, idempotencyKey: `atm:${key}`, ownerId })
+      const result = await postTransfer(payload, { fromAccountNumber: own.accountNumber, toAccountNumber: to, amount, narrative: `Sent at ATM ${atm.terminalId}`, idempotencyKey: `atm:${key}`, ownerId, fraud: { channel: 'atm-transfer', device: null } })
       const reference = ref()
       if (!result.repeated) await payload.create({ collection: 'atm-transactions', overrideAccess: true, depth: 0, data: { reference, terminal: atm.id, type: 'transfer', status: 'completed', account: own.id, owner: ownerId, amount, ledgerReference: result.transaction.reference } })
       const fresh = await payload.findByID({ collection: 'accounts', id: own.id, overrideAccess: true, depth: 0 })

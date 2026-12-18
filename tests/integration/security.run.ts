@@ -3218,6 +3218,76 @@ await check('the general ledger cut-over runs once only', async () => {
     const failed = (await reconcile(payload)).checks.filter(c => !c.ok && !/cut-over/.test(c.name)).map(c => c.name)
     assert.deepEqual(failed, [])
   })
+  await check('Fraud scoring: takeover pattern stopped with nothing posted, compliance release lets it through once, reviews flagged, velocity limits, held requests stopped before reserving', async () => {
+    const fraud = await import('../../src/lib/fraud')
+    const { createHeldRequest } = await import('../../src/lib/ledger')
+    const officer = await mkAdmin('compliance', 'fraud-officer')
+    const asOfficer = as({ ...officer, collection: 'admins' })
+    const now = () => new Date().toISOString()
+    const mkActive = (owner: number, n: number) => payload.create({ collection: 'accounts', overrideAccess: true, context: { ledger: true }, data: { accountNumber: mkAccountNumber(n), owner, status: 'active', type: 'Everyday' } as never })
+    const newDevice = { firstSeenAt: new Date(Date.now() - 2 * 3_600_000).toISOString(), trustedBy: 'code' }
+    const victim = await mkUser('fraud-victim'), va = await mkActive(victim.id as number, 981)
+    const payee = await mkUser('fraud-payee'), pa = await mkActive(payee.id as number, 982)
+    await postDeposit(payload, undefined, { accountId: va.id, amount: 160_000, method: 'cash', externalReference: `fraud-v-${run}` })
+    await payload.update({ collection: 'users', id: victim.id, overrideAccess: true, data: { contactChangedAt: now() } as never })
+    const send = (key: string) => postTransfer(payload, { fromAccountNumber: va.accountNumber, toAccountNumber: pa.accountNumber, amount: 150_000, narrative: 'x', idempotencyKey: key, ownerId: victim.id, fraud: { channel: 'transfer', device: newDevice } })
+    // Contact changed today + new device + new recipient + empties a new account: stopped, nothing posted.
+    await assert.rejects(send(`fr-${run}-1`), (e: Error) => { assert.equal(e.message, fraud.FRAUD_BLOCK_MESSAGE); return true })
+    assert.equal(await balance(va.id as number), 160_000); assert.equal(await balance(pa.id as number), 0)
+    const fp = fraud.fingerprintOf({ channel: 'transfer', accountId: va.id as number, counterparty: pa.accountNumber, amount: 150_000 })
+    const flags = async () => (await payload.find({ collection: 'risk-flags', overrideAccess: true, where: { and: [{ rule: { equals: 'fraud-blocked' } }, { fingerprint: { equals: fp } }] } as never })).docs
+    assert.equal((await flags()).length, 1); assert.ok(((await flags())[0] as { score: number }).score >= 70)
+    assert.ok((await payload.count({ collection: 'notifications', overrideAccess: true, where: { and: [{ owner: { equals: victim.id } }, { title: { equals: 'Payment stopped for your protection' } }] } as never })).totalDocs >= 1)
+    // A retry is stopped again and adds no second open flag.
+    await assert.rejects(send(`fr-${run}-2`), (e: Error) => { assert.equal(e.message, fraud.FRAUD_BLOCK_MESSAGE); return true })
+    assert.equal((await flags()).length, 1)
+    const flag = (await flags())[0] as { id: number }
+    // Customers cannot touch flags; compliance cannot rewrite the score or fingerprint, and must record a note to release.
+    await denied(payload.update({ collection: 'risk-flags', id: flag.id, ...as({ ...victim, collection: 'users' }), data: { status: 'cleared' } as never }))
+    await denied(payload.update({ collection: 'risk-flags', id: flag.id, ...asOfficer, data: { status: 'cleared', note: 'ok' } as never }))
+    await payload.update({ collection: 'risk-flags', id: flag.id, ...asOfficer, data: { score: 0, fingerprint: 'other' } as never }).catch(() => null)
+    assert.equal(((await flags())[0] as { score: number }).score >= 70, true, 'score kept')
+    const cleared = await payload.update({ collection: 'risk-flags', id: flag.id, ...asOfficer, data: { status: 'cleared', note: 'Called the customer on the number we hold; confirmed.' } as never }) as { clearedBy?: unknown; clearedAt?: string }
+    assert.equal(String(typeof cleared.clearedBy === 'object' && cleared.clearedBy ? (cleared.clearedBy as { id: number }).id : cleared.clearedBy), String(officer.id)); assert.ok(cleared.clearedAt)
+    await denied(payload.update({ collection: 'risk-flags', id: flag.id, ...asOfficer, data: { status: 'open' } as never }))
+    // Released: the same payment goes through once, and the release is used up in the posting's transaction.
+    await send(`fr-${run}-3`)
+    assert.equal(await balance(va.id as number), 10_000); assert.equal(await balance(pa.id as number), 150_000)
+    assert.ok(((await payload.findByID({ collection: 'risk-flags', id: flag.id, overrideAccess: true })) as { releaseUsedAt?: string }).releaseUsedAt)
+    const again = await inLedgerTransaction(payload, undefined, req => fraud.assessOutflow(payload, req, { ownerId: victim.id as number, accountId: va.id as number, amount: 150_000, currency: 'ZMW', available: 10_000, context: { channel: 'transfer', counterparty: pa.accountNumber, device: newDevice } }))
+    assert.equal(again.released, false, 'a release lets one payment through')
+
+    // Review: contact changed + new recipient, a small amount: sent, and flagged for compliance.
+    const rev = await mkUser('fraud-review'), ra = await mkActive(rev.id as number, 983)
+    await postDeposit(payload, undefined, { accountId: ra.id, amount: 500_000, method: 'cash', externalReference: `fraud-r-${run}` })
+    await payload.update({ collection: 'users', id: rev.id, overrideAccess: true, data: { contactChangedAt: now() } as never })
+    const sent = await postTransfer(payload, { fromAccountNumber: ra.accountNumber, toAccountNumber: pa.accountNumber, amount: 5_000, narrative: 'x', idempotencyKey: `frr-${run}`, ownerId: rev.id, fraud: { channel: 'transfer', device: null } })
+    const review = (await payload.find({ collection: 'risk-flags', overrideAccess: true, where: { and: [{ rule: { equals: 'fraud-review' } }, { account: { equals: ra.id } }] } as never })).docs[0] as { transactionReference?: string; score: number } | undefined
+    assert.ok(review && review.score >= 40 && review.score < 70); assert.equal(review!.transactionReference, sent.transaction.reference)
+
+    // Velocity: over the 10-minute limit is refused, whatever the score.
+    const fast = await mkUser('fraud-fast'), fa = await mkActive(fast.id as number, 984)
+    await postDeposit(payload, undefined, { accountId: fa.id, amount: 100_000, method: 'cash', externalReference: `fraud-f-${run}` })
+    const before = process.env.FRAUD_MAX_PAYMENTS_10MIN
+    process.env.FRAUD_MAX_PAYMENTS_10MIN = '2'
+    try {
+      const pay = (i: number) => postTransfer(payload, { fromAccountNumber: fa.accountNumber, toAccountNumber: pa.accountNumber, amount: 1_000, narrative: 'x', idempotencyKey: `frv-${run}-${i}`, ownerId: fast.id, fraud: { channel: 'transfer', device: null } })
+      await pay(1); await pay(2)
+      await assert.rejects(pay(3), /a lot of payments in a short time/)
+      assert.equal(await balance(fa.id as number), 98_000)
+    } finally { if (before === undefined) delete process.env.FRAUD_MAX_PAYMENTS_10MIN; else process.env.FRAUD_MAX_PAYMENTS_10MIN = before }
+
+    // A stopped withdrawal request reserves nothing and creates no request.
+    const wd = await mkUser('fraud-wd'), wa = await mkActive(wd.id as number, 985)
+    await postDeposit(payload, undefined, { accountId: wa.id, amount: 200_000, method: 'cash', externalReference: `fraud-w-${run}` })
+    await payload.update({ collection: 'users', id: wd.id, overrideAccess: true, data: { contactChangedAt: now() } as never })
+    await assert.rejects(createHeldRequest(payload, { collection: 'withdrawal-requests', accountId: wa.id, amount: 190_000, reference: `WD-FR${run}`, data: { owner: wd.id, payoutMethod: 'bank-account', payoutDetails: 'Bank X 123' }, fraud: { channel: 'withdrawal', counterparty: 'Bank X 123', device: newDevice } }), (e: Error) => { assert.equal(e.message, fraud.FRAUD_BLOCK_MESSAGE); return true })
+    assert.equal((await payload.count({ collection: 'holds', overrideAccess: true, where: { account: { equals: wa.id } } })).totalDocs, 0)
+    assert.equal((await payload.count({ collection: 'withdrawal-requests', overrideAccess: true, where: { reference: { equals: `WD-FR${run}` } } })).totalDocs, 0)
+    // Customers cannot set their own contact-change time.
+    await payload.update({ collection: 'users', id: wd.id, ...as({ ...wd, collection: 'users' }), data: { contactChangedAt: null } as never }).catch(() => null)
+    assert.ok(((await payload.findByID({ collection: 'users', id: wd.id, overrideAccess: true })) as { contactChangedAt?: string }).contactChangedAt)
+  })
   await check('Devices: first device trusted, a new device is limited until confirmed or a day old, revoked devices are not trusted, sign-ins and failures are logged, nobody edits the records', async () => {
     const dev = await import('../../src/lib/devices')
     const u = await mkUser('devices'), other = await mkUser('devices-other')

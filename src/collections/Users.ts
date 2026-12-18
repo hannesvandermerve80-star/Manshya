@@ -47,6 +47,7 @@ export const Users: CollectionConfig = {
     { name: 'emailVerifiedAt', type: 'date', access: { create: noField, update: noField }, admin: { readOnly: true } },
     { name: 'phoneVerifiedAt', type: 'date', access: { create: noField, update: noField }, admin: { readOnly: true } },
     { name: 'verifiedPhone', type: 'text', access: { create: noField, update: noField }, admin: { readOnly: true } },
+    { name: 'contactChangedAt', type: 'date', access: { create: noField, update: noField }, admin: { readOnly: true, description: 'Last change of email or mobile number. Fraud scoring treats payments in the following 3 days as riskier.' } },
     // Contact details and alert preferences. Changed only through the profile routes, which re-check identity.
     { name: 'contactAddress', type: 'text', maxLength: 200, access: { create: noField, update: noField } },
     { name: 'contactCity', type: 'text', maxLength: 100, access: { create: noField, update: noField } },
