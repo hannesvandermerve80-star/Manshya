@@ -32,6 +32,7 @@ import * as migration_20261213_050847_cash_send_beneficiaries from './20261213_0
 import * as migration_20261213_140749_business_directors from './20261213_140749_business_directors';
 import * as migration_20261214_130106_card_physical_order from './20261214_130106_card_physical_order';
 import * as migration_20261217_143654_multi_currency from './20261217_143654_multi_currency';
+import * as migration_20261217_151138_account_restrictions from './20261217_151138_account_restrictions';
 
 export const migrations = [
   {
@@ -202,6 +203,11 @@ export const migrations = [
   {
     up: migration_20261217_143654_multi_currency.up,
     down: migration_20261217_143654_multi_currency.down,
-    name: '20261217_143654_multi_currency'
+    name: '20261217_143654_multi_currency',
+  },
+  {
+    up: migration_20261217_151138_account_restrictions.up,
+    down: migration_20261217_151138_account_restrictions.down,
+    name: '20261217_151138_account_restrictions'
   },
 ];

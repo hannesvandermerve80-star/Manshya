@@ -7,7 +7,7 @@ import ConfirmationLetter from './ConfirmationLetter'
 import CommitmentPanel, { type Commitment } from './CommitmentPanel'
 import { Notifications, Settings, type AccountLite } from './BankingExtras'
 
-export type Account = AccountLite & { currency: string; activatedAt: string | null }
+export type Account = AccountLite & { currency: string; activatedAt: string | null; restrictions?: { noDebits: boolean; noCredits: boolean } }
 type Tx = { id: number; createdAt: string; reference: string; type: string; direction: 'credit' | 'debit'; amount: number; balanceAfter: number; narrative: string; counterpartyAccount: string | null; counterpartyName: string | null }
 type Withdrawal = { id: number; reference: string; amount: number; status: string; payoutMethod: string; createdAt: string; staffNote: string | null }
 export type Pending = { reference: string; label: string; amount: number; createdAt: string; expiresAt: string }
@@ -17,6 +17,8 @@ export const noFilters: Filters = { type: '', q: '', min: '', max: '', from: '',
 
 export const labels: Record<string, string> = { deposit: 'Deposit', withdrawal: 'Withdrawal', 'transfer-in': 'Received', 'transfer-out': 'Sent', 'own-transfer-in': 'Moved in', 'own-transfer-out': 'Moved out', payment: 'Bill payment', fee: 'Fee', refund: 'Refund', reversal: 'Reversal', interest: 'Interest', 'loan-disbursement': 'Loan paid out', 'loan-repayment': 'Loan repayment' , 'card-purchase': 'Card payment', 'card-refund': 'Card refund' }
 const statusText: Record<string, string> = { 'pending-approval': 'Pending approval', approved: 'Approved. Awaiting first deposit', active: 'Active', frozen: 'Frozen', closed: 'Closed', declined: 'Declined' }
+/** What a restriction means for the customer, in one sentence. */
+export const restrictionText = (r: { noDebits: boolean; noCredits: boolean }) => r.noDebits && r.noCredits ? 'This account is on hold: no money can go in or out.' : r.noDebits ? 'Payments out of this account are on hold.' : 'This account cannot receive money right now.'
 export const accountName = (a: { type: string; nickname?: string | null }) => a.nickname || accountTypeName(a)
 /** The kind of account, never its nickname: Everyday account, Savings plan or Business account. */
 export const accountTypeName = (a: { type: string }) => a.type === 'Savings' ? 'Savings plan' : `${a.type} account`
@@ -62,6 +64,7 @@ export default function AccountDashboard() {
     {account.status === 'approved' && data.live && <div className={card}><h2 className="text-2xl font-semibold">First deposit</h2>
       <p className="mt-3 text-sm leading-6 text-[var(--muted)]">Payment reference: <b className="text-[var(--text)]">{account.accountNumber}</b></p>
       <p className="mt-3 text-sm leading-6">{data.depositInstructions ?? 'Call +260 955 548 500 for deposit details.'}</p></div>}
+    {(account.restrictions?.noDebits || account.restrictions?.noCredits) && <Banner tone="error">{restrictionText(account.restrictions)} Call +260 955 548 500 for help.</Banner>}
     {['frozen', 'closed', 'declined'].includes(account.status) && <Banner tone="error">This account is {account.status}. Call +260 955 548 500 for help.</Banner>}
     {opened && <>
       <div className={`${card} flex flex-wrap items-center justify-between gap-4`}><div><h2 className="text-xl font-semibold">Manshya app</h2></div><Link href="/app" className={primary} aria-label="Open the Manshya app">Open</Link></div>

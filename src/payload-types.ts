@@ -175,6 +175,7 @@ export interface Config {
     'sanctions-entries': SanctionsEntry;
     'screening-hits': ScreeningHit;
     'compliance-log': ComplianceLog;
+    'account-restrictions': AccountRestriction;
     'teller-drawers': TellerDrawer;
     'teller-transactions': TellerTransaction;
     atms: Atm;
@@ -228,6 +229,7 @@ export interface Config {
     'sanctions-entries': SanctionsEntriesSelect<false> | SanctionsEntriesSelect<true>;
     'screening-hits': ScreeningHitsSelect<false> | ScreeningHitsSelect<true>;
     'compliance-log': ComplianceLogSelect<false> | ComplianceLogSelect<true>;
+    'account-restrictions': AccountRestrictionsSelect<false> | AccountRestrictionsSelect<true>;
     'teller-drawers': TellerDrawersSelect<false> | TellerDrawersSelect<true>;
     'teller-transactions': TellerTransactionsSelect<false> | TellerTransactionsSelect<true>;
     atms: AtmsSelect<false> | AtmsSelect<true>;
@@ -1463,6 +1465,56 @@ export interface ComplianceLog {
   user?: (number | null) | User;
   staff?: (number | null) | Admin;
   detail: string;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * Hold an account (court order, fraud, investigation). A second staff member approves each restriction and each lift.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "account-restrictions".
+ */
+export interface AccountRestriction {
+  id: number;
+  reference?: string | null;
+  account: number | Account;
+  kind: 'no-debits' | 'no-credits' | 'no-movement';
+  /**
+   * Internal. Not shown to the customer.
+   */
+  reason: string;
+  /**
+   * Court order, police case or FIC reference, if any.
+   */
+  legalReference?: string | null;
+  status?: ('proposed' | 'active' | 'rejected' | 'lift-proposed' | 'lifted') | null;
+  decisionNote?: string | null;
+  liftReason?: string | null;
+  requestedBy?: (number | null) | Admin;
+  approvedBy?: (number | null) | Admin;
+  approvedAt?: string | null;
+  liftRequestedBy?: (number | null) | Admin;
+  liftRequestedAt?: string | null;
+  liftedBy?: (number | null) | Admin;
+  liftedAt?: string | null;
   createdBy?:
     | ({
         relationTo: 'users';
@@ -2946,6 +2998,10 @@ export interface PayloadLockedDocument {
         value: number | ComplianceLog;
       } | null)
     | ({
+        relationTo: 'account-restrictions';
+        value: number | AccountRestriction;
+      } | null)
+    | ({
         relationTo: 'teller-drawers';
         value: number | TellerDrawer;
       } | null)
@@ -3547,6 +3603,31 @@ export interface ComplianceLogSelect<T extends boolean = true> {
   user?: T;
   staff?: T;
   detail?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "account-restrictions_select".
+ */
+export interface AccountRestrictionsSelect<T extends boolean = true> {
+  reference?: T;
+  account?: T;
+  kind?: T;
+  reason?: T;
+  legalReference?: T;
+  status?: T;
+  decisionNote?: T;
+  liftReason?: T;
+  requestedBy?: T;
+  approvedBy?: T;
+  approvedAt?: T;
+  liftRequestedBy?: T;
+  liftRequestedAt?: T;
+  liftedBy?: T;
+  liftedAt?: T;
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;
@@ -4455,6 +4536,7 @@ export interface CollectionQueryWidget {
       | 'sanctions-entries'
       | 'screening-hits'
       | 'compliance-log'
+      | 'account-restrictions'
       | 'teller-drawers'
       | 'teller-transactions'
       | 'atms'
@@ -4520,6 +4602,7 @@ export interface ActivityWidget {
           | 'sanctions-entries'
           | 'screening-hits'
           | 'compliance-log'
+          | 'account-restrictions'
           | 'teller-drawers'
           | 'teller-transactions'
           | 'atms'

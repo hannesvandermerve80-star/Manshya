@@ -11,6 +11,7 @@ import { otpRequired, sendOtp, verifyOtp, type Channel } from '@/lib/otp'
 import { createHeldRequest, heldAmountFor, isBankingLive, limits, postTransfer, maskName, requireBankingLive } from '@/lib/ledger'
 import { formatMoney, isValidAccountNumber, parseKwacha } from '@/lib/money'
 import { allowedCurrencies, currencyOf, jurisdictionOf } from '@/lib/currency'
+import { accountRestrictions } from '@/lib/restrictions'
 import { handlePost, handlePublic, handleRead, payoutInstruction, postOperations, readOperations, savedBeneficiary, spendingAccount, transferTarget } from '@/lib/banking-ops'
 import { payoutCoolingRefusal } from '@/lib/beneficiaries'
 import { emailAlert } from '@/lib/alerts'
@@ -88,7 +89,7 @@ export async function GET(_request: Request, context: Context) {
         depositInstructions: process.env.DEPOSIT_INSTRUCTIONS || null,
         commitment: account && account.type !== 'Savings' ? { feeNgwee: commitmentFeeNgwee(), termsVersion: COMMITMENT_TERMS_VERSION, points: commitmentPoints(formatMoney(commitmentFeeNgwee())), phrase: COMMITMENT_PHRASE, acceptedAt: account.commitmentAcceptedAt ?? null, paidAt: account.commitmentPaidAt ?? null, instructions: process.env.COMMITMENT_INSTRUCTIONS || process.env.DEPOSIT_INSTRUCTIONS || null } : null,
         accounts: accounts.docs.map(a => ({ accountNumber: a.accountNumber, type: a.type, currency: currencyOf(a.currency), nickname: a.nickname ?? null, status: a.status, balance: a.balance ?? 0, held: held.get(String(a.id)) ?? 0, savingsTarget: a.savingsTarget ?? null, lockedUntil: a.lockedUntil ?? null, targetDate: a.targetDate ?? null })),
-        account: account ? { accountNumber: account.accountNumber, type: account.type, nickname: account.nickname ?? null, status: account.status, balance: account.balance ?? 0, held: held.get(String(account.id)) ?? 0, currency: currencyOf(account.currency), activatedAt: account.activatedAt ?? null, savingsTarget: account.savingsTarget ?? null, targetDate: account.targetDate ?? null } : null,
+        account: account ? { accountNumber: account.accountNumber, restrictions: await accountRestrictions(payload, undefined, account.id), type: account.type, nickname: account.nickname ?? null, status: account.status, balance: account.balance ?? 0, held: held.get(String(account.id)) ?? 0, currency: currencyOf(account.currency), activatedAt: account.activatedAt ?? null, savingsTarget: account.savingsTarget ?? null, targetDate: account.targetDate ?? null } : null,
         transactions: transactions?.docs.map(r => ({ id: r.id, createdAt: r.createdAt, reference: r.reference, type: r.type, direction: r.direction, amount: r.amount, balanceAfter: r.balanceAfter, narrative: r.narrative, counterpartyAccount: r.counterpartyAccount ?? null, counterpartyName: r.counterpartyName ?? null })) ?? [],
         pending,
         totalPages: transactions?.totalPages ?? 0, page,
