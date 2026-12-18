@@ -40,7 +40,7 @@ export async function up({ db }: MigrateUpArgs): Promise<void> {
 export async function down({ db }: MigrateDownArgs): Promise<void> {
   const n = (await count(db, sql`SELECT COUNT(*) AS n FROM \`kyc_reviews\`;`)) + (await count(db, sql`SELECT COUNT(*) AS n FROM \`application_documents\` WHERE \`verification_status\` <> 'pending';`)) + (await count(db, sql`SELECT COUNT(*) AS n FROM \`applications_beneficial_owners\`;`))
   if (n > 0) throw new Error('Refusing to roll back: KYC reviews, verified documents or beneficial owners exist. Roll forward with a fix instead.')
-  await downStatements(db)
+  await atomically(db, () => downStatements(db))
 }
 
 async function upStatements(db: Db): Promise<void> {
@@ -185,12 +185,6 @@ async function upStatements(db: Db): Promise<void> {
 }
 
 async function downStatements(db: Db): Promise<void> {
-  await db.run(sql`DROP TABLE \`kyc_reviews\`;`)
-  await db.run(sql`DROP TABLE \`kyc_reviews_rels\`;`)
-  await db.run(sql`DROP TABLE \`_kyc_reviews_v\`;`)
-  await db.run(sql`DROP TABLE \`_kyc_reviews_v_rels\`;`)
-  await db.run(sql`DROP TABLE \`applications_beneficial_owners\`;`)
-  await db.run(sql`DROP TABLE \`_applications_v_version_beneficial_owners\`;`)
   await db.run(sql`PRAGMA foreign_keys=OFF;`)
   await db.run(sql`CREATE TABLE \`__new_application_documents\` (
   	\`id\` integer PRIMARY KEY NOT NULL,
@@ -224,7 +218,6 @@ async function downStatements(db: Db): Promise<void> {
   );
   `)
   await db.run(sql`INSERT INTO \`__new_application_documents\`("id", "owner_id", "application_id", "kind", "updated_at", "created_at", "url", "thumbnail_u_r_l", "filename", "mime_type", "filesize", "width", "height", "_stored", "_transforms", "original_filename", "original_url", "original_mime_type", "original_filesize", "original_width", "original_height", "original_prefix", "original__objectkey", "original__stored", "focal_x", "focal_y") SELECT "id", "owner_id", "application_id", "kind", "updated_at", "created_at", "url", "thumbnail_u_r_l", "filename", "mime_type", "filesize", "width", "height", "_stored", "_transforms", "original_filename", "original_url", "original_mime_type", "original_filesize", "original_width", "original_height", "original_prefix", "original__objectkey", "original__stored", "focal_x", "focal_y" FROM \`application_documents\`;`)
-  await db.run(sql`DROP TABLE \`application_documents\`;`)
   await db.run(sql`ALTER TABLE \`__new_application_documents\` RENAME TO \`application_documents\`;`)
   await db.run(sql`PRAGMA foreign_keys=ON;`)
   await db.run(sql`CREATE INDEX \`application_documents_owner_idx\` ON \`application_documents\` (\`owner_id\`);`)
@@ -269,7 +262,6 @@ async function downStatements(db: Db): Promise<void> {
   );
   `)
   await db.run(sql`INSERT INTO \`__new__application_documents_v\`("id", "parent_id", "version_owner_id", "version_application_id", "version_kind", "version_updated_at", "version_created_at", "version_url", "version_thumbnail_u_r_l", "version_filename", "version_mime_type", "version_filesize", "version_width", "version_height", "version__stored", "version__transforms", "version_original_filename", "version_original_url", "version_original_mime_type", "version_original_filesize", "version_original_width", "version_original_height", "version_original_prefix", "version_original__objectkey", "version_original__stored", "version_focal_x", "version_focal_y", "created_at", "updated_at") SELECT "id", "parent_id", "version_owner_id", "version_application_id", "version_kind", "version_updated_at", "version_created_at", "version_url", "version_thumbnail_u_r_l", "version_filename", "version_mime_type", "version_filesize", "version_width", "version_height", "version__stored", "version__transforms", "version_original_filename", "version_original_url", "version_original_mime_type", "version_original_filesize", "version_original_width", "version_original_height", "version_original_prefix", "version_original__objectkey", "version_original__stored", "version_focal_x", "version_focal_y", "created_at", "updated_at" FROM \`_application_documents_v\`;`)
-  await db.run(sql`DROP TABLE \`_application_documents_v\`;`)
   await db.run(sql`ALTER TABLE \`__new__application_documents_v\` RENAME TO \`_application_documents_v\`;`)
   await db.run(sql`CREATE INDEX \`_application_documents_v_parent_idx\` ON \`_application_documents_v\` (\`parent_id\`);`)
   await db.run(sql`CREATE INDEX \`_application_documents_v_version_version_owner_idx\` ON \`_application_documents_v\` (\`version_owner_id\`);`)
@@ -440,4 +432,13 @@ async function downStatements(db: Db): Promise<void> {
   await db.run(sql`DROP INDEX \`_users_v_version_version_kyc_review_due_idx\`;`)
   await db.run(sql`ALTER TABLE \`_users_v\` DROP COLUMN \`version_risk_rating\`;`)
   await db.run(sql`ALTER TABLE \`_users_v\` DROP COLUMN \`version_kyc_review_due\`;`)
+  // The collections' own tables go last: dropping one while the locked-documents table still references it fails.
+  await db.run(sql`DROP TABLE \`kyc_reviews\`;`)
+  await db.run(sql`DROP TABLE \`kyc_reviews_rels\`;`)
+  await db.run(sql`DROP TABLE \`_kyc_reviews_v\`;`)
+  await db.run(sql`DROP TABLE \`_kyc_reviews_v_rels\`;`)
+  await db.run(sql`DROP TABLE \`applications_beneficial_owners\`;`)
+  await db.run(sql`DROP TABLE \`_applications_v_version_beneficial_owners\`;`)
+  await db.run(sql`DROP TABLE \`application_documents\`;`)
+  await db.run(sql`DROP TABLE \`_application_documents_v\`;`)
 }

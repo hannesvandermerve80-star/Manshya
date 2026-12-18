@@ -129,6 +129,21 @@ await check('GET /staff/reports/ledger shows no ledger data without login', asyn
   expect(!/Trial balance|Reconciliation|Migration suspense/.test(r.text), 'ledger figures shown to an anonymous visitor')
 })
 
+// Global ATM reports: no figures and no files for anonymous visitors.
+await check('GET /staff/reports/atm/global shows no network data without login', async () => {
+  const r = await call('/staff/reports/atm/global')
+  expect(r.status === 200, `expected 200 with a sign-in message, got ${r.status}`)
+  expect(/Sign in to the/.test(r.text), 'expected the sign-in message')
+  expect(!/Cash forecast|By country and city|Fee and FX revenue/.test(r.text), 'ATM network figures shown to an anonymous visitor')
+})
+for (const report of ['terminals', 'forecast', 'transactions', 'revenue']) {
+  await check(`GET /staff/reports/atm/export (${report}) is refused without login`, async () => {
+    const r = await call(`/staff/reports/atm/export?report=${report}&format=csv`)
+    expect(r.status === 403, `expected 403, got ${r.status}: ${r.text.slice(0, 160)}`)
+    expect(!/Terminal|Reference/.test(r.text), 'report content returned without login')
+  })
+}
+
 // ATM host API: every operation needs a registered terminal key; without one nothing is quoted, paid or shown.
 for (const op of ['config', 'cash-currencies', 'cash-quote', 'cash-withdraw', 'withdraw', 'withdraw-result', 'balance']) {
   await check(`POST /atm-api/${op} without a terminal key is refused`, async () => {

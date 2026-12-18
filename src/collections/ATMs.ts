@@ -41,6 +41,10 @@ export const ATMs: CollectionConfig = {
     { name: 'location', type: 'group', fields: [
       { name: 'address', type: 'text', required: true }, { name: 'city', type: 'text', required: true },
       { name: 'siteType', type: 'select', options: ['branch', 'mall', 'retail', 'airport', 'standalone'] },
+      { type: 'row', fields: [
+        { name: 'latitude', type: 'number', min: -90, max: 90, admin: { description: 'For the network map (decimal degrees, e.g. -15.4167).' } },
+        { name: 'longitude', type: 'number', min: -180, max: 180, admin: { description: 'e.g. 28.2833.' } },
+      ] },
     ] },
     { name: 'acceptsDeposits', type: 'checkbox', defaultValue: false, admin: { description: 'Tick only if the machine has a certified note acceptor.' } },
     { name: 'cashRevision', type: 'number', defaultValue: 0, access: { create: noField, update: noField }, admin: { readOnly: true, position: 'sidebar', description: 'Goes up by one with every change to the cassettes. A count is only approved if nothing has moved since it was recorded.' } },
