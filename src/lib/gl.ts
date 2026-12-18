@@ -1,6 +1,6 @@
 import { APIError, type Payload, type PayloadRequest } from 'payload'
 import { sql } from '@payloadcms/db-sqlite'
-import { currencies, currencyOf, type Currency } from './currency'
+import { currencies, currencyOf, ledgerCurrencies, CASH_ONLY, type Currency, type LedgerCurrency } from './currency'
 
 /**
  * General ledger (double entry).
@@ -69,9 +69,13 @@ export function settlementAccountFor(channel: string): GlCode {
  * Accounts that may carry each currency. Kwacha uses the whole chart. Rand has no cash, mobile money, loan or card
  * accounts in this release, so a rand journal can never reach the kwacha notes in ATMs and drawers.
  */
-export const CODES_BY_CURRENCY: Record<Currency, ReadonlySet<GlCode>> = {
+const CASH_ONLY_CODES = new Set<GlCode>(['1020', '1900', '1960', '1970'])
+export const CODES_BY_CURRENCY: Record<LedgerCurrency, ReadonlySet<GlCode>> = {
   ZMW: new Set(Object.keys(CHART) as GlCode[]),
   ZAR: new Set<GlCode>(['1030', '1900', '1950', '1970', '2010', '2020', '2030', '4100', '4300', '5100']),
+  // Cash-only currencies (foreign banknotes in ATMs): the notes (1020), count differences (1960), the foreign exchange
+  // position they are bought and sold against (1970) and suspense. Never a customer deposit, fee or loan account.
+  USD: CASH_ONLY_CODES, EUR: CASH_ONLY_CODES, GBP: CASH_ONLY_CODES, CHF: CASH_ONLY_CODES,
 }
 
 export type JournalLine = { code: GlCode; side: 'debit' | 'credit'; amount: number; customerAccount?: number | string }
@@ -124,7 +128,7 @@ export async function cashAccountOfPosting(payload: Payload, req: Partial<Payloa
 }
 
 /** Write one balanced journal. Call only inside a ledger transaction. */
-export async function writeJournal(payload: Payload, req: Partial<PayloadRequest>, input: { reference: string; groupId: string; narrative: string; source: string; transaction?: number | string; lines: JournalLine[]; currency?: Currency }) {
+export async function writeJournal(payload: Payload, req: Partial<PayloadRequest>, input: { reference: string; groupId: string; narrative: string; source: string; transaction?: number | string; lines: JournalLine[]; currency?: LedgerCurrency }) {
   assertBalanced(input.lines)
   const currency = await journalCurrency(payload, req, input.lines, input.currency)
   const lines = await Promise.all(input.lines.map(async l => ({
@@ -144,8 +148,8 @@ export async function writeJournal(payload: Payload, req: Partial<PayloadRequest
  * The journal's currency: that of the customer accounts it touches (they must all agree, and agree with any currency
  * the caller states), else the stated currency, else kwacha. Every line's account must exist in that currency.
  */
-export async function journalCurrency(payload: Payload, req: Partial<PayloadRequest> | undefined, lines: JournalLine[], stated?: Currency): Promise<Currency> {
-  const found = new Set<Currency>(stated ? [stated] : [])
+export async function journalCurrency(payload: Payload, req: Partial<PayloadRequest> | undefined, lines: JournalLine[], stated?: LedgerCurrency): Promise<LedgerCurrency> {
+  const found = new Set<LedgerCurrency>(stated ? [stated] : [])
   const ids = [...new Set(lines.filter(l => l.customerAccount !== undefined).map(l => String(l.customerAccount)))]
   for (const id of ids) {
     const a = await payload.findByID({ collection: 'accounts', id, req, depth: 0, overrideAccess: true, select: { currency: true } })
@@ -184,7 +188,7 @@ export async function compareAndSetBalance(payload: Payload, req: Partial<Payloa
 export type TrialBalanceRow = { code: GlCode; name: string; type: GlType; debits: number; credits: number; balance: number }
 
 /** Sum every journal line per account. `balance` is in the account's natural direction (debit for assets and expenses). */
-export async function trialBalance(payload: Payload, req?: Partial<PayloadRequest>, currency: Currency = 'ZMW'): Promise<{ currency: Currency; rows: TrialBalanceRow[]; totalDebits: number; totalCredits: number }> {
+export async function trialBalance(payload: Payload, req?: Partial<PayloadRequest>, currency: LedgerCurrency = 'ZMW'): Promise<{ currency: LedgerCurrency; rows: TrialBalanceRow[]; totalDebits: number; totalCredits: number }> {
   const totals = new Map<string, { debits: number; credits: number }>()
   let page = 1
   // Journals written before currencies existed were set to kwacha by the currency migration.
@@ -209,7 +213,7 @@ export async function trialBalance(payload: Payload, req?: Partial<PayloadReques
   return { currency, rows, totalDebits, totalCredits }
 }
 
-export type Reconciliation = { ok: boolean; checks: { name: string; expected: number; actual: number; ok: boolean; unit?: 'count'; currency?: Currency }[] }
+export type Reconciliation = { ok: boolean; checks: { name: string; expected: number; actual: number; ok: boolean; unit?: 'count'; currency?: LedgerCurrency }[] }
 
 /** Proves the ledgers agree: per product, customer balances equal the deposit liability; clearing nets to zero; the trial balance balances. */
 /**
@@ -218,9 +222,9 @@ export type Reconciliation = { ok: boolean; checks: { name: string; expected: nu
  * (tests, start-up), a posting committing between reads can show a momentary difference.
  */
 export async function reconcile(payload: Payload, req?: Partial<PayloadRequest>): Promise<Reconciliation> {
-  const books = Object.fromEntries(await Promise.all(currencies.map(async c => [c, await trialBalance(payload, req, c)] as const))) as Record<Currency, Awaited<ReturnType<typeof trialBalance>>>
+  const books = Object.fromEntries(await Promise.all(ledgerCurrencies.map(async c => [c, await trialBalance(payload, req, c)] as const))) as Record<LedgerCurrency, Awaited<ReturnType<typeof trialBalance>>>
   const tb = books.ZMW
-  const glBal = (code: GlCode, currency: Currency = 'ZMW') => books[currency].rows.find(r => r.code === code)?.balance ?? 0
+  const glBal = (code: GlCode, currency: LedgerCurrency = 'ZMW') => books[currency].rows.find(r => r.code === code)?.balance ?? 0
   // Customer balances per currency and product: rand and kwacha are reconciled separately, never added together.
   const sumsBy: Record<Currency, Record<string, number>> = { ZMW: { Everyday: 0, Savings: 0, Business: 0 }, ZAR: { Everyday: 0, Savings: 0, Business: 0 } }
   const sums = sumsBy.ZMW
@@ -271,7 +275,7 @@ export async function reconcile(payload: Payload, req?: Partial<PayloadRequest>)
     if (!res.hasNextPage) break
     page++
   }
-  const checks: { name: string; expected: number; actual: number; unit?: 'count'; currency?: Currency }[] = [
+  const checks: { name: string; expected: number; actual: number; unit?: 'count'; currency?: LedgerCurrency }[] = [
     { name: 'General ledger cut-over committed (GL-CUTOVER journal present)', expected: 1, actual: cutover, unit: 'count' },
     { name: 'ATM cash cut-over committed (ATM-CASH-CUTOVER journal present)', expected: 1, actual: atmCutover, unit: 'count' },
     { name: 'Cash in ATMs (1020) equals the notes in ATM cassettes', expected: cassettes, actual: glBal('1020') },
@@ -289,6 +293,8 @@ export async function reconcile(payload: Payload, req?: Partial<PayloadRequest>)
     { name: 'ZAR Savings balances equal GL 2020 (ZAR)', expected: sumsBy.ZAR.Savings, actual: glBal('2020', 'ZAR'), currency: 'ZAR' },
     { name: 'ZAR Business balances equal GL 2030 (ZAR)', expected: sumsBy.ZAR.Business, actual: glBal('2030', 'ZAR'), currency: 'ZAR' },
     { name: 'ZAR internal transfer clearing (1950) nets to zero', expected: 0, actual: glBal('1950', 'ZAR'), currency: 'ZAR' },
+    // Foreign banknote books (cash only): each balanced on its own.
+    ...CASH_ONLY.map(c => ({ name: `${c} trial balance: total debits equal total credits`, expected: books[c].totalDebits, actual: books[c].totalCredits, currency: c })),
   ]
   const results = checks.map(c => ({ ...c, ok: c.expected === c.actual }))
   return { ok: results.every(c => c.ok), checks: results }

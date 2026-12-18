@@ -6,7 +6,7 @@
  * by a second staff member. Each direction has its own rate (buy and sell differ). Conversions use integers only:
  * the recipient amount is rounded down to the minor unit, and the fee is rounded up.
  */
-import type { Currency } from './currency'
+import type { Currency, LedgerCurrency } from './currency'
 
 export const RATE_SCALE = 100_000_000n // 8 decimal places
 export const RATE_PATTERN = /^(0|[1-9]\d{0,5})(\.\d{1,8})?$/
@@ -20,8 +20,8 @@ export function parseRate(text: unknown): bigint | null {
 }
 export const formatRate = (scaled: bigint) => `${scaled / RATE_SCALE}.${(scaled % RATE_SCALE).toString().padStart(8, '0')}`.replace(/\.?0+$/, '')
 
-export type FxTerms = { from: Currency; to: Currency; rate: string; feeBps: number; feeMinimum: number }
-export type FxQuote = { from: Currency; to: Currency; rate: string; sendAmount: number; fee: number; debitAmount: number; receiveAmount: number }
+export type FxTerms = { from: Currency; to: LedgerCurrency; rate: string; feeBps: number; feeMinimum: number }
+export type FxQuote = { from: Currency; to: LedgerCurrency; rate: string; sendAmount: number; fee: number; debitAmount: number; receiveAmount: number }
 
 /** Validate terms entered by treasury. Returns the problem, or null. */
 export function fxTermsProblem(t: Partial<FxTerms>): string | null {
@@ -53,4 +53,38 @@ export function quote(terms: FxTerms, sendAmount: number): FxQuote {
 export const rateMaxAgeHours = (env: Record<string, string | undefined> = process.env) => {
   const n = Number(env.FX_RATE_MAX_AGE_HOURS)
   return Number.isFinite(n) && n >= 1 && n <= 168 ? n : 24
+}
+
+/** "1 unit of `to` = x units of `from`", for showing a rate the way customers read it (1 USD = 27.4 ZMW), rounded to 8 places. */
+export function inverseRate(rate: string): string {
+  const r = parseRate(rate)
+  if (!r) throw new Error('Invalid rate.')
+  return formatRate((RATE_SCALE * RATE_SCALE * 2n + r) / (2n * r))
+}
+
+export type CashQuote = { from: Currency; to: LedgerCurrency; rate: string; inverseRate: string; cashAmount: number; cost: number; fxFee: number; atmFee: number; debitAmount: number }
+
+/**
+ * Cash in another currency at an ATM. The customer asks for `cashAmount` (minor units of `to`, the notes to be paid out).
+ * The account (in `from`) is charged: the cost of those notes, ceil(cash / rate), so the bank never sells below the
+ * approved rate; the foreign exchange fee on that cost, max(minimum, ceil(cost × bps / 10 000)); and the ATM fee
+ * (minor units of `from`). Integers only. Throws on invalid input or amounts too large to be safe.
+ */
+export function cashQuote(terms: FxTerms, cashAmount: number, atmFee = 0): CashQuote {
+  const rate = parseRate(terms.rate)
+  if (!rate) throw new Error('Invalid rate.')
+  if (!Number.isSafeInteger(cashAmount) || cashAmount <= 0) throw new Error('Invalid amount.')
+  if (!Number.isSafeInteger(atmFee) || atmFee < 0) throw new Error('Invalid fee.')
+  const cost = (BigInt(cashAmount) * RATE_SCALE + rate - 1n) / rate
+  const pct = (cost * BigInt(terms.feeBps) + 9_999n) / 10_000n
+  const fxFee = pct > BigInt(terms.feeMinimum) ? pct : BigInt(terms.feeMinimum)
+  const debit = cost + fxFee + BigInt(atmFee)
+  if (debit > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('Amount is too large.')
+  return { from: terms.from, to: terms.to, rate: formatRate(rate), inverseRate: inverseRate(terms.rate), cashAmount, cost: Number(cost), fxFee: Number(fxFee), atmFee, debitAmount: Number(debit) }
+}
+
+/** An ATM fee: a fixed amount plus basis points of `base`, both in the account currency's minor units. */
+export function atmFeeOf(fee: { fixed: number; bps: number } | null | undefined, base: number): number {
+  if (!fee) return 0
+  return fee.fixed + Number((BigInt(base) * BigInt(fee.bps) + 9_999n) / 10_000n)
 }

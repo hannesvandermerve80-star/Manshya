@@ -183,6 +183,7 @@ export interface Config {
     'atm-transactions': AtmTransaction;
     'atm-sessions': AtmSession;
     'atm-cash-events': AtmCashEvent;
+    'cash-currency-permissions': CashCurrencyPermission;
     users: User;
     applications: Application;
     'application-documents': ApplicationDocument;
@@ -192,6 +193,7 @@ export interface Config {
     'gl-accounts': GlAccount;
     'journal-entries': JournalEntry;
     'fx-rates': FxRate;
+    'atm-fees': AtmFee;
     devices: Device;
     'login-events': LoginEvent;
     'staff-security-events': StaffSecurityEvent;
@@ -241,6 +243,7 @@ export interface Config {
     'atm-transactions': AtmTransactionsSelect<false> | AtmTransactionsSelect<true>;
     'atm-sessions': AtmSessionsSelect<false> | AtmSessionsSelect<true>;
     'atm-cash-events': AtmCashEventsSelect<false> | AtmCashEventsSelect<true>;
+    'cash-currency-permissions': CashCurrencyPermissionsSelect<false> | CashCurrencyPermissionsSelect<true>;
     users: UsersSelect<false> | UsersSelect<true>;
     applications: ApplicationsSelect<false> | ApplicationsSelect<true>;
     'application-documents': ApplicationDocumentsSelect<false> | ApplicationDocumentsSelect<true>;
@@ -250,6 +253,7 @@ export interface Config {
     'gl-accounts': GlAccountsSelect<false> | GlAccountsSelect<true>;
     'journal-entries': JournalEntriesSelect<false> | JournalEntriesSelect<true>;
     'fx-rates': FxRatesSelect<false> | FxRatesSelect<true>;
+    'atm-fees': AtmFeesSelect<false> | AtmFeesSelect<true>;
     devices: DevicesSelect<false> | DevicesSelect<true>;
     'login-events': LoginEventsSelect<false> | LoginEventsSelect<true>;
     'staff-security-events': StaffSecurityEventsSelect<false> | StaffSecurityEventsSelect<true>;
@@ -2034,6 +2038,49 @@ export interface AtmCashEvent {
   createdAt: string;
 }
 /**
+ * Foreign banknotes at ATMs, per country. Switch a currency on only with the exchange-control approval in hand; a second person approves.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "cash-currency-permissions".
+ */
+export interface CashCurrencyPermission {
+  id: number;
+  country: 'ZM' | 'ZA';
+  currency: 'ZMW' | 'ZAR' | 'USD' | 'EUR' | 'GBP' | 'CHF';
+  action: 'enable' | 'disable';
+  /**
+   * Required to switch on: the exchange-control approval (authorised dealer licence or letter reference and date).
+   */
+  authorisationReference?: string | null;
+  note?: string | null;
+  reference?: string | null;
+  status?: ('proposed' | 'approved' | 'rejected') | null;
+  decisionNote?: string | null;
+  proposedBy?: (number | null) | Admin;
+  decidedBy?: (number | null) | Admin;
+  decidedAt?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
  * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "application-documents".
  */
@@ -2282,9 +2329,9 @@ export interface JournalEntry {
   narrative?: string | null;
   transaction?: (number | null) | Transaction;
   /**
-   * Every line of a journal is in this currency (minor units: ngwee or cents).
+   * Every line of a journal is in this currency (minor units). US dollar, euro, pound and franc journals hold only foreign banknotes in ATMs and the foreign exchange position.
    */
-  currency: 'ZMW' | 'ZAR';
+  currency: 'ZMW' | 'ZAR' | 'USD' | 'EUR' | 'GBP' | 'CHF';
   lines: {
     account: number | GlAccount;
     code: string;
@@ -2321,7 +2368,7 @@ export interface JournalEntry {
   createdAt: string;
 }
 /**
- * Rates used to convert money between rand and kwacha accounts. A second treasury officer must approve each rate.
+ * Rates used to convert money between rand and kwacha accounts, and to sell foreign banknotes at ATMs. Include the margin in the rate or the fee. A second treasury officer must approve each rate.
  *
  * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "fx-rates".
@@ -2334,9 +2381,9 @@ export interface FxRate {
    */
   from: 'ZAR' | 'ZMW';
   /**
-   * Recipients get this currency.
+   * Recipients get this currency (for US dollars, euros, pounds or francs: banknotes at ATMs).
    */
-  to: 'ZAR' | 'ZMW';
+  to: 'ZMW' | 'ZAR' | 'USD' | 'EUR' | 'GBP' | 'CHF';
   /**
    * 1 unit of "from" = this many units of "to". Up to 8 decimals.
    */
@@ -2357,6 +2404,56 @@ export interface FxRate {
    * Where the rate comes from, for example the dealing bank and the time quoted.
    */
   source: string;
+  status?: ('proposed' | 'approved' | 'rejected') | null;
+  decisionNote?: string | null;
+  proposedBy?: (number | null) | Admin;
+  decidedBy?: (number | null) | Admin;
+  decidedAt?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * Fees for cash withdrawals at Manshya ATMs. Shown to the customer before they approve. A second person approves each fee.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "atm-fees".
+ */
+export interface AtmFee {
+  id: number;
+  country: 'ZM' | 'ZA';
+  cashCurrency: 'ZMW' | 'ZAR' | 'USD' | 'EUR' | 'GBP' | 'CHF';
+  accountCurrency: 'ZMW' | 'ZAR';
+  /**
+   * In the account currency, for example 15.00.
+   */
+  fixedMajor: number;
+  /**
+   * Fixed fee in minor units.
+   */
+  fixed?: number | null;
+  /**
+   * 100 basis points = 1% of the amount taken from the account (before fees).
+   */
+  bps: number;
+  reference?: string | null;
   status?: ('proposed' | 'approved' | 'rejected') | null;
   decisionNote?: string | null;
   proposedBy?: (number | null) | Admin;
@@ -3317,6 +3414,10 @@ export interface PayloadLockedDocument {
         value: number | AtmCashEvent;
       } | null)
     | ({
+        relationTo: 'cash-currency-permissions';
+        value: number | CashCurrencyPermission;
+      } | null)
+    | ({
         relationTo: 'users';
         value: number | User;
       } | null)
@@ -3351,6 +3452,10 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'fx-rates';
         value: number | FxRate;
+      } | null)
+    | ({
+        relationTo: 'atm-fees';
+        value: number | AtmFee;
       } | null)
     | ({
         relationTo: 'devices';
@@ -4135,6 +4240,27 @@ export interface AtmCashEventsSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "cash-currency-permissions_select".
+ */
+export interface CashCurrencyPermissionsSelect<T extends boolean = true> {
+  country?: T;
+  currency?: T;
+  action?: T;
+  authorisationReference?: T;
+  note?: T;
+  reference?: T;
+  status?: T;
+  decisionNote?: T;
+  proposedBy?: T;
+  decidedBy?: T;
+  decidedAt?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "users_select".
  */
 export interface UsersSelect<T extends boolean = true> {
@@ -4389,6 +4515,28 @@ export interface FxRatesSelect<T extends boolean = true> {
   feeMinimumMajor?: T;
   feeMinimum?: T;
   source?: T;
+  status?: T;
+  decisionNote?: T;
+  proposedBy?: T;
+  decidedBy?: T;
+  decidedAt?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "atm-fees_select".
+ */
+export interface AtmFeesSelect<T extends boolean = true> {
+  country?: T;
+  cashCurrency?: T;
+  accountCurrency?: T;
+  fixedMajor?: T;
+  fixed?: T;
+  bps?: T;
+  reference?: T;
   status?: T;
   decisionNote?: T;
   proposedBy?: T;
@@ -4969,6 +5117,7 @@ export interface CollectionQueryWidget {
       | 'atm-transactions'
       | 'atm-sessions'
       | 'atm-cash-events'
+      | 'cash-currency-permissions'
       | 'users'
       | 'applications'
       | 'application-documents'
@@ -4978,6 +5127,7 @@ export interface CollectionQueryWidget {
       | 'gl-accounts'
       | 'journal-entries'
       | 'fx-rates'
+      | 'atm-fees'
       | 'devices'
       | 'login-events'
       | 'staff-security-events'
@@ -5039,6 +5189,7 @@ export interface ActivityWidget {
           | 'atm-transactions'
           | 'atm-sessions'
           | 'atm-cash-events'
+          | 'cash-currency-permissions'
           | 'users'
           | 'applications'
           | 'application-documents'
@@ -5048,6 +5199,7 @@ export interface ActivityWidget {
           | 'gl-accounts'
           | 'journal-entries'
           | 'fx-rates'
+          | 'atm-fees'
           | 'devices'
           | 'login-events'
           | 'staff-security-events'

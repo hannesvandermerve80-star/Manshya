@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { APIError, type CollectionConfig } from 'payload'
 import { hasRole, noField, roleOf, isStaff } from './banking-access'
-import { isCurrency } from '../lib/currency'
+import { isCurrency, isLedgerCurrency, ledgerCurrencies } from '../lib/currency'
 import { formatRate, fxTermsProblem, parseRate } from '../lib/fx-rates'
 
 const idOf = (v: unknown) => (v && typeof v === 'object' ? (v as { id: number | string }).id : (v as number | string))
@@ -16,7 +16,7 @@ const treasury = (req: Parameters<typeof roleOf>[0]) => ['super-admin', 'treasur
 export const FxRates: CollectionConfig = {
   slug: 'fx-rates',
   labels: { singular: 'Exchange rate', plural: 'Exchange rates' },
-  admin: { group: 'Treasury', useAsTitle: 'reference', defaultColumns: ['reference', 'from', 'to', 'rate', 'feeBps', 'status', 'decidedAt'], description: 'Rates used to convert money between rand and kwacha accounts. A second treasury officer must approve each rate.' },
+  admin: { group: 'Treasury', useAsTitle: 'reference', defaultColumns: ['reference', 'from', 'to', 'rate', 'feeBps', 'status', 'decidedAt'], description: 'Rates used to convert money between rand and kwacha accounts, and to sell foreign banknotes at ATMs. Include the margin in the rate or the fee. A second treasury officer must approve each rate.' },
   access: {
     create: ({ req }) => treasury(req),
     read: hasRole('treasury', 'operations', 'compliance', 'finance', 'audit'),
@@ -28,7 +28,8 @@ export const FxRates: CollectionConfig = {
       if (!isStaff(req)) throw new APIError('Only treasury staff can manage exchange rates.', 403)
       if (operation === 'create') {
         const from = data.from, to = data.to
-        if (!isCurrency(from) || !isCurrency(to)) throw new APIError('Choose two different currencies.', 400)
+        // From an account currency to an account currency (transfers) or to banknotes of any ledger currency (ATM cash).
+        if (!isCurrency(from) || !isLedgerCurrency(to)) throw new APIError('Choose two different currencies: from rand or kwacha.', 400)
         const terms = { from, to, rate: String(data.rate ?? '').trim(), feeBps: Number(data.feeBps ?? 0), feeMinimum: Math.round(Number(data.feeMinimumMajor ?? 0) * 100) }
         const problem = fxTermsProblem(terms)
         if (problem) throw new APIError(problem, 400)
@@ -50,7 +51,7 @@ export const FxRates: CollectionConfig = {
   fields: [
     { name: 'reference', type: 'text', unique: true, index: true, access: { create: noField, update: noField }, admin: { readOnly: true } },
     { name: 'from', type: 'select', required: true, index: true, options: ['ZAR', 'ZMW'], admin: { description: 'Customers send this currency.' } },
-    { name: 'to', type: 'select', required: true, index: true, options: ['ZAR', 'ZMW'], admin: { description: 'Recipients get this currency.' } },
+    { name: 'to', type: 'select', required: true, index: true, options: [...ledgerCurrencies], admin: { description: 'Recipients get this currency (for US dollars, euros, pounds or francs: banknotes at ATMs).' } },
     { name: 'rate', type: 'text', required: true, maxLength: 20, admin: { description: '1 unit of "from" = this many units of "to". Up to 8 decimals.' } },
     { name: 'feeBps', label: 'Fee (basis points)', type: 'number', required: true, defaultValue: 0, min: 0, max: 1000, admin: { description: '100 basis points = 1% of the amount sent, charged in the sending currency on top.' } },
     { name: 'feeMinimumMajor', label: 'Minimum fee', type: 'number', defaultValue: 0, min: 0, admin: { description: 'In the sending currency (for example 10.00).' } },

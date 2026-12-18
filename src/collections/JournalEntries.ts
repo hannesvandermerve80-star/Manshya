@@ -1,4 +1,5 @@
 import { APIError, type CollectionConfig, type FieldAccess } from 'payload'
+import { ledgerCurrencies } from '../lib/currency'
 import { hasRole, noField, LEDGER_READERS } from './banking-access'
 
 /** Only the ledger may set these fields, and only when the journal is created; nobody may change them. */
@@ -38,7 +39,7 @@ export const JournalEntries: CollectionConfig = {
     { access: ledgerOnly, name: 'source', type: 'text', required: true, index: true, maxLength: 40, admin: { description: 'The posting type that created this journal.' } },
     { access: ledgerOnly, name: 'narrative', type: 'text', maxLength: 200 },
     { access: ledgerOnly, name: 'transaction', type: 'relationship', relationTo: 'transactions', index: true },
-    { access: ledgerOnly, name: 'currency', type: 'select', required: true, defaultValue: 'ZMW', index: true, options: ['ZMW', 'ZAR'], admin: { description: 'Every line of a journal is in this currency (minor units: ngwee or cents).' } },
+    { access: ledgerOnly, name: 'currency', type: 'select', required: true, defaultValue: 'ZMW', index: true, options: [...ledgerCurrencies], admin: { description: 'Every line of a journal is in this currency (minor units). US dollar, euro, pound and franc journals hold only foreign banknotes in ATMs and the foreign exchange position.' } },
     {
       name: 'lines', type: 'array', required: true, minRows: 2,
       fields: [
