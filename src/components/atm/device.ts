@@ -3,7 +3,10 @@
  * A real ATM runtime (from the cash dispenser vendor) injects `window.manshyaAtmDevice`. Without one, the screen
  * uses the simulator below, so the whole flow can be tried and tested in a browser. The simulator moves no real cash.
  */
-export type Notes = { '20': number; '50': number; '100': number }
+/** Notes by denomination: K10, K20, K50, K100, K200. */
+export type Notes = { '10': number; '20': number; '50': number; '100': number; '200': number }
+export const NO_NOTES: Notes = { '10': 0, '20': 0, '50': 0, '100': 0, '200': 0 }
+export const NOTE_DENOMINATIONS = ['200', '100', '50', '20', '10'] as const
 export interface AtmDevice {
   readonly simulated: boolean
   /** Pay out the notes. Resolve true only when the customer has been given every note. */

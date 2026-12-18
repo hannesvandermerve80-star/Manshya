@@ -3,7 +3,7 @@ import { cashSendDispensed, cashSendNotPaid, collectCashCode } from '@/lib/staff
 import config from '@payload-config'
 import { randomUUID } from 'node:crypto'
 import type { Atm, Account } from '@/payload-types'
-import { atmHash, atmLimits, newSecret, notesValue, planNotes, safeEqual, startOfLusakaDay } from '@/lib/atm'
+import { atmHash, atmLimits, cassetteOf, chosenNotesProblem, DENOMINATIONS, maxNotes, newSecret, noteCount, noteOptions, notesValue, planNotes, safeEqual, startOfLusakaDay, toNotes } from '@/lib/atm'
 import { cashCodeMatches, isCashCodeFormat } from '@/lib/cash-code'
 import { heldAmount, isBankingLive, maskName, postAdjustment, postDeposit, postTransfer, postWithdrawal, recordHeartbeat, requireBankingLive, cashAccountOfPosting, inLedgerTransaction } from '@/lib/ledger'
 import { formatMoney, isValidAccountNumber, parseKwacha } from '@/lib/money'
@@ -17,8 +17,7 @@ import { rateLimit, readJsonObject } from '@/lib/request-security'
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } })
 type Body = Record<string, unknown>
 const ref = () => `ATM${Date.now().toString(36).toUpperCase()}${newSecret(3).toUpperCase()}`
-const toNotes = (n: Record<number, number>) => ({ '20': n[20] ?? 0, '50': n[50] ?? 0, '100': n[100] ?? 0 })
-const cassettes = (a: Atm) => ({ 20: a.cash?.notes20 ?? 0, 50: a.cash?.notes50 ?? 0, 100: a.cash?.notes100 ?? 0 })
+const cassettes = (a: Atm) => cassetteOf(a.cash)
 
 async function terminalFrom(request: Request, payload: Payload): Promise<Atm> {
   const auth = request.headers.get('authorization') ?? ''
@@ -47,11 +46,25 @@ async function sessionFrom(payload: Payload, atm: Atm, body: Body) {
  * Choose the notes for a payout from the cassettes as they stand. Nothing is taken here: the notes leave the
  * cassette in the same database transaction as the money leaves the account, which refuses if they are gone.
  */
-async function planPayout(payload: Payload, atmId: number, kwacha: number) {
+async function planPayout(payload: Payload, atmId: number, kwacha: number, body: Body = {}): Promise<{ plan: Record<number, number> | null; problem?: string }> {
   const a = await payload.findByID({ collection: 'atms', id: atmId, overrideAccess: true, depth: 0 })
-  return planNotes(kwacha, cassettes(a))
+  // The customer may choose the exact notes (from the options shown, or their own mix), or which denominations to use.
+  if (body.notes !== undefined && body.notes !== null) {
+    const problem = chosenNotesProblem(body.notes, kwacha, cassettes(a))
+    if (problem) return { plan: null, problem }
+    const chosen = body.notes as Record<string, number>
+    return { plan: Object.fromEntries(DENOMINATIONS.map(d => [d, chosen[String(d)] ?? 0])) }
+  }
+  if (Array.isArray(body.denominations)) {
+    const allowed = DENOMINATIONS.filter(d => (body.denominations as unknown[]).map(Number).includes(d))
+    if (!allowed.length) return { plan: null, problem: 'Choose at least one kind of note.' }
+    const plan = planNotes(kwacha, cassettes(a), allowed)
+    return plan ? { plan } : { plan: null, problem: `This machine cannot pay that amount in ${allowed.map(d => `K${d}`).join(', ')} notes. Choose other notes.` }
+  }
+  return { plan: planNotes(kwacha, cassettes(a)) }
 }
-const asNotes = (plan: Record<number, number>) => ({ 20: plan[20] ?? 0, 50: plan[50] ?? 0, 100: plan[100] ?? 0 })
+const asNotes = (plan: Record<number, number>) => Object.fromEntries(DENOMINATIONS.map(d => [d, plan[d] ?? 0])) as Record<10 | 20 | 50 | 100 | 200, number>
+const describe = (plan: Record<number, number>) => DENOMINATIONS.filter(d => plan[d]).map(d => `${plan[d]} × K${d}`).join(' + ')
 async function withdrawnToday(payload: Payload, ownerId: number) {
   const rows = (await payload.find({ collection: 'atm-transactions', overrideAccess: true, depth: 0, limit: 500, pagination: false, select: { amount: true }, where: { and: [{ owner: { equals: ownerId } }, { type: { in: ['withdrawal', 'cash-code'] } }, { status: { in: ['authorized', 'completed', 'unconfirmed'] } }, { createdAt: { greater_than_equal: startOfLusakaDay() } }] } })).docs
   return rows.reduce((n, r) => n + (r.amount ?? 0), 0)
@@ -123,8 +136,8 @@ export async function POST(request: Request, context: { params: Promise<{ operat
       }
       await payload.update({ collection: 'atms', id: atm.id, overrideAccess: true, depth: 0, data: { failedCodeAttempts: 0 } })
       const kwacha = hit.amount / 100
-      const plan = await planPayout(payload, atm.id, kwacha)
-      if (!plan) return bad('This machine cannot pay that exact amount right now. Try another ATM. Your code is still valid.', 409)
+      const { plan, problem } = await planPayout(payload, atm.id, kwacha, body)
+      if (!plan) return bad(problem ?? 'This machine cannot pay that exact amount right now. Try another ATM. Your code is still valid.', 409)
       const accountId = typeof hit.account === 'object' ? hit.account.id : hit.account, ownerId = typeof hit.owner === 'object' ? hit.owner.id : hit.owner
       const reference = ref()
       // The authorised record commits with the debit and the notes (same as a withdrawal), so the payout can always be settled.
@@ -195,6 +208,17 @@ export async function POST(request: Request, context: { params: Promise<{ operat
       return json({ balance: own.balance ?? 0, entries: rows.map(r => ({ date: r.createdAt, text: r.narrative, direction: r.direction, amount: r.amount, balanceAfter: r.balanceAfter })) })
     }
 
+    if (operation === 'note-options') {
+      // The note mixes this machine can pay for an amount, for the customer to choose from. Nothing is reserved here:
+      // the withdrawal checks the chosen notes again, in the same transaction as the money leaves the account.
+      const amount = amountFrom(body.amount)
+      if (amount % 1000 !== 0) return bad('Choose an amount in multiples of K10.')
+      const a = await payload.findByID({ collection: 'atms', id: atm.id, overrideAccess: true, depth: 0 })
+      const options = noteOptions(amount / 100, cassettes(a)).map(p => ({ notes: toNotes(p), count: noteCount(p), label: describe(p) }))
+      if (!options.length) return bad('This machine cannot pay that exact amount. Try a different amount.', 409)
+      return json({ amount, options, available: DENOMINATIONS.filter(d => (cassettes(a)[d] ?? 0) > 0), maxNotes: maxNotes() })
+    }
+
     if (operation === 'withdraw') {
       if (own.type === 'Savings') return bad('Cash is paid from your Everyday or Business account.', 409)
       if (atm.cash == null) return bad('This machine has no cash loaded.', 409)
@@ -204,8 +228,8 @@ export async function POST(request: Request, context: { params: Promise<{ operat
       if (amount > lim.perWithdrawal) return bad(`The most you can take out at an ATM in one go is ${formatMoney(lim.perWithdrawal)}.`)
       if ((await withdrawnToday(payload, ownerId)) + amount > lim.perDayWithdrawal) return bad(`This would take you over your ATM limit of ${formatMoney(lim.perDayWithdrawal)} a day.`, 409)
       if ((own.balance ?? 0) < amount) return bad('Insufficient funds.', 409)
-      const plan = await planPayout(payload, atm.id, amount / 100)
-      if (!plan) return bad('This machine cannot pay that exact amount. Try a different amount.', 409)
+      const { plan, problem } = await planPayout(payload, atm.id, amount / 100, body)
+      if (!plan) return bad(problem ?? 'This machine cannot pay that exact amount. Try a different amount.', 409)
       const reference = ref()
       try {
         // The authorised record commits with the debit and the notes, so a cash count always sees this open payout.
@@ -220,7 +244,7 @@ export async function POST(request: Request, context: { params: Promise<{ operat
     if (operation === 'deposit') {
       if (!atm.acceptsDeposits) return bad('This machine does not take deposits.', 409)
       const n = (body.notes ?? {}) as Record<string, unknown>, plan: Record<number, number> = {}
-      for (const d of [20, 50, 100]) { const c = Number(n[String(d)] ?? 0); if (!Number.isInteger(c) || c < 0 || c > 200) return bad('The note count is not valid.'); plan[d] = c }
+      for (const d of DENOMINATIONS) { const c = Number(n[String(d)] ?? 0); if (!Number.isInteger(c) || c < 0 || c > 200) return bad('The note count is not valid.'); plan[d] = c }
       const amount = notesValue(plan) * 100
       if (amount <= 0) return bad('No notes were counted.')
       if (amount > atmLimits().perDeposit) return bad(`The most you can deposit in one go is ${formatMoney(atmLimits().perDeposit)}.`, 409)

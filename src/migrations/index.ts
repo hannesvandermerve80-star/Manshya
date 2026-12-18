@@ -35,6 +35,7 @@ import * as migration_20261217_143654_multi_currency from './20261217_143654_mul
 import * as migration_20261217_151138_account_restrictions from './20261217_151138_account_restrictions';
 import * as migration_20261218_064215_kyc_onboarding from './20261218_064215_kyc_onboarding';
 import * as migration_20261218_071932_kyc_part2 from './20261218_071932_kyc_part2';
+import * as migration_20261218_073601_atm_notes_10_200 from './20261218_073601_atm_notes_10_200';
 
 export const migrations = [
   {
@@ -220,6 +221,11 @@ export const migrations = [
   {
     up: migration_20261218_071932_kyc_part2.up,
     down: migration_20261218_071932_kyc_part2.down,
-    name: '20261218_071932_kyc_part2'
+    name: '20261218_071932_kyc_part2',
+  },
+  {
+    up: migration_20261218_073601_atm_notes_10_200.up,
+    down: migration_20261218_073601_atm_notes_10_200.down,
+    name: '20261218_073601_atm_notes_10_200'
   },
 ];

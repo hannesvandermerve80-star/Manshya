@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { APIError, type CollectionConfig } from 'payload'
 import { hasRole, noField } from './banking-access'
 import { decideAtmCashEvent } from '../lib/ledger'
+import { cashFields, cassetteOf, NOTE_KEYS, notesValue, type NoteKey } from '../lib/atm'
 
 const idOf = (v: unknown) => (v && typeof v === 'object' ? (v as { id: number | string }).id : (v as number | string))
 const count = (v: unknown) => {
@@ -29,14 +30,14 @@ export const ATMCashEvents: CollectionConfig = {
       if (operation === 'create') {
         if (!req.user) throw new APIError('Only staff can record ATM cash.', 403)
         if (!['load', 'unload', 'count'].includes(String(data.kind))) throw new APIError('Choose load, unload or count.', 400)
-        const notes = { notes20: count(data.notes?.notes20), notes50: count(data.notes?.notes50), notes100: count(data.notes?.notes100) }
-        if (data.kind !== 'count' && notes.notes20 + notes.notes50 + notes.notes100 === 0) throw new APIError('Enter the notes moved.', 400)
+        const notes = Object.fromEntries(NOTE_KEYS.map(k => [k, count(data.notes?.[k])])) as Record<NoteKey, number>
+        if (data.kind !== 'count' && NOTE_KEYS.every(k => notes[k] === 0)) throw new APIError('Enter the notes moved.', 400)
         if (String(data.reason ?? '').trim().length < 5) throw new APIError('Say what this is for (for example the cash-in-transit slip number).', 400)
         const atm = await req.payload.findByID({ collection: 'atms', id: idOf(data.atm), req, depth: 0, overrideAccess: true }).catch(() => { throw new APIError('Choose the ATM.', 400) })
         // A count is bound to the cassettes as they stood when it was recorded: if any cash moves before approval, the
         // count is stale and must be redone, so a later load is never mistaken for a shortage.
         const counting = data.kind === 'count'
-        const before = counting ? { notes20: atm.cash?.notes20 ?? 0, notes50: atm.cash?.notes50 ?? 0, notes100: atm.cash?.notes100 ?? 0 } : undefined
+        const before = counting ? cashFields(cassetteOf(atm.cash)) : undefined
         return { atm: idOf(data.atm), kind: data.kind, notes, reason: String(data.reason).trim(), reference: `ACE-${randomBytes(6).toString('hex').toUpperCase()}`, status: 'pending', requestedBy: req.user.id, before, cashRevision: counting ? (atm.cashRevision ?? 0) : null }
       }
       // The decision itself is saved by decideAtmCashEvent inside the ledger transaction; let that save through.
@@ -63,11 +64,13 @@ export const ATMCashEvents: CollectionConfig = {
       { label: 'Load cash from the vault', value: 'load' }, { label: 'Return cash to the vault', value: 'unload' }, { label: 'Count the cassettes', value: 'count' },
     ] },
     { name: 'notes', type: 'group', access: { update: noField }, admin: { description: 'For load and unload: the notes moved. For a count: every note found in the cassettes.' }, fields: [
+      { name: 'notes10', type: 'number', defaultValue: 0, min: 0, label: 'K10 notes' },
       { name: 'notes20', type: 'number', defaultValue: 0, min: 0, label: 'K20 notes' },
       { name: 'notes50', type: 'number', defaultValue: 0, min: 0, label: 'K50 notes' },
       { name: 'notes100', type: 'number', defaultValue: 0, min: 0, label: 'K100 notes' },
+      { name: 'notes200', type: 'number', defaultValue: 0, min: 0, label: 'K200 notes' },
     ] },
-    { name: 'valueKwacha', type: 'text', virtual: true, access: { create: noField, update: noField }, admin: { readOnly: true }, hooks: { afterRead: [({ siblingData }) => { const c = siblingData?.notes ?? {}; return (((c.notes20 ?? 0) * 20) + ((c.notes50 ?? 0) * 50) + ((c.notes100 ?? 0) * 100)).toFixed(2) }] } },
+    { name: 'valueKwacha', type: 'text', virtual: true, access: { create: noField, update: noField }, admin: { readOnly: true }, hooks: { afterRead: [({ siblingData }) => { return notesValue(cassetteOf(siblingData?.notes)).toFixed(2) }] } },
     { name: 'reason', type: 'text', required: true, maxLength: 200, access: { update: noField }, admin: { description: 'For example the cash-in-transit slip or seal number.' } },
     { name: 'status', type: 'select', defaultValue: 'pending', index: true, access: { create: noField }, options: [
       { label: 'Waiting for a second approver', value: 'pending' }, { label: 'Approved and booked', value: 'approved' }, { label: 'Rejected', value: 'rejected' },
@@ -77,10 +80,10 @@ export const ATMCashEvents: CollectionConfig = {
     { name: 'decidedBy', type: 'relationship', relationTo: 'admins', access: { create: noField, update: noField }, admin: { readOnly: true } },
     { name: 'decidedAt', type: 'date', access: { create: noField, update: noField }, admin: { readOnly: true } },
     { name: 'before', type: 'group', access: { create: noField, update: noField }, admin: { readOnly: true, description: 'Cassettes before the event. For a count, the cassettes when it was recorded: approval is refused if they have changed since.' }, fields: [
-      { name: 'notes20', type: 'number' }, { name: 'notes50', type: 'number' }, { name: 'notes100', type: 'number' },
+      { name: 'notes10', type: 'number' }, { name: 'notes20', type: 'number' }, { name: 'notes50', type: 'number' }, { name: 'notes100', type: 'number' }, { name: 'notes200', type: 'number' },
     ] },
     { name: 'after', type: 'group', access: { create: noField, update: noField }, admin: { readOnly: true, description: 'Cassettes after the event.' }, fields: [
-      { name: 'notes20', type: 'number' }, { name: 'notes50', type: 'number' }, { name: 'notes100', type: 'number' },
+      { name: 'notes10', type: 'number' }, { name: 'notes20', type: 'number' }, { name: 'notes50', type: 'number' }, { name: 'notes100', type: 'number' }, { name: 'notes200', type: 'number' },
     ] },
     { name: 'cashRevision', type: 'number', access: { create: noField, update: noField }, admin: { readOnly: true, description: 'Counts only: the ATM cash revision when the count was recorded. Approval requires it to be unchanged.' } },
     { name: 'differenceNgwee', type: 'number', access: { create: noField, update: noField }, admin: { readOnly: true, description: 'Counts only: counted minus recorded, in ngwee. Negative is a shortage.' } },
