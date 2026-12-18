@@ -176,6 +176,7 @@ export interface Config {
     'screening-hits': ScreeningHit;
     'compliance-log': ComplianceLog;
     'account-restrictions': AccountRestriction;
+    'kyc-reviews': KycReview;
     'teller-drawers': TellerDrawer;
     'teller-transactions': TellerTransaction;
     atms: Atm;
@@ -230,6 +231,7 @@ export interface Config {
     'screening-hits': ScreeningHitsSelect<false> | ScreeningHitsSelect<true>;
     'compliance-log': ComplianceLogSelect<false> | ComplianceLogSelect<true>;
     'account-restrictions': AccountRestrictionsSelect<false> | AccountRestrictionsSelect<true>;
+    'kyc-reviews': KycReviewsSelect<false> | KycReviewsSelect<true>;
     'teller-drawers': TellerDrawersSelect<false> | TellerDrawersSelect<true>;
     'teller-transactions': TellerTransactionsSelect<false> | TellerTransactionsSelect<true>;
     atms: AtmsSelect<false> | AtmsSelect<true>;
@@ -423,6 +425,14 @@ export interface User {
    * Verification level: sets the customer's per-payment and daily outflow limits. Changed by compliance on the staff queue.
    */
   kycLevel?: ('basic' | 'standard' | 'enhanced') | null;
+  /**
+   * From onboarding; changed only by a periodic KYC review.
+   */
+  riskRating?: ('low' | 'medium' | 'high') | null;
+  /**
+   * Next periodic KYC review (high risk yearly, medium every 2 years, low every 3 years).
+   */
+  kycReviewDue?: string | null;
   kycReviewedBy?: (number | null) | Admin;
   kycReviewedAt?: string | null;
   name: string;
@@ -601,6 +611,22 @@ export interface Application {
    * Required from politically exposed persons.
    */
   sourceOfWealth?: string | null;
+  /**
+   * Business applications: everyone who owns 25% or more, or controls the business. Each is screened against the sanctions list at approval.
+   */
+  beneficialOwners?:
+    | {
+        fullName?: string | null;
+        nationality?: string | null;
+        idType?: ('NRC' | 'SA ID' | 'Passport') | null;
+        idNumber?: string | null;
+        birthDate?: string | null;
+        ownershipPercent?: number | null;
+        control?: ('shareholder' | 'director' | 'other-control') | null;
+        politicallyExposed?: boolean | null;
+        id?: string | null;
+      }[]
+    | null;
   riskScore?: number | null;
   /**
    * Worked out when the application is submitted.
@@ -1561,6 +1587,48 @@ export interface AccountRestriction {
   createdAt: string;
 }
 /**
+ * Periodic customer due diligence reviews. See /staff/reports/kyc-reviews for customers due.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "kyc-reviews".
+ */
+export interface KycReview {
+  id: number;
+  customer: number | User;
+  outcome: 'no-change' | 'rating-changed' | 'restricted' | 'exit';
+  /**
+   * Leave as is to keep the current rating.
+   */
+  newRating?: ('low' | 'medium' | 'high') | null;
+  /**
+   * What was checked: identity still valid, address, activity against the profile, screening, source of funds.
+   */
+  notes: string;
+  previousRating?: string | null;
+  nextDue?: string | null;
+  reviewedBy?: (number | null) | Admin;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
  * Teller cash drawers. Managed from the teller page (/staff/teller).
  *
  * This interface was referenced by `Config`'s JSON-Schema
@@ -1910,6 +1978,17 @@ export interface ApplicationDocument {
   owner: number | User;
   application: number | Application;
   kind: 'identity' | 'address' | 'supporting' | 'selfie' | 'business-registration' | 'ownership';
+  /**
+   * Staff: does the document check out (legible, matches the applicant, not altered)?
+   */
+  verificationStatus?: ('pending' | 'accepted' | 'rejected') | null;
+  /**
+   * The date on the document. Required to accept a proof of address, which must be 3 months old or newer at approval.
+   */
+  documentDate?: string | null;
+  verificationNote?: string | null;
+  verifiedBy?: (number | null) | Admin;
+  verifiedAt?: string | null;
   createdBy?:
     | ({
         relationTo: 'users';
@@ -3026,6 +3105,10 @@ export interface PayloadLockedDocument {
         value: number | AccountRestriction;
       } | null)
     | ({
+        relationTo: 'kyc-reviews';
+        value: number | KycReview;
+      } | null)
+    | ({
         relationTo: 'teller-drawers';
         value: number | TellerDrawer;
       } | null)
@@ -3659,6 +3742,23 @@ export interface AccountRestrictionsSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "kyc-reviews_select".
+ */
+export interface KycReviewsSelect<T extends boolean = true> {
+  customer?: T;
+  outcome?: T;
+  newRating?: T;
+  notes?: T;
+  previousRating?: T;
+  nextDue?: T;
+  reviewedBy?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "teller-drawers_select".
  */
 export interface TellerDrawersSelect<T extends boolean = true> {
@@ -3830,6 +3930,8 @@ export interface AtmCashEventsSelect<T extends boolean = true> {
 export interface UsersSelect<T extends boolean = true> {
   jurisdiction?: T;
   kycLevel?: T;
+  riskRating?: T;
+  kycReviewDue?: T;
   kycReviewedBy?: T;
   kycReviewedAt?: T;
   name?: T;
@@ -3895,6 +3997,19 @@ export interface ApplicationsSelect<T extends boolean = true> {
   idType?: T;
   jurisdiction?: T;
   sourceOfWealth?: T;
+  beneficialOwners?:
+    | T
+    | {
+        fullName?: T;
+        nationality?: T;
+        idType?: T;
+        idNumber?: T;
+        birthDate?: T;
+        ownershipPercent?: T;
+        control?: T;
+        politicallyExposed?: T;
+        id?: T;
+      };
   riskScore?: T;
   riskRating?: T;
   riskFactors?: T;
@@ -3920,6 +4035,11 @@ export interface ApplicationDocumentsSelect<T extends boolean = true> {
   owner?: T;
   application?: T;
   kind?: T;
+  verificationStatus?: T;
+  documentDate?: T;
+  verificationNote?: T;
+  verifiedBy?: T;
+  verifiedAt?: T;
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;
@@ -4570,6 +4690,7 @@ export interface CollectionQueryWidget {
       | 'screening-hits'
       | 'compliance-log'
       | 'account-restrictions'
+      | 'kyc-reviews'
       | 'teller-drawers'
       | 'teller-transactions'
       | 'atms'
@@ -4636,6 +4757,7 @@ export interface ActivityWidget {
           | 'screening-hits'
           | 'compliance-log'
           | 'account-restrictions'
+          | 'kyc-reviews'
           | 'teller-drawers'
           | 'teller-transactions'
           | 'atms'

@@ -42,3 +42,31 @@ test('documents and risk rating: business documents; PEP always high; points oth
   assert.equal(many.score, 6); assert.equal(many.rating, 'high'); assert.equal(many.factors.length, 4)
   assert.equal(kyc.riskProfile({ jurisdiction: 'ZA', nationality: 'South African' }).score, 0)
 })
+
+test('beneficial owners, review dates and proof of address age', () => {
+  const ok = { fullName: 'Grace Phiri', nationality: 'Zambian', idType: 'NRC', idNumber: '654321/87/2', ownershipPercent: 40, control: 'shareholder' }
+  assert.deepEqual(kyc.ownersProblems([ok], true), {})
+  assert.ok(kyc.ownersProblems([], true).beneficialOwners)
+  assert.ok(kyc.ownersProblems(undefined, true).beneficialOwners)
+  assert.deepEqual(kyc.ownersProblems(undefined, false), {})
+  assert.match(kyc.ownersProblems([ok, { ...ok, ownershipPercent: 61 }], true).beneficialOwners, /more than 100/)
+  assert.ok(kyc.ownersProblems([{ ...ok, idNumber: '1' }], true)['beneficialOwners.0.idNumber'])
+  assert.ok(kyc.ownersProblems([{ ...ok, ownershipPercent: 120 }], false)['beneficialOwners.0.ownershipPercent'])
+  assert.ok(kyc.ownersProblems([{ ...ok, control: 'boss' }], false)['beneficialOwners.0.control'])
+  assert.ok(kyc.ownersProblems(Array(11).fill(ok), false).beneficialOwners)
+  assert.equal(kyc.riskProfile({ jurisdiction: 'ZM', nationality: 'Zambian', accountType: 'Business', beneficialOwners: [{ ...ok, politicallyExposed: true }] }).rating, 'high')
+  // Review dates: 12 / 24 / 36 months by rating; end of month clamps.
+  assert.equal(kyc.nextReviewDue('high', new Date('2026-12-18T10:00:00Z'), {}), '2027-12-18')
+  assert.equal(kyc.nextReviewDue('medium', new Date('2026-12-18T10:00:00Z'), {}), '2028-12-18')
+  assert.equal(kyc.nextReviewDue(undefined, new Date('2026-12-18T10:00:00Z'), {}), '2029-12-18')
+  assert.equal(kyc.nextReviewDue('high', new Date('2027-02-28T10:00:00Z'), {}), '2028-02-28')
+  assert.equal(kyc.nextReviewDue('high', new Date('2028-02-29T10:00:00Z'), {}), '2029-02-28')
+  assert.equal(kyc.nextReviewDue('high', new Date('2026-12-18T10:00:00Z'), { KYC_REVIEW_MONTHS_HIGH: '6' }), '2027-06-18')
+  // Proof of address: within 92 days (configurable), not in the future, date required.
+  const on = new Date('2026-12-18T10:00:00Z')
+  assert.equal(kyc.addressProofProblem('2026-09-17', on, {}), null)
+  assert.match(kyc.addressProofProblem('2026-09-16', on, {}), /older than 92 days/)
+  assert.match(kyc.addressProofProblem('2026-12-19', on, {}), /future/)
+  assert.match(kyc.addressProofProblem(null, on, {}), /Record the date/)
+  assert.equal(kyc.addressProofProblem('2026-08-01', on, { PROOF_OF_ADDRESS_DAYS: '180' }), null)
+})

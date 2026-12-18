@@ -3138,19 +3138,52 @@ await check('the general ledger cut-over runs once only', async () => {
     const edd = await payload.update({ collection: 'applications', id: app.id, overrideAccess: false, user: asStaff(c1), data: { eddStatus: 'approved', eddNote: 'Source of wealth verified against payslips and deed; no adverse media; senior manager signed off.', eddBy: ops.id } as never })
     assert.equal(edd.eddStatus, 'approved'); assert.equal(String(typeof edd.eddBy === 'object' ? edd.eddBy?.id : edd.eddBy), String(c1.id), 'the sign-off records who did it, not what was sent')
     await refusedWith(payload.update({ collection: 'applications', id: app.id, overrideAccess: false, user: asStaff(c1), data: { eddStatus: 'declined', eddNote: 'Changing my mind after the fact here.' } as never }), /recorded once/)
+    // Documents must be checked by staff, and the proof of address must be current.
+    const docsOf = async (applicationId: number | string) => (await payload.find({ collection: 'application-documents', overrideAccess: true, depth: 0, where: { application: { equals: applicationId } } })).docs
+    const verify = (id: number | string, data: Record<string, unknown>, by = ops) => payload.update({ collection: 'application-documents', id, overrideAccess: false, user: asStaff(by), data: data as never })
+    await refusedWith(payload.update({ collection: 'applications', id: app.id, overrideAccess: false, user: asStaff(ops), data: { status: 'approved' } as never }), /check and accept identity document, proof of address/)
+    const zaDocs = await docsOf(app.id)
+    await denied(payload.update({ collection: 'application-documents', id: zaDocs[0].id, overrideAccess: false, user: { ...applicant, collection: 'users' } as never, data: { verificationStatus: 'accepted' } as never }))
+    const old = new Date(Date.now() - 200 * 86_400_000).toISOString().slice(0, 10), recent = new Date(Date.now() - 10 * 86_400_000).toISOString().slice(0, 10)
+    for (const d of zaDocs) {
+      if (d.kind === 'address') await refusedWith(verify(d.id, { verificationStatus: 'accepted' }), /date on the proof of address/)
+      const doneDoc = await verify(d.id, { verificationStatus: 'accepted', documentDate: d.kind === 'address' ? old : undefined, kind: 'supporting', owner: ops.id })
+      assert.equal(doneDoc.kind, d.kind, 'the document kind cannot change'); assert.equal(String(typeof doneDoc.verifiedBy === 'object' ? doneDoc.verifiedBy?.id : doneDoc.verifiedBy), String(ops.id))
+    }
+    await refusedWith(payload.update({ collection: 'applications', id: app.id, overrideAccess: false, user: asStaff(ops), data: { status: 'approved' } as never }), /older than 92 days/)
+    await verify(zaDocs.find(d => d.kind === 'address')!.id, { verificationStatus: 'accepted', documentDate: recent })
     const approved = await payload.update({ collection: 'applications', id: app.id, overrideAccess: false, user: asStaff(ops), data: { status: 'approved' } as never })
     assert.equal(approved.status, 'approved')
+    const customer = await payload.findByID({ collection: 'users', id: applicant.id, overrideAccess: true, depth: 0 })
+    assert.equal(customer.riskRating, 'high'); assert.equal(String(customer.kycReviewDue).slice(0, 4), String(new Date().getUTCFullYear() + 1), 'high risk: first review in a year')
+    // Periodic review: compliance only, notes required, rating change sets the next due date; reviews never change.
+    await denied(payload.create({ collection: 'kyc-reviews', overrideAccess: false, user: asStaff(ops), data: { customer: applicant.id, outcome: 'no-change', notes: 'All documents still valid and activity matches the profile.' } as never }))
+    await refusedWith(payload.create({ collection: 'kyc-reviews', overrideAccess: false, user: asStaff(c1), data: { customer: applicant.id, outcome: 'no-change', notes: 'fine' } as never }), /at least 20/)
+    await refusedWith(payload.create({ collection: 'kyc-reviews', overrideAccess: false, user: asStaff(c1), data: { customer: applicant.id, outcome: 'rating-changed', newRating: 'high', notes: 'Activity reviewed against the declared profile.' } as never }), /new risk rating/)
+    const review = await payload.create({ collection: 'kyc-reviews', overrideAccess: false, user: asStaff(c1), data: { customer: applicant.id, outcome: 'rating-changed', newRating: 'medium', notes: 'No longer in public office for over 12 months; activity matches the salary declared.', reviewedBy: ops.id } as never })
+    assert.equal(review.previousRating, 'high'); assert.equal(String(typeof review.reviewedBy === 'object' ? review.reviewedBy?.id : review.reviewedBy), String(c1.id))
+    const reviewed = await payload.findByID({ collection: 'users', id: applicant.id, overrideAccess: true, depth: 0 })
+    assert.equal(reviewed.riskRating, 'medium'); assert.equal(String(reviewed.kycReviewDue).slice(0, 4), String(new Date().getUTCFullYear() + 2), 'medium risk: next review in two years')
+    await denied(payload.update({ collection: 'kyc-reviews', id: review.id, overrideAccess: false, user: asStaff(c1), data: { notes: 'Rewritten after the fact to hide something.' } as never }))
+    await denied(payload.delete({ collection: 'kyc-reviews', id: review.id, overrideAccess: false, user: asStaff(c1) }))
 
     // A business application needs the company documents; a sanctions match stops approval.
     const biz = await mkUser('kyc-biz')
     await payload.update({ collection: 'users', id: biz.id, overrideAccess: true, data: { name: 'Mwila Banda Chisenga', emailVerifiedAt: new Date().toISOString(), phoneVerifiedAt: new Date().toISOString(), verifiedPhone: '+260971234500' } as never })
-    const zm = { accountType: 'Business', fullName: 'Mwila Banda Chisenga', phone: '+260971234500', birthDate: '1985-05-05', nationality: 'Zambian', idType: 'NRC', idNumber: '123456/78/1', address: 'Plot 1, Cairo Road', city: 'Lusaka', province: 'Lusaka', employment: 'Self-employed', sourceOfFunds: 'Business income', monthlyIncome: 20_000, politicallyExposed: false, termsAccepted: true, privacyAccepted: true }
+    const owners = [{ fullName: 'Mwila Banda Chisenga', nationality: 'Zambian', idType: 'NRC', idNumber: '123456/78/1', ownershipPercent: 60, control: 'shareholder', politicallyExposed: false }, { fullName: 'Grace Phiri Zulu', nationality: 'Zambian', idType: 'NRC', idNumber: '654321/87/2', ownershipPercent: 40, control: 'shareholder', politicallyExposed: false }]
+    const zm = { beneficialOwners: owners, accountType: 'Business', fullName: 'Mwila Banda Chisenga', phone: '+260971234500', birthDate: '1985-05-05', nationality: 'Zambian', idType: 'NRC', idNumber: '123456/78/1', address: 'Plot 1, Cairo Road', city: 'Lusaka', province: 'Lusaka', employment: 'Self-employed', sourceOfFunds: 'Business income', monthlyIncome: 20_000, politicallyExposed: false, termsAccepted: true, privacyAccepted: true }
+    await refusedWith(apply(biz, { ...zm, beneficialOwners: [owners[0], { ...owners[1], ownershipPercent: 60 }] }), /more than 100%/)
+    await refusedWith(apply(biz, { ...zm, beneficialOwners: [{ ...owners[1], idNumber: '1234' }] }), /123456\/78\/9/)
     const bapp = await apply(biz, zm)
     for (const kind of ['identity', 'address', 'selfie']) await upload(biz, bapp.id, kind)
     await refusedWith(save(biz, bapp.id, {}, true), /company registration certificate, shareholding/)
     for (const kind of ['business-registration', 'ownership']) await upload(biz, bapp.id, kind)
     const bsub = await save(biz, bapp.id, {}, true)
     assert.equal(bsub.riskRating, 'low'); assert.equal(bsub.eddStatus, 'not-required')
+    // A listed beneficial owner stops approval even when the applicant is clean.
+    for (const d of await docsOf(bapp.id)) await verify(d.id, { verificationStatus: 'accepted', documentDate: d.kind === 'address' ? recent : undefined })
+    await payload.create({ collection: 'sanctions-entries', overrideAccess: true, data: { name: 'Zulu Grace Phiri', listSource: `Test list B ${run}` } as never })
+    await refusedWith(payload.update({ collection: 'applications', id: bapp.id, overrideAccess: false, user: asStaff(ops), data: { status: 'approved' } as never }), /beneficial owner Grace Phiri Zulu matches/)
     await payload.create({ collection: 'sanctions-entries', overrideAccess: true, data: { name: 'Chisenga Mwila Banda', listSource: `Test list ${run}` } as never })
     await refusedWith(payload.update({ collection: 'applications', id: bapp.id, overrideAccess: false, user: asStaff(ops), data: { status: 'approved' } as never }), /sanctions list/)
     assert.equal((await payload.findByID({ collection: 'users', id: biz.id, overrideAccess: true, depth: 0 })).jurisdiction, 'ZM')

@@ -132,6 +132,20 @@ export function namesMatch(customerName: string, listedName: string) {
 }
 
 /** Screen one customer against every active list entry; opens a hit for each new match. Returns the number opened. */
+/** Active sanctions entries that match a name (for people who are not customers, such as beneficial owners). */
+export async function sanctionsMatches(payload: Payload, req: Partial<PayloadRequest> | undefined, name: string) {
+  const found: { entryId: number | string; listed: string }[] = []
+  for (let page = 1; ; page++) {
+    const res = await payload.find({ collection: 'sanctions-entries', req: req as PayloadRequest, depth: 0, limit: 200, page, sort: 'id', overrideAccess: true, where: { active: { equals: true } } })
+    for (const entry of res.docs) {
+      const matched = [entry.name, ...String(entry.aliases ?? '').split('\n')].map(s => s.trim()).filter(Boolean).find(n => namesMatch(name, n))
+      if (matched) found.push({ entryId: entry.id, listed: matched })
+    }
+    if (!res.hasNextPage) break
+  }
+  return found
+}
+
 export async function screenCustomer(payload: Payload, req: Partial<PayloadRequest> | undefined, userId: number | string) {
   const user = await payload.findByID({ collection: 'users', id: userId, req: req as PayloadRequest, depth: 0, overrideAccess: true })
   let opened = 0

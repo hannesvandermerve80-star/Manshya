@@ -1,18 +1,18 @@
-import { idNumberProblem, KYC_RULES } from './kyc'
+import { idNumberProblem, KYC_RULES, ownersProblems, type BeneficialOwner } from './kyc'
 import { isJurisdiction, type Jurisdiction } from './currency'
 export const accountOptions = ['Everyday', 'Savings', 'Business'] as const
 export const provinces = KYC_RULES.ZM.provinces
 export const provincesFor = (j: unknown) => KYC_RULES[isJurisdiction(j) ? j : 'ZM'].provinces
-export const applicationFields = ['jurisdiction', 'sourceOfWealth', 'accountType', 'fullName', 'phone', 'birthDate', 'nationality', 'idType', 'idNumber', 'address', 'city', 'province', 'employment', 'sourceOfFunds', 'monthlyIncome', 'politicallyExposed', 'termsAccepted', 'privacyAccepted'] as const
+export const applicationFields = ['jurisdiction', 'sourceOfWealth', 'beneficialOwners', 'accountType', 'fullName', 'phone', 'birthDate', 'nationality', 'idType', 'idNumber', 'address', 'city', 'province', 'employment', 'sourceOfFunds', 'monthlyIncome', 'politicallyExposed', 'termsAccepted', 'privacyAccepted'] as const
 export type ApplicationValues = {
-  jurisdiction: Jurisdiction; sourceOfWealth: string;
+  jurisdiction: Jurisdiction; sourceOfWealth: string; beneficialOwners: BeneficialOwner[];
   accountType: string; fullName: string; phone: string; birthDate: string; nationality: string;
   idType: string; idNumber: string; address: string; city: string; province: string;
   employment: string; sourceOfFunds: string; monthlyIncome: number; politicallyExposed: boolean;
   termsAccepted: boolean; privacyAccepted: boolean;
 }
 export const emptyApplication: ApplicationValues = {
-  jurisdiction: 'ZM', sourceOfWealth: '',
+  jurisdiction: 'ZM', sourceOfWealth: '', beneficialOwners: [],
   accountType: 'Everyday', fullName: '', phone: '', birthDate: '', nationality: 'Zambian',
   idType: 'NRC', idNumber: '', address: '', city: '', province: 'Lusaka',
   employment: 'Employed', sourceOfFunds: 'Salary', monthlyIncome: 0, politicallyExposed: false,
@@ -46,6 +46,8 @@ export function validateApplication(input: Partial<ApplicationValues>, complete 
   else if (data.idNumber && data.idType) { const problem = idNumberProblem(data.idType, data.idNumber.trim(), data.birthDate); if (problem) errors.idNumber = problem }
   // Enhanced due diligence: a politically exposed person explains where their wealth comes from.
   if (data.sourceOfWealth !== undefined && (typeof data.sourceOfWealth !== 'string' || data.sourceOfWealth.length > 500)) errors.sourceOfWealth = 'Use no more than 500 characters.'
+  // Business applications: everyone owning 25% or more, or controlling the business, identified.
+  if (data.accountType === 'Business' || (data.beneficialOwners !== undefined && (data.beneficialOwners as unknown[] | null)?.length)) Object.assign(errors, ownersProblems(data.beneficialOwners, complete && data.accountType === 'Business'))
   if (complete && data.politicallyExposed === true && String(data.sourceOfWealth ?? '').trim().length < 10) errors.sourceOfWealth = 'Tell us where your wealth comes from (at least 10 characters).'
   if (data.employment && !['Employed', 'Self-employed', 'Student', 'Retired', 'Other'].includes(data.employment)) errors.employment = 'Choose an employment status.'
   if (data.sourceOfFunds && !['Salary', 'Business income', 'Savings', 'Pension', 'Family support', 'Other'].includes(data.sourceOfFunds)) errors.sourceOfFunds = 'Choose a source of funds.'

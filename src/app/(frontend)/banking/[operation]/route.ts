@@ -262,6 +262,12 @@ export async function POST(request: Request, context: Context) {
       const body = await readJsonObject(request)
       const data: Record<string, unknown> = {}
       for (const field of applicationFields) if (body[field] !== undefined) data[field] = typeof body[field] === 'string' ? body[field].trim() : body[field]
+      // Beneficial owners: only the declared fields of each owner are kept.
+      if (data.beneficialOwners !== undefined) data.beneficialOwners = Array.isArray(data.beneficialOwners) ? data.beneficialOwners.slice(0, 11).map(o => {
+        const x = (o ?? {}) as Record<string, unknown>
+        const str = (k: string) => (typeof x[k] === 'string' ? (x[k] as string).trim() : undefined)
+        return { fullName: str('fullName'), nationality: str('nationality'), idType: str('idType'), idNumber: str('idNumber'), birthDate: str('birthDate'), ownershipPercent: typeof x.ownershipPercent === 'number' ? x.ownershipPercent : undefined, control: str('control'), politicallyExposed: x.politicallyExposed === true }
+      }) : 'invalid'
       const errors = validateApplication(data as Partial<ApplicationValues>, operation === 'submit')
       if (Object.keys(errors).length) return json({ error: 'Check the highlighted fields.', errors }, 400)
       if (application?.status && !['draft', 'needs-information'].includes(application.status)) return json({ error: 'Your application has already been submitted.' }, 409)
