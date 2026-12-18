@@ -1,6 +1,7 @@
 import { APIError, type CollectionConfig } from 'payload'
 import { hasRole, hasRoleField, noField } from './banking-access'
 import { atmHash, cassetteOf, NOTE_KEYS, notesValue } from '../lib/atm'
+import { levelOf } from '../lib/atm-monitoring'
 
 /**
  * A Manshya ATM terminal. The customer screen runs at /atm on the terminal. Staff register the terminal here, load its
@@ -53,7 +54,7 @@ export const ATMs: CollectionConfig = {
     { name: 'newTerminalKey', label: 'Terminal key (set or replace)', type: 'text', virtual: true, access: { create: hasRoleField('operations'), update: hasRoleField('operations') }, admin: { readOnly: false,  description: 'Required when creating a terminal. Write only. Paste a new random key (at least 32 characters) to connect or re-key this terminal. It is hashed and then discarded, so keep a copy for the terminal.' } },
     { name: 'keyHash', type: 'text', index: true, access: { read: noField, create: noField, update: noField }, admin: { hidden: true } },
     { name: 'cashTotal', type: 'text', virtual: true, admin: { readOnly: true, position: 'sidebar', description: 'Value of the notes loaded.' }, hooks: { afterRead: [({ siblingData }) => { return `K${notesValue(cassetteOf(siblingData?.cash)).toLocaleString('en-GB')}` }] } },
-    { name: 'cashLevel', type: 'text', virtual: true, admin: { readOnly: true, position: 'sidebar', description: 'Low means under K2,000 or fewer than 20 notes of any denomination loaded. Reload the machine.' }, hooks: { afterRead: [({ siblingData }) => { const c = cassetteOf(siblingData?.cash), loaded = Object.values(c).filter(n => n > 0), total = notesValue(c); return total === 0 ? 'Empty' : total < 2000 || Math.min(...loaded) < 20 ? 'Low' : 'OK' }] } },
+    { name: 'cashLevel', type: 'text', virtual: true, admin: { readOnly: true, position: 'sidebar', description: 'Low means under K2,000 or fewer than 20 notes of any denomination loaded. Reload the machine.' }, hooks: { afterRead: [({ siblingData }) => { return levelOf(cassetteOf(siblingData?.cash)) }] } },
     { name: 'connection', type: 'text', virtual: true, admin: { readOnly: true, position: 'sidebar' }, hooks: { afterRead: [({ siblingData }) => { const t = siblingData?.lastHeartbeatAt ? Date.now() - new Date(siblingData.lastHeartbeatAt).getTime() : Infinity; return t < 3 * 60_000 ? 'Connected' : t === Infinity ? 'Never connected' : 'No signal for ' + Math.round(t / 60_000) + ' min' }] } },
     { name: 'failedCodeAttempts', type: 'number', defaultValue: 0, admin: { readOnly: true, position: 'sidebar' } },
     { name: 'codeLockedUntil', type: 'date', admin: { readOnly: true, position: 'sidebar' } },
