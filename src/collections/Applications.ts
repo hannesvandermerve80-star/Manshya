@@ -6,6 +6,9 @@ import { generateAccountNumber } from '../lib/ledger'
 import { notifyEmail } from '../lib/notify'
 import { addNotification } from '../lib/alerts'
 import { otpRequired } from '@/lib/otp'
+import { documentLabels, requiredDocuments, riskProfile } from '../lib/kyc'
+import { JURISDICTION_INFO, jurisdictionOf } from '../lib/currency'
+import { screenCustomer } from '../lib/compliance'
 
 export const Applications: CollectionConfig = {
   slug: 'applications',
@@ -20,14 +23,19 @@ export const Applications: CollectionConfig = {
       const existing = await req.payload.find({ collection: 'accounts', where: { application: { equals: doc.id } }, limit: 1, depth: 0, overrideAccess: true, req })
       let account = existing.docs[0]
       if (!account && doc.status !== 'draft' && doc.status !== 'needs-information' && doc.status !== 'declined') {
+        // The applicant's country is fixed from submission: it decides the rules, limits and the first account's currency.
+        const jurisdiction = jurisdictionOf(doc.jurisdiction)
+        await req.payload.update({ collection: 'users', id: owner, req, depth: 0, overrideAccess: true, data: { jurisdiction } })
         account = await req.payload.create({
           collection: 'accounts', overrideAccess: true, req, depth: 0,
-          data: { accountNumber: await generateAccountNumber(req.payload, req), owner, application: doc.id, type: doc.accountType ?? 'Everyday', status: 'pending-approval' },
+          data: { accountNumber: await generateAccountNumber(req.payload, req), owner, application: doc.id, type: doc.accountType ?? 'Everyday', status: 'pending-approval', currency: JURISDICTION_INFO[jurisdiction].homeCurrency },
         })
       }
       if (!account || previousDoc?.status === doc.status) return doc
       const next = doc.status === 'approved' && account.status === 'pending-approval' ? 'approved' : doc.status === 'declined' && account.status === 'pending-approval' ? 'declined' : null
       if (next) {
+        // The customer's country (rules, limits, currencies) is the one they applied under.
+        if (next === 'approved') await req.payload.update({ collection: 'users', id: owner, req, depth: 0, overrideAccess: true, data: { jurisdiction: jurisdictionOf(doc.jurisdiction) } })
         await req.payload.update({ collection: 'accounts', id: account.id, data: { status: next }, overrideAccess: true, req, depth: 0, context: { ledger: true } })
         await addNotification(req.payload, req, owner, next === 'approved' ? 'Account approved' : 'Application update', next === 'approved' ? `Your account ${account.accountNumber} is approved. Make your first deposit to activate it.` : 'We could not approve your application. Call +260 955 548 500 for details.', 'account')
         const user = await req.payload.findByID({ collection: 'users', id: owner, depth: 0, overrideAccess: true, req })
@@ -55,6 +63,26 @@ export const Applications: CollectionConfig = {
         if (otpRequired() && (!owner.emailVerifiedAt || !owner.phoneVerifiedAt)) throw new APIError('Do not approve: the applicant has not verified both their email and phone number.', 400)
         const selfies = await req.payload.count({ collection: 'application-documents', where: { and: [{ application: { equals: originalDoc.id } }, { kind: { equals: 'selfie' } }] }, overrideAccess: true, req })
         if (!selfies.totalDocs) throw new APIError('Do not approve: no selfie has been uploaded.', 400)
+        // Sanctions: screen the applicant again now; any open or confirmed match stops the approval.
+        await screenCustomer(req.payload, req, ownerId)
+        const hits = await req.payload.count({ collection: 'screening-hits', req, overrideAccess: true, where: { and: [{ user: { equals: ownerId } }, { status: { in: ['open', 'confirmed'] } }] } })
+        if (hits.totalDocs) throw new APIError('Do not approve: the applicant matches the sanctions list. Compliance must clear the match first.', 409)
+        // High risk (a politically exposed person, or several risk factors) needs enhanced due diligence signed off by
+        // compliance, and the approver must be a different person from the compliance officer who signed it off.
+        if (originalDoc.riskRating === 'high') {
+          if (originalDoc.eddStatus !== 'approved') throw new APIError('Do not approve: this is a high-risk applicant. Compliance must complete enhanced due diligence first.', 409)
+          if (String(typeof originalDoc.eddBy === 'object' ? originalDoc.eddBy?.id : originalDoc.eddBy) === String(req.user.id)) throw new APIError('A different staff member must approve the application from the one who completed enhanced due diligence.', 403)
+        }
+      }
+      // Risk and sign-off fields are written only by these hooks, never from submitted data.
+      for (const k of ['eddBy', 'eddAt', 'riskScore', 'riskRating', 'riskFactors'] as const) if (k in data) data[k] = originalDoc?.[k] ?? null
+      // Enhanced due diligence is recorded by compliance only, once, on a submitted high-risk application.
+      if (operation === 'update' && data.eddStatus !== undefined && data.eddStatus !== originalDoc?.eddStatus) {
+        if (req.user?.collection !== 'admins' || !['super-admin', 'compliance'].includes(roleOf(req) ?? '')) throw new APIError('Only compliance can record enhanced due diligence.', 403)
+        if (originalDoc?.eddStatus !== 'required' || !['approved', 'declined'].includes(String(data.eddStatus))) throw new APIError('Enhanced due diligence is recorded once, on a high-risk application.', 409)
+        if (String(data.eddNote ?? '').trim().length < 20) throw new APIError('Record what was checked (source of wealth, adverse media, senior management sign-off), at least 20 characters.', 400)
+        data.eddBy = req.user.id
+        data.eddAt = new Date().toISOString()
       }
       const errors = validateApplication(merged as ApplicationValues, submit)
       if (Object.keys(errors).length) throw new APIError(Object.values(errors)[0], 400)
@@ -62,8 +90,9 @@ export const Applications: CollectionConfig = {
         if (!originalDoc || !['draft', 'needs-information'].includes(originalDoc.status)) throw new APIError('This application has already been submitted.', 409)
         const docs = await req.payload.find({ collection: 'application-documents', overrideAccess: false, user: req.user, req, depth: 0, limit: 20, where: { application: { equals: originalDoc.id } } })
         const kinds = docs.docs.map(d => d.kind)
-        if (!kinds.includes('identity') || !kinds.includes('address')) throw new APIError('Upload your identity document and proof of address before submitting.', 400)
-        if (!kinds.includes('selfie')) throw new APIError('Take a selfie before submitting.', 400)
+        const missing = requiredDocuments(String(merged.accountType ?? 'Everyday')).filter(k => !kinds.includes(k as never))
+        if (missing.includes('selfie') && missing.length === 1) throw new APIError('Take a selfie before submitting.', 400)
+        if (missing.length) throw new APIError(`Upload before submitting: ${missing.filter(k => k !== 'selfie').map(k => documentLabels[k].toLowerCase()).join(', ')}${missing.includes('selfie') ? ', and take a selfie' : ''}.`, 400)
         if (!req.user) throw new APIError('Sign in as an applicant.', 403)
         const owner = await req.payload.findByID({ collection: 'users', id: req.user.id, depth: 0, overrideAccess: true, req })
         if (otpRequired() && !owner.emailVerifiedAt) throw new APIError('Confirm your email address with the code we send you before submitting.', 400)
@@ -71,6 +100,12 @@ export const Applications: CollectionConfig = {
         if (otpRequired() && (!owner.phoneVerifiedAt || owner.verifiedPhone !== phone)) throw new APIError('Confirm your phone number with the code we send you before submitting.', 400)
         data.status = 'submitted'
         data.submittedAt = new Date().toISOString()
+        // Customer risk rating, worked out now from what was declared; high risk needs enhanced due diligence.
+        const risk = riskProfile({ jurisdiction: jurisdictionOf(merged.jurisdiction), accountType: merged.accountType, nationality: merged.nationality, politicallyExposed: merged.politicallyExposed === true, sourceOfFunds: merged.sourceOfFunds, employment: merged.employment, monthlyIncome: Number(merged.monthlyIncome ?? 0) })
+        data.riskScore = risk.score
+        data.riskRating = risk.rating
+        data.riskFactors = risk.factors.join('\n') || 'None'
+        data.eddStatus = risk.rating === 'high' ? 'required' : 'not-required'
         data.demoAccountNumber = originalDoc.demoAccountNumber || `MSH-${randomInt(1000000000, 10000000000)}`
       }
       return data
@@ -84,7 +119,16 @@ export const Applications: CollectionConfig = {
     { name: 'submittedAt', type: 'date', access: { create: noField, update: noField }, admin: { readOnly: true } },
     { name: 'accountType', type: 'select', options: ['Everyday', 'Savings', 'Business'], defaultValue: 'Everyday' },
     ...['fullName', 'phone', 'birthDate', 'nationality', 'idNumber', 'address', 'city', 'province', 'employment', 'sourceOfFunds'].map(name => ({ name, type: 'text' as const, maxLength: 250 })),
-    { name: 'idType', type: 'select', options: ['NRC', 'Passport'], defaultValue: 'NRC' },
+    { name: 'idType', type: 'select', options: ['NRC', 'SA ID', 'Passport'], defaultValue: 'NRC' },
+    { name: 'jurisdiction', type: 'select', defaultValue: 'ZM', index: true, options: [{ label: 'Zambia', value: 'ZM' }, { label: 'South Africa', value: 'ZA' }], admin: { description: 'The country whose rules apply: identity documents, phone, provinces, currency, limits and reporting.' } },
+    { name: 'sourceOfWealth', type: 'textarea', maxLength: 500, admin: { description: 'Required from politically exposed persons.' } },
+    { name: 'riskScore', type: 'number', access: { create: noField, update: noField }, admin: { readOnly: true, position: 'sidebar' } },
+    { name: 'riskRating', type: 'select', index: true, options: ['low', 'medium', 'high'], access: { create: noField, update: noField }, admin: { readOnly: true, position: 'sidebar', description: 'Worked out when the application is submitted.' } },
+    { name: 'riskFactors', type: 'textarea', access: { create: noField, update: noField }, admin: { readOnly: true, position: 'sidebar' } },
+    { name: 'eddStatus', label: 'Enhanced due diligence', type: 'select', defaultValue: 'not-required', index: true, options: ['not-required', 'required', 'approved', 'declined'], access: { create: noField, update: staffField }, admin: { position: 'sidebar', description: 'Compliance only. A high-risk application cannot be approved until this is approved.' } },
+    { name: 'eddNote', type: 'textarea', maxLength: 2000, access: { create: noField, update: staffField }, admin: { description: 'Compliance: what was checked (source of wealth, adverse media, senior management sign-off).' } },
+    { name: 'eddBy', type: 'relationship', relationTo: 'admins', access: { create: noField, update: noField }, admin: { readOnly: true, position: 'sidebar' } },
+    { name: 'eddAt', type: 'date', access: { create: noField, update: noField }, admin: { readOnly: true, position: 'sidebar' } },
     { name: 'monthlyIncome', type: 'number', min: 0, max: 1e10 },
     { name: 'politicallyExposed', type: 'checkbox', defaultValue: false },
     { name: 'termsAccepted', type: 'checkbox', defaultValue: false },

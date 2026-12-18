@@ -279,7 +279,7 @@ export async function POST(request: Request, context: Context) {
       const form = await readMultipart(request)
       const file = form.get('file')
       const kind = form.get('kind')
-      if (!['identity', 'address', 'supporting', 'selfie'].includes(String(kind))) return json({ error: 'Choose a document category.' }, 400)
+      if (!['identity', 'address', 'supporting', 'selfie', 'business-registration', 'ownership'].includes(String(kind))) return json({ error: 'Choose a document category.' }, 400)
       if (kind === 'selfie') {
         const taken = await payload.count({ collection: 'application-documents', overrideAccess: true, where: { and: [{ application: { equals: application.id } }, { kind: { equals: 'selfie' } }] } })
         if (taken.totalDocs >= 3) return json({ error: 'You can upload up to 3 selfies. Staff will use the latest one.' }, 409)

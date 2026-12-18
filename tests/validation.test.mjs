@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { emptyApplication, validateApplication } from '../src/lib/application-validation.ts'
-import { validateSupport } from '../src/lib/support-validation.ts'
+import './helpers/ts-resolve.mjs'
+const { emptyApplication, validateApplication } = await import('../src/lib/application-validation.ts')
+const { validateSupport } = await import('../src/lib/support-validation.ts')
 
 const valid = {
   ...emptyApplication,

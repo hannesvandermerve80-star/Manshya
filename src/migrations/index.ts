@@ -33,6 +33,7 @@ import * as migration_20261213_140749_business_directors from './20261213_140749
 import * as migration_20261214_130106_card_physical_order from './20261214_130106_card_physical_order';
 import * as migration_20261217_143654_multi_currency from './20261217_143654_multi_currency';
 import * as migration_20261217_151138_account_restrictions from './20261217_151138_account_restrictions';
+import * as migration_20261218_064215_kyc_onboarding from './20261218_064215_kyc_onboarding';
 
 export const migrations = [
   {
@@ -208,6 +209,11 @@ export const migrations = [
   {
     up: migration_20261217_151138_account_restrictions.up,
     down: migration_20261217_151138_account_restrictions.down,
-    name: '20261217_151138_account_restrictions'
+    name: '20261217_151138_account_restrictions',
+  },
+  {
+    up: migration_20261218_064215_kyc_onboarding.up,
+    down: migration_20261218_064215_kyc_onboarding.down,
+    name: '20261218_064215_kyc_onboarding'
   },
 ];
