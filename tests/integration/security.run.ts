@@ -1,4 +1,5 @@
 // Run: BANKING_LIVE=true DATABASE_URL=file:/tmp/sec.db PAYLOAD_SECRET=... npx payload run tests/integration/security.run.ts
+import { cassettesOf, notesIn } from '../../src/lib/atm'
 import { getPayload } from 'payload'
 import config from '../../src/payload.config'
 import assert from 'node:assert/strict'
@@ -53,12 +54,20 @@ const staffOf = (u: unknown) => ({ id: (u as { id: number }).id, role: (u as { r
 const decideAs = (collection: 'withdrawal-requests' | 'bill-payments', id: unknown, u: unknown, data: Record<string, unknown>) =>
   decisions.decideRequest(payload, staffOf(u), { collection, id: id as number, decision: data.status === 'approved' ? 'approve' : data.status === 'paid' ? 'pay' : 'reject', note: data.staffNote as string | undefined })
 // ATM cash moves only through approved cash events: recorded by one operations user, approved by another.
-const mkAtm = (id: string) => payload.create({ collection: 'atms', overrideAccess: true, data: { terminalId: id, displayName: 'Test ATM', status: 'maintenance', location: { address: 'Test road', city: 'Lusaka' }, newTerminalKey: `k${id}`.padEnd(40, 'x') } as never })
-const cashEvent = async (atm: number | string, kind: 'load' | 'unload' | 'count', notes: { notes10?: number; notes20?: number; notes50?: number; notes100?: number; notes200?: number }) => {
-  const ev = await payload.create({ collection: 'atm-cash-events', ...asOps1(), data: { atm, kind, notes, reason: 'Test CIT slip 0001' } as never })
+// Test terminals have one kwacha cassette per banknote, at positions K10 … K200 (capacity 10,000).
+const KWACHA_CASSETTES = [10, 20, 50, 100, 200].map(d => ({ position: `K${d}`, currency: 'ZMW', denomination: d, capacity: 10_000, status: 'in-service' }))
+const mkAtm = (id: string) => payload.create({ collection: 'atms', overrideAccess: true, data: { terminalId: id, displayName: 'Test ATM', status: 'maintenance', location: { address: 'Test road', city: 'Lusaka' }, newTerminalKey: `k${id}`.padEnd(40, 'x'), cassettes: KWACHA_CASSETTES } as never })
+type KwachaNotes = { notes10?: number; notes20?: number; notes50?: number; notes100?: number; notes200?: number }
+/** Cash event lines for kwacha notes by denomination; a count lists every cassette (missing ones are 0). */
+const linesFor = (kind: string, notes: KwachaNotes) => [10, 20, 50, 100, 200].map(d => ({ position: `K${d}`, notes: (notes as Record<string, number>)[`notes${d}`] ?? 0 })).filter(l => kind === 'count' || l.notes > 0)
+const cashEvent = async (atm: number | string, kind: 'load' | 'unload' | 'count', notes: KwachaNotes) => {
+  const ev = await payload.create({ collection: 'atm-cash-events', ...asOps1(), data: { atm, kind, lines: linesFor(kind, notes), reason: 'Test CIT slip 0001' } as never })
   return payload.update({ collection: 'atm-cash-events', id: ev.id, ...asOps2(), data: { status: 'approved' } as never })
 }
-const cassetteOf = async (id: number | string) => { const c = (await payload.findByID({ collection: 'atms', id, overrideAccess: true })).cash ?? {}; return { 20: c.notes20 ?? 0, 50: c.notes50 ?? 0, 100: c.notes100 ?? 0 } } // K20-K100 only: these checks load no K10 or K200 notes
+const kwachaIn = async (id: number | string) => notesIn(cassettesOf(await payload.findByID({ collection: 'atms', id, overrideAccess: true })), 'ZMW')
+const cassetteOf = async (id: number | string) => { const c = await kwachaIn(id); return { 20: c[20] ?? 0, 50: c[50] ?? 0, 100: c[100] ?? 0 } } // K20-K100 only: these checks load no K10 or K200 notes
+/** The terminal's cassette rows as a form would send them, with some notes changed. */
+const rowsWithNotes = async (id: number | string, notes: Record<number, number>) => ((await payload.findByID({ collection: 'atms', id, overrideAccess: true })).cassettes ?? []).map(c => ({ ...c, notes: notes[c.denomination] ?? c.notes }))
 const cashAtm = await mkAtm(`C${run}`)
 await cashEvent(cashAtm.id, 'load', { notes20: 100, notes50: 100, notes100: 100 })
 const k20 = (n: number) => ({ atmId: cashAtm.id, notes: { 20: n }, direction: 'remove' as const })
@@ -297,10 +306,10 @@ await check('ledger is balanced: balances equal the sum of postings', async () =
   await check('settling needs a written note', () => denied(resolve({ ...ops1, collection: 'admins' }, t1.id as number, { resolution: 'cash-not-paid', resolutionNote: 'ok' })))
   await check('staff cannot edit the status or amount of an ATM transaction directly', async () => { await resolve({ ...ops1, collection: 'admins' }, t1.id as number, { status: 'completed', amount: 1 }).catch(() => undefined); const t = await payload.findByID({ collection: 'atm-transactions', id: t1.id, overrideAccess: true }); assert.equal(t.status, 'unconfirmed'); assert.equal(t.amount, 50_000) })
   await check('"cash was not paid" returns the money once and restores the notes', async () => {
-    const before = await balance(acc.id as number), cash = (await payload.findByID({ collection: 'atms', id: term.id, overrideAccess: true })).cash!
+    const before = await balance(acc.id as number), cash = await kwachaIn(term.id)
     await resolve({ ...ops1, collection: 'admins' }, t1.id as number, { resolution: 'cash-not-paid', resolutionNote: 'Cassette count was over by K500, camera shows no cash taken' })
     assert.equal(await balance(acc.id as number), before + 50_000)
-    assert.equal((await payload.findByID({ collection: 'atms', id: term.id, overrideAccess: true })).cash!.notes100, (cash.notes100 ?? 0) + 5)
+    assert.equal((await kwachaIn(term.id))[100], (cash[100] ?? 0) + 5)
     assert.equal((await payload.findByID({ collection: 'atm-transactions', id: t1.id, overrideAccess: true })).status, 'reversed')
     await denied(resolve({ ...ops2, collection: 'admins' }, t1.id as number, { resolution: 'cash-not-paid', resolutionNote: 'Trying to return it a second time' }))
     assert.equal(await balance(acc.id as number), before + 50_000)
@@ -672,20 +681,20 @@ await check('the general ledger cut-over runs once only', async () => {
   const recOk = async () => { const rec = await reconcile(payload); assert.ok(rec.ok, rec.checks.filter(c => !c.ok).map(c => `${c.name}: expected ${c.expected}, got ${c.actual}`).join('; ')) }
   const glOf = async (code: string) => (await trialBalance(payload)).rows.find(r => r.code === code)?.balance ?? 0
   const atm = await mkAtm(`M${run}`)
-  const record = (user: unknown, kind: string, notes: object, extra: object = {}) => payload.create({ collection: 'atm-cash-events', ...as(user), data: { atm: atm.id, kind, notes, reason: 'CIT slip 4471', ...extra } as never })
+  const record = (user: unknown, kind: string, notes: KwachaNotes, extra: object = {}) => payload.create({ collection: 'atm-cash-events', ...as(user), data: { atm: atm.id, kind, lines: linesFor(kind, notes), reason: 'CIT slip 4471', ...extra } as never })
   const decide = (user: unknown, id: number | string, data: object) => payload.update({ collection: 'atm-cash-events', id, ...as(user), data: data as never })
   const O1 = { ...ops1, collection: 'admins' }, O2 = { ...ops2, collection: 'admins' }, T = { ...teller, collection: 'admins' }
 
   await check('ATM cash cannot be typed into a terminal: not by staff and not by code without a ledger posting', async () => {
     // Staff: cash is a server-owned field, so it is dropped from the save (nothing written).
-    await payload.update({ collection: 'atms', id: atm.id, ...asOps1(), data: { cash: { notes20: 0, notes50: 0, notes100: 500 } } as never })
+    await payload.update({ collection: 'atms', id: atm.id, ...asOps1(), data: { cassettes: await rowsWithNotes(atm.id, { 100: 500 }) } as never })
     assert.deepEqual(await cassetteOf(atm.id), { 20: 0, 50: 0, 100: 0 })
     // Code bypassing field access, without the ledger: refused outright.
-    await denied(payload.update({ collection: 'atms', id: atm.id, overrideAccess: true, data: { cash: { notes20: 0, notes50: 0, notes100: 500 } } as never }))
-    await denied(payload.create({ collection: 'atms', overrideAccess: true, data: { terminalId: `X${run}`, displayName: 'x', location: { address: 'a', city: 'b' }, cash: { notes100: 10 }, newTerminalKey: 'y'.repeat(40) } as never }))
+    await denied(payload.update({ collection: 'atms', id: atm.id, overrideAccess: true, data: { cassettes: await rowsWithNotes(atm.id, { 100: 500 }) } as never }))
+    await denied(payload.create({ collection: 'atms', overrideAccess: true, data: { terminalId: `X${run}`, displayName: 'x', location: { address: 'a', city: 'b' }, cassettes: [{ ...KWACHA_CASSETTES[3], notes: 10 }], newTerminalKey: 'y'.repeat(40) } as never }))
     assert.deepEqual(await cassetteOf(atm.id), { 20: 0, 50: 0, 100: 0 })
     // Saving the terminal with the cash unchanged (as the admin form does) is still allowed.
-    await payload.update({ collection: 'atms', id: atm.id, ...asOps1(), data: { displayName: 'Test ATM, renamed', cash: { notes20: 0, notes50: 0, notes100: 0 } } as never })
+    await payload.update({ collection: 'atms', id: atm.id, ...asOps1(), data: { displayName: 'Test ATM, renamed', cassettes: await rowsWithNotes(atm.id, {}) } as never })
   })
   await check('tellers cannot record ATM cash events, and nobody can approve their own', async () => {
     await denied(record(T, 'load', { notes100: 10 }))
@@ -702,9 +711,9 @@ await check('the general ledger cut-over runs once only', async () => {
   await check('staff cannot set the status, approver or amounts of a cash event when recording it', async () => {
     const ev = await record(O1, 'load', { notes100: 1 }, { status: 'approved', decidedBy: ops2.id, differenceNgwee: 999, journalReference: 'JE-FAKE' })
     assert.equal(ev.status, 'pending'); assert.equal(ev.journalReference ?? null, null); assert.equal(ev.differenceNgwee ?? null, null)
-    // Approving cannot change what was recorded: the notes field is locked after recording.
-    const done = await decide(O2, ev.id, { status: 'approved', notes: { notes100: 900 } })
-    assert.equal(done.notes?.notes100, 1); assert.deepEqual(await cassetteOf(atm.id), { 20: 0, 50: 0, 100: 1 })
+    // Approving cannot change what was recorded: the cassette lines are locked after recording.
+    const done = await decide(O2, ev.id, { status: 'approved', lines: [{ position: 'K100', notes: 900 }] })
+    assert.deepEqual(done.lines?.map(l => [l.position, l.notes]), [['K100', 1]]); assert.deepEqual(await cassetteOf(atm.id), { 20: 0, 50: 0, 100: 1 })
     await cashEvent(atm.id, 'unload', { notes100: 1 })
     assert.deepEqual(await cassetteOf(atm.id), { 20: 0, 50: 0, 100: 0 })
   })
@@ -735,7 +744,8 @@ await check('the general ledger cut-over runs once only', async () => {
     const once = await decideAtmCashEvent(payload, undefined, { eventId: ev.id, decision: 'approved', decidedBy: ops2.id })
     const twice = await decideAtmCashEvent(payload, undefined, { eventId: ev.id, decision: 'approved', decidedBy: ops2.id })
     assert.equal(once.status, 'approved'); assert.equal(twice.journalReference, once.journalReference)
-    assert.deepEqual(twice.before, once.before); assert.equal(once.before?.notes20, 50); assert.equal(once.after?.notes20, 60)
+    const k20 = (snap: unknown) => (snap as { position: string; notes: number }[]).find(c => c.position === 'K20')?.notes
+    assert.deepEqual(twice.beforeCassettes, once.beforeCassettes); assert.equal(k20(once.beforeCassettes), 50); assert.equal(k20(once.afterCassettes), 60)
     await assert.rejects(decideAtmCashEvent(payload, undefined, { eventId: ev.id, decision: 'rejected', decidedBy: ops2.id, note: 'too late' }), /already been decided/)
     await denied(decide(O2, ev.id, { status: 'approved' }))
     assert.deepEqual(await cassetteOf(atm.id), { 20: 60, 50: 40, 100: 30 })
@@ -908,12 +918,12 @@ await check('the general ledger cut-over runs once only', async () => {
     const stale = await payload.findByID({ collection: 'atms', id: atm.id, overrideAccess: true })
     await cashEvent(atm.id, 'load', { notes100: 1 })
     const now = await cassetteOf(atm.id)
-    await payload.update({ collection: 'atms', id: atm.id, ...asOps1(), data: { displayName: 'Test ATM, edited', cash: now ? { notes20: now[20], notes50: now[50], notes100: now[100] } : undefined } as never })
-    // A form opened before the load and saved after it carries the old notes: the cash is dropped, nothing written.
-    await payload.update({ collection: 'atms', id: atm.id, ...asOps1(), data: { displayName: 'stale form', cash: stale.cash } as never })
+    await payload.update({ collection: 'atms', id: atm.id, ...asOps1(), data: { displayName: 'Test ATM, edited', cassettes: await rowsWithNotes(atm.id, {}) } as never })
+    // A form opened before the load and saved after it carries the old notes: the notes are dropped, nothing written.
+    await payload.update({ collection: 'atms', id: atm.id, ...asOps1(), data: { displayName: 'stale form', cassettes: stale.cassettes } as never })
     assert.deepEqual(await cassetteOf(atm.id), now)
     // The same stale notes from code bypassing field access: refused outright.
-    await denied(payload.update({ collection: 'atms', id: atm.id, overrideAccess: true, data: { cash: stale.cash } as never }))
+    await denied(payload.update({ collection: 'atms', id: atm.id, overrideAccess: true, data: { cassettes: stale.cassettes } as never }))
     assert.deepEqual(await cassetteOf(atm.id), now)
     // Even trusted code without the ledger context cannot set cash or its revision.
     await payload.update({ collection: 'atms', id: atm.id, overrideAccess: true, data: { displayName: 'Test ATM', cashRevision: 0 } as never })
@@ -3194,20 +3204,20 @@ await check('the general ledger cut-over runs once only', async () => {
     const atmLib = await import('../../src/lib/atm')
     const t = await mkAtm(`N${run}`)
     await cashEvent(t.id, 'load', { notes10: 30, notes20: 20, notes50: 20, notes100: 10, notes200: 10 })
-    const loaded = (await payload.findByID({ collection: 'atms', id: t.id, overrideAccess: true })).cash!
-    assert.equal(loaded.notes10, 30); assert.equal(loaded.notes200, 10)
+    const loaded = await kwachaIn(t.id)
+    assert.equal(loaded[10], 30); assert.equal(loaded[200], 10)
     await payload.update({ collection: 'atms', id: t.id, overrideAccess: true, data: { status: 'online' } as never })
     const owner = await mkUser('atmnotes'), acc = await mkAccount(owner.id as number, 979)
     await postDeposit(payload, undefined, { accountId: acc.id, amount: 300_000, method: 'cash', externalReference: `ATMN-${run}` })
     // The customer chose 2 × K200 + 1 × K50 + 5 × K10 for K500 (not the fewest-notes mix).
-    const available = atmLib.cassetteOf(loaded)
+    const available = loaded
     const chosen = { '200': 2, '50': 1, '10': 5 }
     assert.equal(atmLib.chosenNotesProblem(chosen, 500, available, 40), null)
     assert.match(String(atmLib.chosenNotesProblem({ '200': 11 }, 2200, available, 40)), /enough K200/)
     const glBefore = (await trialBalance(payload)).rows.find(r => r.code === '1020')!.balance
     await postWithdrawal(payload, undefined, { accountId: acc.id, amount: 50_000, reference: `ATMN-W-${run}`, payout: 'ATM test', cassette: { atmId: t.id, notes: { 200: 2, 50: 1, 10: 5 }, direction: 'remove', atMachine: true } })
-    const after = (await payload.findByID({ collection: 'atms', id: t.id, overrideAccess: true })).cash!
-    assert.deepEqual([after.notes10, after.notes20, after.notes50, after.notes100, after.notes200], [25, 20, 19, 10, 8])
+    const after = await kwachaIn(t.id)
+    assert.deepEqual([after[10], after[20], after[50], after[100], after[200]], [25, 20, 19, 10, 8])
     assert.equal((await trialBalance(payload)).rows.find(r => r.code === '1020')!.balance, glBefore - 50_000)
     // Notes the machine lacks are refused and nothing moves.
     const bal = await balance(acc.id as number)
@@ -3215,23 +3225,76 @@ await check('the general ledger cut-over runs once only', async () => {
     assert.equal(await balance(acc.id as number), bal)
     // A deposit of K10 and K200 notes goes into the cassettes and 1020 together.
     await postDeposit(payload, undefined, { accountId: acc.id, amount: 41_000, method: 'atm', externalReference: `ATMN-D-${run}`, cassette: { atmId: t.id, notes: { 200: 2, 10: 1 }, direction: 'add' } })
-    const dep = (await payload.findByID({ collection: 'atms', id: t.id, overrideAccess: true })).cash!
-    assert.equal(dep.notes200, 10); assert.equal(dep.notes10, 26)
+    const dep = await kwachaIn(t.id)
+    assert.equal(dep[200], 10); assert.equal(dep[10], 26)
     const failed = (await reconcile(payload)).checks.filter(c => !c.ok && !/cut-over/.test(c.name)).map(c => c.name)
     assert.deepEqual(failed, [])
+  })
+  await check('Multi-currency cassettes: loads, unloads and counts per cassette and currency, each currency on its own books; capacity, layout and fault rules; cash-not-paid returns K10 and K200 notes too', async () => {
+    const recAll = async () => { const rec = await reconcile(payload); const bad = rec.checks.filter(c => !c.ok); assert.deepEqual(bad.map(c => `${c.name}: ${c.expected} vs ${c.actual}`), []) }
+    const t = await payload.create({ collection: 'atms', overrideAccess: true, data: { terminalId: `MC${run}`, displayName: 'Multi-currency test', status: 'maintenance', location: { address: 'Airport', city: 'Lusaka' }, newTerminalKey: `mc${run}`.padEnd(40, 'x'),
+      cassettes: [{ position: 'C1', currency: 'ZMW', denomination: 200, capacity: 100 }, { position: 'C2', currency: 'ZMW', denomination: 10, capacity: 100 }, { position: 'C3', currency: 'USD', denomination: 20, capacity: 50 }, { position: 'C4', currency: 'ZAR', denomination: 100, capacity: 50 }] } as never })
+    const ev = (kind: string, lines: { position: string; notes: number }[]) => payload.create({ collection: 'atm-cash-events', ...asOps1(), data: { atm: t.id, kind, lines, reason: 'CIT slip MC-1' } as never })
+    const approve = (id: number | string) => payload.update({ collection: 'atm-cash-events', id, ...asOps2(), data: { status: 'approved' } as never })
+    const gl = async (code: string, c: 'ZMW' | 'USD' | 'ZAR') => (await trialBalance(payload, undefined, c)).rows.find(r => r.code === code)?.balance ?? 0
+    const [z0, u0, r0] = [await gl('1020', 'ZMW'), await gl('1020', 'USD'), await gl('1020', 'ZAR')]
+    // A wrong banknote for the currency is refused at set-up.
+    await denied(payload.create({ collection: 'atms', overrideAccess: true, data: { terminalId: `MX${run}`, displayName: 'x', location: { address: 'a', city: 'b' }, newTerminalKey: 'z'.repeat(40), cassettes: [{ position: 'C1', currency: 'GBP', denomination: 100, capacity: 10 }] } as never }))
+    // Unknown position, missing lines, over capacity: refused before anything moves.
+    await denied(ev('load', [{ position: 'C9', notes: 1 }]))
+    await denied(ev('load', []))
+    const over = await ev('load', [{ position: 'C3', notes: 51 }])
+    await denied(approve(over.id))
+    // A load across three currencies: one journal per currency, vault to ATM cash, notes in the right cassettes.
+    const load = await approve((await ev('load', [{ position: 'C1', notes: 20 }, { position: 'C2', notes: 50 }, { position: 'C3', notes: 40 }, { position: 'C4', notes: 10 }])).id) as { journalReference?: string }
+    assert.equal(String(load.journalReference).split(', ').length, 3)
+    assert.equal(await gl('1020', 'ZMW') - z0, 450_000); assert.equal(await gl('1020', 'USD') - u0, 80_000); assert.equal(await gl('1020', 'ZAR') - r0, 100_000)
+    const rows = () => payload.findByID({ collection: 'atms', id: t.id, overrideAccess: true }).then(a => cassettesOf(a))
+    assert.deepEqual((await rows()).map(c => c.notes), [20, 50, 40, 10])
+    await recAll()
+    // A count must list every cassette; a USD shortage goes to USD cash differences (1960), nothing else moves.
+    await denied(ev('count', [{ position: 'C1', notes: 20 }]))
+    const d0 = await gl('1960', 'USD')
+    await approve((await ev('count', [{ position: 'C1', notes: 20 }, { position: 'C2', notes: 50 }, { position: 'C3', notes: 38 }, { position: 'C4', notes: 10 }])).id)
+    assert.equal(await gl('1960', 'USD') - d0, 4_000); assert.equal(await gl('1020', 'USD') - u0, 76_000)
+    await recAll()
+    // Layout: a cassette holding notes cannot change currency or banknote, or be removed; changes need maintenance.
+    const current = (await payload.findByID({ collection: 'atms', id: t.id, overrideAccess: true })).cassettes ?? []
+    const without = (pos: string) => current.filter(c => c.position !== pos).map(c => ({ ...c, notes: undefined }))
+    await denied(payload.update({ collection: 'atms', id: t.id, ...asOps1(), data: { cassettes: current.map(c => c.position === 'C3' ? { ...c, notes: undefined, currency: 'EUR', denomination: 20 } : { ...c, notes: undefined }) } as never }))
+    await denied(payload.update({ collection: 'atms', id: t.id, ...asOps1(), data: { cassettes: without('C4') } as never }))
+    await payload.update({ collection: 'atms', id: t.id, overrideAccess: true, data: { status: 'online' } as never })
+    await denied(payload.update({ collection: 'atms', id: t.id, ...asOps1(), data: { cassettes: [...current.map(c => ({ ...c, notes: undefined })), { position: 'C5', currency: 'EUR', denomination: 50, capacity: 10 }] } as never }))
+    // Marking a cassette faulty is allowed while in service, and payouts then skip it.
+    await payload.update({ collection: 'atms', id: t.id, ...asOps1(), data: { cassettes: current.map(c => ({ ...c, notes: undefined, status: c.position === 'C1' ? 'fault' : c.status })) } as never })
+    const owner = await mkUser('mc-cust'), acc = await mkAccount(owner.id as number, 987)
+    await postDeposit(payload, undefined, { accountId: acc.id, amount: 500_000, method: 'cash', externalReference: `MC-${run}` })
+    await denied(postWithdrawal(payload, undefined, { accountId: acc.id, amount: 20_000, reference: `MC-W0-${run}`, payout: 'ATM test', cassette: { atmId: t.id, notes: { 200: 1 }, direction: 'remove', atMachine: true } }))
+    // Notes in another currency never move with a kwacha posting.
+    await assert.rejects(postWithdrawal(payload, undefined, { accountId: acc.id, amount: 2_000, reference: `MC-W1-${run}`, payout: 'ATM test', cassette: { atmId: t.id, notes: { 20: 1 }, direction: 'remove', atMachine: true, currency: 'USD' } }))
+    // Cash not paid on a payout with K10 notes (and K200 from a cassette back in service): every note goes back.
+    await payload.update({ collection: 'atms', id: t.id, ...asOps1(), data: { cassettes: current.map(c => ({ ...c, notes: undefined, status: 'in-service' })) } as never })
+    const w = await postWithdrawal(payload, undefined, { accountId: acc.id, amount: 21_000, reference: `MC-W2-${run}`, payout: 'ATM test', cassette: { atmId: t.id, notes: { 200: 1, 10: 1 }, direction: 'remove', atMachine: true } })
+    const tx = await payload.create({ collection: 'atm-transactions', overrideAccess: true, data: { reference: `MC-W2-${run}`, terminal: t.id, type: 'withdrawal', status: 'unconfirmed', account: acc.id, owner: owner.id, amount: 21_000, notes: { '200': 1, '10': 1 }, ledgerReference: w.reference } as never })
+    const bal = await balance(acc.id as number)
+    await payload.update({ collection: 'atm-transactions', id: tx.id, ...asOps1(), data: { resolution: 'cash-not-paid', resolutionNote: 'Camera shows no cash taken; count agrees' } as never })
+    assert.equal(await balance(acc.id as number), bal + 21_000)
+    assert.deepEqual((await rows()).map(c => c.notes), [20, 50, 38, 10])
+    await recAll()
   })
   await check('ATM cash currencies: foreign banknote books hold only cash and the FX position; foreign cash is off until an approved permission; quotes use only approved, fresh rates and fees', async () => {
     const atmFx = await import('../../src/lib/atm-fx')
     const st = (u: { id: number }) => ({ ...u, collection: 'admins' }) as never
     const [t1, t2, c1, c2] = [await mkAdmin('treasury', 'afx-t1'), await mkAdmin('treasury', 'afx-t2'), await mkAdmin('compliance', 'afx-c1'), await mkAdmin('compliance', 'afx-c2')]
-    // A US dollar journal may use only the banknote, cash-difference, FX-position and suspense accounts.
-    await inLedgerTransaction(payload, undefined, req => writeJournal(payload, req, { reference: `USD-OK-${run}`, groupId: `usd-${run}`, source: 'test', narrative: 'usd position', currency: 'USD', lines: [{ code: '1020', side: 'debit', amount: 100 }, { code: '1970', side: 'credit', amount: 100 }] }))
+    // A US dollar journal may use only the vault, ATM banknote, cash-difference, FX-position and suspense accounts
+    // (ATM banknotes only together with notes in a cassette: see the cassette check).
+    await inLedgerTransaction(payload, undefined, req => writeJournal(payload, req, { reference: `USD-OK-${run}`, groupId: `usd-${run}`, source: 'test', narrative: 'usd position', currency: 'USD', lines: [{ code: '1010', side: 'debit', amount: 100 }, { code: '1970', side: 'credit', amount: 100 }] }))
     await assert.rejects(inLedgerTransaction(payload, undefined, req => writeJournal(payload, req, { reference: `USD-BAD-${run}`, groupId: `usd-${run}`, source: 'test', narrative: 'usd deposit', currency: 'USD', lines: [{ code: '2010', side: 'credit', amount: 100 }, { code: '1970', side: 'debit', amount: 100 }] })))
     const rec = await reconcile(payload)
     const usdCheck = rec.checks.find(c => c.name.startsWith('USD trial balance'))
     assert.ok(usdCheck?.ok, 'USD book balanced and reconciled on its own')
     const usdTb = await trialBalance(payload, undefined, 'USD')
-    assert.ok(usdTb.rows.every(r => ['1020', '1900', '1960', '1970'].includes(r.code)))
+    assert.ok(usdTb.rows.every(r => ['1010', '1020', '1900', '1960', '1970'].includes(r.code)))
     // Rates: to banknote currencies only from an account currency; maker-checker as for transfers.
     await denied(payload.create({ collection: 'fx-rates', ...as(st(t1)), data: { from: 'USD', to: 'ZMW', rate: '27.4', feeBps: 0, feeMinimumMajor: 0, source: 'Dealer' } as never }))
     const rate = await payload.create({ collection: 'fx-rates', ...as(st(t1)), data: { from: 'ZMW', to: 'USD', rate: '0.0365', feeBps: 150, feeMinimumMajor: 10, source: `Dealer ${run}` } as never })

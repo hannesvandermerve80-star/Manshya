@@ -43,6 +43,30 @@ dashboard; no hardware abstraction (XFS) or card-network (ISO 8583) adapters; En
   the rate (and the inverse "1 USD = 27.40 ZMW"), the cost of the notes, the FX fee, the ATM fee and the total debit.
   Integer arithmetic only; the cost is rounded up so the bank never sells below the approved rate.
 
+## Step 2: what is built
+- **Cassettes** (ATMs → Cassettes): each ATM has up to 16 cassettes, each with a position (as labelled in the machine),
+  currency, banknote, capacity and status (in service, fault, removed). The notes in each are booked only by the ledger
+  (cash events and the machine); a form never writes them, and code that sends different notes is refused.
+- **Layout rules:** changing the layout needs the ATM in maintenance; a cassette holding notes cannot change currency or
+  banknote, or be removed, until unloaded; marking a cassette faulty or removed is allowed at any time and stops payouts
+  from it. A banknote must exist in that currency (for example GBP 5, 10, 20, 50).
+- **Cash events by cassette:** load, unload and count lines name cassettes by position. Loads are refused beyond a
+  cassette's capacity; a count must list every cassette. One journal per currency moved: load vault 1010 to ATM cash
+  1020, unload the reverse, count differences to 1960, each in the cassette's currency. Snapshots of the cassettes before
+  and after are kept on the event, and differences per currency.
+- **Payouts and deposits:** payouts take notes from cassettes in service only (fullest first) and never more than they
+  hold; deposits fill the emptiest cassette in service (notes that do not fit stay booked in a full one; an unknown
+  banknote goes to a reject-bin row). Notes always move in the posting's currency.
+- **Reconciliation:** cash in ATMs (1020) equals the notes in cassettes for every currency (ZMW, ZAR, USD, EUR, GBP,
+  CHF), shown per currency on `/staff/reports/ledger`; ATM monitoring shows every cassette and flags empty, low (under
+  20% of capacity or 20 notes) and faulty ones.
+- **Rand:** the rand book now has a vault (1010), ATM cash (1020) and cash differences (1960) for South African ATMs.
+  Rand accounts still cannot take cash at a counter; rand notes move only with a cassette.
+- **Migration:** each ATM's kwacha notes became cassettes K10 to K200 holding exactly the same notes (so 1020 still
+  matches without any journal); pending cash events were carried over as cassette lines.
+- **Fix:** a "cash not paid" settlement now returns every note of the payout, including K10 and K200 (before, only K20 to
+  K100 were returned, so such settlements failed).
+
 ## Regulatory note
 Paying out banknotes other than the country's own currency requires exchange-control approval: in Zambia from the Bank of
 Zambia, in South Africa as or through an authorised dealer under the SARB's Financial Surveillance Department. The

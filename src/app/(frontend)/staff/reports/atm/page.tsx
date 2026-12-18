@@ -4,7 +4,8 @@ import { getPayload } from 'payload'
 import config from '@payload-config'
 import { formatMoney } from '@/lib/money'
 import { roleOf } from '@/collections/banking-access'
-import { startOfLusakaDay, DENOMINATIONS } from '@/lib/atm'
+import { startOfLusakaDay } from '@/lib/atm'
+import { formatLedgerAmount, type LedgerCurrency } from '@/lib/currency'
 import { attention, summarise, type MonTx } from '@/lib/atm-monitoring'
 
 export const dynamic = 'force-dynamic'
@@ -25,30 +26,33 @@ export default async function AtmMonitoring() {
   const rows = summarise(terminals, txs, since)
   const todo = attention(rows)
   const open = txs.filter(t => t.status === 'authorized' || t.status === 'unconfirmed')
-  const total = (k: 'paidOut' | 'deposits' | 'cashValue') => rows.reduce((n, r) => n + r[k], 0)
+  const total = (k: 'paidOut' | 'deposits') => rows.reduce((n, r) => n + r[k], 0)
+  const cashBy: Partial<Record<LedgerCurrency, number>> = {}
+  for (const r of rows) for (const [c, v] of Object.entries(r.values)) cashBy[c as LedgerCurrency] = (cashBy[c as LedgerCurrency] ?? 0) + (v ?? 0)
+  const money = (v: Partial<Record<LedgerCurrency, number>>) => Object.entries(v).map(([c, n]) => formatLedgerAmount(n ?? 0, c as LedgerCurrency)).join(' · ') || 'none'
   const cell = 'p-3 text-right tabular-nums'
   return <main className="mx-auto max-w-6xl px-5 py-14">
     <p className="eyebrow">STAFF · {role.toUpperCase()}</p>
     <h1 className="mt-2 text-4xl font-semibold">ATM monitoring</h1>
-    <p className="mt-3 text-sm text-[var(--muted)]">Today since midnight (Lusaka). {rows.length} terminals · paid out {formatMoney(total('paidOut'))} · deposits {formatMoney(total('deposits'))} · cash in machines {formatMoney(total('cashValue'))}. <a className="underline" href="/staff/reports/ledger">Reconciliation</a></p>
+    <p className="mt-3 text-sm text-[var(--muted)]">Today since midnight (Lusaka). {rows.length} terminals · paid out {formatMoney(total('paidOut'))} · deposits {formatMoney(total('deposits'))} · cash in machines {money(cashBy)}. <a className="underline" href="/staff/reports/ledger">Reconciliation</a></p>
 
     <h2 className="mt-8 text-xl font-semibold">Needs attention</h2>
     {todo.length ? <ul className="mt-3 space-y-2">{todo.map(({ row, issues }) => <li key={String(row.id)} className="rounded-xl border border-[var(--line)] p-3 text-sm"><a className="font-mono underline" href={`/admin/collections/atms/${row.id}`}>{row.terminalId}</a> {row.name} · <span className="font-semibold text-[var(--danger)]">{issues.join(', ')}</span></li>)}</ul> : <p className="mt-3 text-sm text-[var(--muted)]">Nothing needs attention.</p>}
 
     <div className="mt-8 overflow-x-auto rounded-2xl border border-[var(--line)]"><table className="w-full min-w-[960px] text-left text-sm">
-      <thead className="bg-[var(--soft)] text-xs uppercase tracking-wider text-[var(--muted)]"><tr><th className="p-3">Terminal</th><th className="p-3">Status</th><th className="p-3">Link</th>{DENOMINATIONS.map(d => <th key={d} className="p-3 text-right">K{d}</th>)}<th className="p-3 text-right">Cash</th><th className="p-3 text-right">Paid out</th><th className="p-3 text-right">Deposits</th><th className="p-3 text-right">Failed</th><th className="p-3 text-right">To settle</th></tr></thead>
+      <thead className="bg-[var(--soft)] text-xs uppercase tracking-wider text-[var(--muted)]"><tr><th className="p-3">Terminal</th><th className="p-3">Status</th><th className="p-3">Link</th><th className="p-3">Cassettes</th><th className="p-3 text-right">Cash</th><th className="p-3 text-right">Paid out</th><th className="p-3 text-right">Deposits</th><th className="p-3 text-right">Failed</th><th className="p-3 text-right">To settle</th></tr></thead>
       <tbody>{rows.map(r => <tr key={String(r.id)} className="border-t border-[var(--line)]">
         <td className="p-3"><span className="font-mono">{r.terminalId}</span> <span className="text-[var(--muted)]">{r.name}</span></td>
         <td className="p-3 capitalize">{r.status}</td>
         <td className={`p-3 ${r.connection === 'online' ? 'text-[var(--green)]' : 'text-[var(--danger)]'}`}>{r.connection}</td>
-        {DENOMINATIONS.map(d => <td key={d} className={cell}>{r.cash[d]}</td>)}
-        <td className={cell}>{formatMoney(r.cashValue)}<br /><span className={r.level === 'OK' ? 'text-[var(--muted)]' : 'font-semibold text-[var(--danger)]'}>{r.level}</span></td>
+        <td className="p-3 text-xs">{r.cassettes.length ? r.cassettes.map(c => <span key={c.position} className={`mr-1 mb-1 inline-block rounded border px-1.5 py-0.5 tabular-nums ${c.status !== 'in-service' ? 'border-[var(--danger)] text-[var(--danger)]' : 'border-[var(--line)]'}`}>{c.position} {c.currency} {c.denomination}×{c.notes}{c.status !== 'in-service' ? ` (${c.status})` : ''}</span>) : <span className="text-[var(--muted)]">none</span>}</td>
+        <td className={cell}>{money(r.values)}<br /><span className={r.level === 'OK' ? 'text-[var(--muted)]' : 'font-semibold text-[var(--danger)]'}>{r.level}</span></td>
         <td className={cell}>{formatMoney(r.paidOut)}<br /><span className="text-[var(--muted)]">{r.paidOutCount}</span></td>
         <td className={cell}>{formatMoney(r.deposits)}<br /><span className="text-[var(--muted)]">{r.depositCount}</span></td>
         <td className={cell}>{r.failed}</td>
         <td className={`${cell} ${r.open ? 'font-semibold text-[var(--danger)]' : ''}`}>{r.open}</td>
       </tr>)}
-      {!rows.length && <tr><td colSpan={13} className="p-6 text-center text-[var(--muted)]">No terminals.</td></tr>}</tbody>
+      {!rows.length && <tr><td colSpan={10} className="p-6 text-center text-[var(--muted)]">No terminals.</td></tr>}</tbody>
     </table></div>
 
     <h2 className="mt-10 text-xl font-semibold">Payouts to settle</h2>

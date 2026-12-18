@@ -3,7 +3,7 @@ import { cashSendDispensed, cashSendNotPaid, collectCashCode } from '@/lib/staff
 import config from '@payload-config'
 import { randomUUID } from 'node:crypto'
 import type { Atm, Account } from '@/payload-types'
-import { atmHash, atmLimits, cassetteOf, chosenNotesProblem, DENOMINATIONS, maxNotes, newSecret, noteCount, noteOptions, notesValue, planNotes, safeEqual, startOfLusakaDay, toNotes } from '@/lib/atm'
+import { atmHash, atmLimits, cassettesOf, notesIn, chosenNotesProblem, DENOMINATIONS, maxNotes, newSecret, noteCount, noteOptions, notesValue, planNotes, safeEqual, startOfLusakaDay, toNotes } from '@/lib/atm'
 import { cashCodeMatches, isCashCodeFormat } from '@/lib/cash-code'
 import { heldAmount, isBankingLive, maskName, postAdjustment, postDeposit, postTransfer, postWithdrawal, recordHeartbeat, requireBankingLive, cashAccountOfPosting, inLedgerTransaction } from '@/lib/ledger'
 import { formatMoney, isValidAccountNumber, parseKwacha } from '@/lib/money'
@@ -17,7 +17,8 @@ import { rateLimit, readJsonObject } from '@/lib/request-security'
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } })
 type Body = Record<string, unknown>
 const ref = () => `ATM${Date.now().toString(36).toUpperCase()}${newSecret(3).toUpperCase()}`
-const cassettes = (a: Atm) => cassetteOf(a.cash)
+// Kwacha notes the machine can pay out now (cassettes in service). Multi-currency payouts come with the withdrawal engine.
+const cassettes = (a: Atm) => notesIn(cassettesOf(a), 'ZMW', true)
 
 async function terminalFrom(request: Request, payload: Payload): Promise<Atm> {
   const auth = request.headers.get('authorization') ?? ''
@@ -221,7 +222,7 @@ export async function POST(request: Request, context: { params: Promise<{ operat
 
     if (operation === 'withdraw') {
       if (own.type === 'Savings') return bad('Cash is paid from your Everyday or Business account.', 409)
-      if (atm.cash == null) return bad('This machine has no cash loaded.', 409)
+      if (!cassettesOf(atm).length) return bad('This machine has no cash loaded.', 409)
       const amount = amountFrom(body.amount), lim = atmLimits()
       if (amount % 1000 !== 0) return bad('Choose an amount in multiples of K10.')
       if (amount < lim.minimumWithdrawal) return bad(`The smallest withdrawal is ${formatMoney(lim.minimumWithdrawal)}.`)

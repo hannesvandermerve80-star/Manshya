@@ -1,14 +1,16 @@
 /**
  * ATM monitoring figures, from terminals and their transactions. Pure, so the figures can be tested on their own.
- * Money in ngwee; notes by denomination.
+ * Money in minor units of each currency; cassettes as stored on the ATM.
  */
-import { cassetteOf, DENOMINATIONS, notesValue, type Cash } from './atm'
+import { cassettesOf, cassetteValues, type CassetteRow } from './atm'
+import type { LedgerCurrency } from './currency'
 
-export type MonTerminal = { id: number | string; terminalId: string; displayName?: string | null; status?: string | null; lastHeartbeatAt?: string | null; cash?: Cash }
-export type MonTx = { terminal: number | string | { id: number | string }; type: string; status: string; amount?: number | null; createdAt: string; reference?: string | null }
+export type MonTerminal = { id: number | string; terminalId: string; displayName?: string | null; status?: string | null; lastHeartbeatAt?: string | null; cassettes?: unknown }
+export type MonTx = { terminal: number | string | { id: number | string }; type: string; status: string; amount?: number | null; createdAt: string; reference?: string | null; currency?: string | null }
+export type CassetteAlert = { position: string; currency: LedgerCurrency; denomination: number; issue: 'empty' | 'low' | 'fault' }
 export type TerminalSummary = {
   id: number | string; terminalId: string; name: string; status: string; connection: 'online' | 'late' | 'offline'
-  cash: Record<number, number>; cashValue: number; level: 'Empty' | 'Low' | 'OK'
+  cassettes: CassetteRow[]; values: Partial<Record<LedgerCurrency, number>>; level: 'Empty' | 'Low' | 'OK'; alerts: CassetteAlert[]
   paidOut: number; paidOutCount: number; deposits: number; depositCount: number; failed: number; open: number
 }
 
@@ -19,23 +21,37 @@ export function connectionOf(lastHeartbeatAt: string | null | undefined, now = D
   const age = lastHeartbeatAt ? now - Date.parse(lastHeartbeatAt) : Infinity
   return age <= 2 * 60_000 ? 'online' : age <= 15 * 60_000 ? 'late' : 'offline'
 }
-/** Cash level: empty, low (under K2,000, or under 20 notes of a loaded denomination), or OK. */
-export function levelOf(cash: Record<number, number>): TerminalSummary['level'] {
-  const total = notesValue(cash), loaded = DENOMINATIONS.map(d => cash[d] ?? 0).filter(n => n > 0)
-  return total === 0 ? 'Empty' : total < 2000 || Math.min(...loaded) < 20 ? 'Low' : 'OK'
+
+/** Per cassette: empty (in service, no notes), low (in service, under 20% of capacity or under 20 notes) or fault. */
+export function cassetteAlerts(cassettes: CassetteRow[]): CassetteAlert[] {
+  return cassettes.flatMap<CassetteAlert>(c => {
+    const base = { position: c.position, currency: c.currency, denomination: c.denomination }
+    if (c.status === 'fault') return [{ ...base, issue: 'fault' }]
+    if (c.status !== 'in-service') return []
+    if (c.notes === 0) return [{ ...base, issue: 'empty' }]
+    if (c.notes < 20 || (c.capacity > 0 && c.notes * 5 < c.capacity)) return [{ ...base, issue: 'low' }]
+    return []
+  })
 }
 
-/** Per-terminal figures for transactions since `since` (open payouts at any age). */
+/** Machine cash level: empty (no cassette in service holds notes), low (any cassette in service low or empty), OK. */
+export function levelOf(cassettes: CassetteRow[]): TerminalSummary['level'] {
+  const inService = cassettes.filter(c => c.status === 'in-service')
+  if (!inService.some(c => c.notes > 0)) return 'Empty'
+  return cassetteAlerts(cassettes).some(a => a.issue === 'low' || a.issue === 'empty') ? 'Low' : 'OK'
+}
+
+/** Per-terminal figures for transactions since `since` (open payouts at any age). Amounts are the account debits. */
 export function summarise(terminals: MonTerminal[], txs: MonTx[], since: string, now = Date.now()): TerminalSummary[] {
   return terminals.map(t => {
     const mine = txs.filter(x => idOf(x.terminal) === String(t.id))
     const today = mine.filter(x => x.createdAt >= since)
     const paid = today.filter(x => (x.type === 'withdrawal' || x.type === 'cash-code') && x.status === 'completed')
     const dep = today.filter(x => x.type === 'deposit' && x.status === 'completed')
-    const cash = cassetteOf(t.cash)
+    const cassettes = cassettesOf(t)
     return {
       id: t.id, terminalId: t.terminalId, name: t.displayName ?? '', status: t.status ?? 'unknown', connection: connectionOf(t.lastHeartbeatAt, now),
-      cash, cashValue: notesValue(cash) * 100, level: levelOf(cash),
+      cassettes, values: cassetteValues(cassettes), level: levelOf(cassettes), alerts: cassetteAlerts(cassettes),
       paidOut: paid.reduce((n, x) => n + (x.amount ?? 0), 0), paidOutCount: paid.length,
       deposits: dep.reduce((n, x) => n + (x.amount ?? 0), 0), depositCount: dep.length,
       failed: today.filter(x => x.status === 'reversed' || x.status === 'declined').length,
@@ -44,12 +60,13 @@ export function summarise(terminals: MonTerminal[], txs: MonTx[], since: string,
   })
 }
 
-/** Terminals needing attention, most urgent first: open payouts, offline, empty or low cash, in maintenance. */
+/** Terminals needing attention, most urgent first: open payouts, offline, empty, low or faulty cassettes, maintenance. */
 export function attention(rows: TerminalSummary[]) {
   const issues = (r: TerminalSummary) => [
     r.open ? `${r.open} payout${r.open === 1 ? '' : 's'} to settle` : '',
     r.status !== 'retired' && r.connection === 'offline' ? 'offline' : '',
-    r.level === 'Empty' ? 'no cash' : r.level === 'Low' ? 'low cash' : '',
+    r.level === 'Empty' ? 'no cash' : '',
+    ...r.alerts.map(a => `${a.position} (${a.currency} ${a.denomination}) ${a.issue === 'fault' ? 'faulty' : a.issue}`),
     r.status === 'maintenance' ? 'in maintenance' : '',
   ].filter(Boolean)
   return rows.map(r => ({ row: r, issues: issues(r) })).filter(x => x.issues.length).sort((a, b) => b.row.open - a.row.open || b.issues.length - a.issues.length)

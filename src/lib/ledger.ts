@@ -3,14 +3,14 @@ import { APIError, type Payload, type PayloadRequest } from 'payload'
 import { formatMoney, isValidAccountNumber, luhnCheckDigit, maskName } from './money'
 import { addNotification, ownerId as idOf } from './alerts'
 import { inSqliteTransaction, ledgerTransactionsReady, insideLedgerTransaction } from './db-transactions'
-import { cassetteValueNgwee, compareAndSetBalance, depositAccountFor, ensureChart, reconcile, settlementAccountFor, trialBalance, writeJournal, type GlCode, type JournalLine } from './gl'
+import { compareAndSetBalance, depositAccountFor, ensureChart, reconcile, settlementAccountFor, trialBalance, writeJournal, type GlCode, type JournalLine } from './gl'
 import { looksLikeStructuring, requireOutflowAllowed } from './compliance'
 import { startOfLusakaDay } from './atm'
 export { cashAccountOfPosting } from './gl'
 import { CHART, CODES_BY_CURRENCY } from './gl'
-import { CASH_ONLY, currencyOf, moneySetting, type Currency } from './currency'
+import { CASH_ONLY, currencyOf, moneySetting, type Currency, type LedgerCurrency } from './currency'
 import { quote, rateMaxAgeHours } from './fx-rates'
-import { cashFields, cassetteOf, DENOMINATIONS, type NoteKey } from './atm'
+import { cassettesOf, moveNotes, notesIn, notesProblem, storedCassettes, valueMinor, type CassetteRow, type NotesByDenomination } from './atm'
 import { accountRestrictions, restrictionRefusal } from './restrictions'
 import { assessOutflow, flagForReview, refuseBlocked, type Assessment, type FraudContext } from './fraud'
 export { maskName }
@@ -171,9 +171,9 @@ type Entry = {
   captureHold?: number | string
 }
 
-/** Notes moved in or out of one ATM's cassettes, by denomination (K10, K20, K50, K100, K200). */
+/** Notes moved in or out of one ATM's cassettes of one currency (kwacha unless stated), by denomination. */
 export type CassetteChange = {
-  atmId: number | string; notes: Partial<Record<10 | 20 | 50 | 100 | 200, number>>; direction: 'add' | 'remove'
+  atmId: number | string; notes: NotesByDenomination; direction: 'add' | 'remove'; currency?: LedgerCurrency
   /** A payout at the machine: refuse if the ATM has been taken out of service meanwhile, before any cash leaves it.
    * Not used for deposits: the machine has already taken the notes, and a count in progress is made stale instead. */
   atMachine?: boolean
@@ -199,17 +199,20 @@ export async function applyCassette(payload: Payload, req: Partial<PayloadReques
   // Re-checked inside the posting's transaction: a cash event needs maintenance and runs under the same lock, so a
   // customer operation and a count can never interleave.
   if (change.atMachine && (atm.status === 'maintenance' || atm.status === 'retired')) throw new APIError('This machine is out of service.', 503)
-  const next = cashFields(cassetteOf(atm.cash))
-  for (const d of DENOMINATIONS) {
-    const n = change.notes[d] ?? 0
-    if (!Number.isSafeInteger(n) || n < 0) throw new APIError('The note count is not valid.', 400)
-    next[`notes${d}`] += change.direction === 'add' ? n : -n
-    if (next[`notes${d}`] < 0) throw new APIError('This machine does not hold those notes right now. Try a different amount.', 409)
-  }
-  await payload.update({ collection: 'atms', id: change.atmId, req, depth: 0, overrideAccess: true, context: { cassette: true }, data: { cash: next, cashRevision: (atm.cashRevision ?? 0) + 1 } })
+  const currency = change.currency ?? 'ZMW'
+  const problem = notesProblem(currency, change.notes)
+  if (problem) throw new APIError(problem, 400)
+  let next: CassetteRow[]
+  try { next = moveNotes(cassettesOf(atm), currency, change.notes, change.direction) }
+  catch { throw new APIError('This machine does not hold those notes right now. Try a different amount.', 409) }
+  await saveCassettes(payload, req, change.atmId, next, atm.cashRevision)
   return next
 }
-const notesValueNgwee = (notes: CassetteChange['notes']) => DENOMINATIONS.reduce((sum, d) => sum + (notes[d] ?? 0) * d, 0) * 100
+/** Store cassettes after a ledger movement (the only writer of notes), bumping the cash revision. */
+async function saveCassettes(payload: Payload, req: Partial<PayloadRequest>, atmId: number | string, rows: CassetteRow[], revision: number | null | undefined) {
+  await payload.update({ collection: 'atms', id: atmId, req, depth: 0, overrideAccess: true, context: { cassette: true }, data: { cassettes: storedCassettes(rows), cashRevision: (revision ?? 0) + 1 } as never })
+}
+const notesValueNgwee = (notes: NotesByDenomination) => valueMinor(notes)
 
 async function post(payload: Payload, req: Partial<PayloadRequest>, entry: Entry) {
   const account = await payload.findByID({ collection: 'accounts', id: entry.accountId, req, depth: 0, overrideAccess: true })
@@ -223,6 +226,9 @@ async function post(payload: Payload, req: Partial<PayloadRequest>, entry: Entry
   const restricted = restrictionRefusal(await accountRestrictions(payload, req, account.id), entry.direction, entry.type, entry.captureHold !== undefined)
   if (restricted) throw new APIError(restricted, 409)
   if ([entry.contra, ...(entry.extraLines ?? []).map(l => l.code)].some(code => code in CHART && !CODES_BY_CURRENCY[currency].has(code))) throw new APIError('This service is available for kwacha accounts only.', 409)
+  // Rand banknotes exist only in ATM cassettes in South Africa: a rand account never takes cash at a counter or a vault
+  // (1010, 1011), and moves rand ATM cash (1020) only together with rand notes in a cassette.
+  if (currency !== 'ZMW' && !entry.cassette && [entry.contra, ...(entry.extraLines ?? []).map(l => l.code)].some(code => code === '1010' || code === '1011' || code === '1020')) throw new APIError('This service is available for kwacha accounts only.', 409)
   if (entry.direction === 'debit' && account.lockedUntil && new Date(account.lockedUntil) > new Date()) throw new APIError(`This account is locked as a fixed deposit until ${new Date(account.lockedUntil).toLocaleDateString('en-ZM', { timeZone: 'Africa/Lusaka', day: 'numeric', month: 'long', year: 'numeric' })}.`, 409)
   const balance = account.balance ?? 0
   const next = entry.direction === 'credit' ? balance + entry.amount : balance - entry.amount
@@ -254,6 +260,8 @@ async function post(payload: Payload, req: Partial<PayloadRequest>, entry: Entry
   const atmNet = [contraSide, ...(entry.extraLines ?? [])].filter(l => l.code === '1020').reduce((n, l) => n + (l.side === 'debit' ? l.amount : -l.amount), 0)
   const cassetteNet = entry.cassette ? (entry.cassette.direction === 'add' ? 1 : -1) * notesValueNgwee(entry.cassette.notes) : 0
   if (atmNet !== cassetteNet) throw new APIError(entry.cassette ? 'The notes do not add up to the amount.' : 'Cash in ATMs can only change together with the notes in a cassette.', entry.cassette ? 400 : 500)
+  // The notes are in the same currency as this posting's journal (the account's): a conversion is two journals.
+  if (entry.cassette && (entry.cassette.currency ?? 'ZMW') !== currencyOf(account.currency)) throw new APIError('The notes are not in the account currency.', 500)
   if (entry.cassette) await applyCassette(payload, req, entry.cassette)
   return payload.create({
     collection: 'transactions', req, depth: 0, overrideAccess: true, context: { ledger: true },
@@ -777,16 +785,17 @@ export async function ensureGeneralLedger(payload: Payload) {
 
 
 export type AtmCashKind = 'load' | 'unload' | 'count'
-type Notes3 = Record<NoteKey, number>
+export type CashEventLine = { position: string; notes: number }
 /**
  * Decide an ATM cash event, all in one database transaction: re-check that it is still pending, then either reject it,
- * or move the cash and record the decision with its audit snapshot.
- * - load: vault (1010) to cash in ATMs (1020); unload: the reverse;
- * - count: the cassettes are set to the notes physically counted; a shortage or overage goes to ATM cash
- *   differences (1960) for investigation.
- * The ATM must be in maintenance (the host API refuses every operation then), and for an unload or count every payout
- * at that ATM must be settled first, so the recorded notes are not off by an unsettled payout.
- * A second approval of an approved event returns it unchanged: nothing is booked twice.
+ * or move the cash and record the decision with its audit snapshot. Each line names a cassette by its position:
+ * - load: notes put into that cassette from the vault (1010 to cash in ATMs 1020, in the cassette's currency);
+ *   refused beyond the cassette's capacity; unload: notes taken out of it back to the vault;
+ * - count: the notes found in each cassette (every cassette must be listed); a shortage or overage in each currency
+ *   goes to ATM cash differences (1960) for investigation.
+ * One journal per currency moved. The ATM must be in maintenance (the host API refuses every operation then), and for
+ * an unload or count every payout at that ATM must be settled first, so the recorded notes are not off by an unsettled
+ * payout. A second approval of an approved event returns it unchanged: nothing is booked twice.
  */
 export async function decideAtmCashEvent(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { eventId: number | string; decision: 'approved' | 'rejected'; decidedBy: number | string; note?: string | null }) {
   requireBankingLive()
@@ -812,33 +821,48 @@ export async function decideAtmCashEvent(payload: Payload, req: Partial<PayloadR
       const open = await payload.count({ collection: 'atm-transactions', req: r, overrideAccess: true, where: { and: [{ terminal: { equals: atmId } }, { status: { in: ['authorized', 'unconfirmed'] } }] } })
       if (open.totalDocs) throw new APIError(`Settle this ATM's ${open.totalDocs} unconfirmed payout${open.totalDocs === 1 ? '' : 's'} first (cash paid or not paid), so the recorded notes are right.`, 409)
     }
-    const notes = cassetteOf(event.notes)
-    for (const n of Object.values(notes)) if (!Number.isSafeInteger(n) || n < 0 || n > 100_000) throw new APIError('The note count is not valid.', 400)
-    const before: Notes3 = cashFields(cassetteOf(atm.cash))
+    const lines = (Array.isArray(event.lines) ? event.lines : []) as CashEventLine[]
+    if (!lines.length) throw new APIError('This cash event was recorded before cassettes had positions. Reject it and record it again.', 409)
     // A count is valid only if no cash has moved at all since it was recorded: compared by revision, not by quantity,
     // because movements can cancel out (a shortage booked, then a load) and the same shortage must not be booked twice.
     if (kind === 'count' && (event.cashRevision ?? -1) !== (atm.cashRevision ?? 0)) throw new APIError('Cash in this ATM has moved since the count was recorded. Reject this count and record a fresh one.', 409)
-    const ref = `JE-${event.reference}`
-    const value = notesValueNgwee(notes)
-    let after: Notes3, difference = 0, journalReference: string | null = ref
-    if (kind === 'load' || kind === 'unload') {
-      if (value <= 0) throw new APIError('Enter the notes moved.', 400)
-      after = await applyCassette(payload, r, { atmId, notes, direction: kind === 'load' ? 'add' : 'remove' })
-      await writeJournal(payload, r, { reference: ref, groupId: event.reference!, source: `atm-cash-${kind}`, narrative: `ATM ${atm.terminalId}: cash ${kind === 'load' ? 'loaded from the vault' : 'returned to the vault'} (${event.reference})`,
-        lines: kind === 'load' ? [{ code: '1020', side: 'debit', amount: value }, { code: '1010', side: 'credit', amount: value }] : [{ code: '1010', side: 'debit', amount: value }, { code: '1020', side: 'credit', amount: value }] })
-    } else {
-      after = cashFields(notes)
-      difference = value - cassetteValueNgwee(before)
-      await payload.update({ collection: 'atms', id: atmId, req: r, depth: 0, overrideAccess: true, context: { cassette: true }, data: { cash: after, cashRevision: (atm.cashRevision ?? 0) + 1 } })
-      if (difference === 0) journalReference = null
-      else {
-        const d = Math.abs(difference)
-        await writeJournal(payload, r, { reference: ref, groupId: event.reference!, source: 'atm-cash-count', narrative: `ATM ${atm.terminalId}: cash count ${difference < 0 ? 'shortage' : 'overage'} (${event.reference})`,
-          lines: difference < 0 ? [{ code: '1960', side: 'debit', amount: d }, { code: '1020', side: 'credit', amount: d }] : [{ code: '1020', side: 'debit', amount: d }, { code: '1960', side: 'credit', amount: d }] })
-      }
+    const before = cassettesOf(atm)
+    const after = before.map(c => ({ ...c }))
+    const byPosition = new Map(after.map(c => [c.position, c]))
+    const moved: Partial<Record<LedgerCurrency, number>> = {}
+    for (const line of lines) {
+      const c = byPosition.get(line.position)
+      if (!c) throw new APIError(`This ATM has no cassette at position ${line.position}.`, 400)
+      if (!Number.isSafeInteger(line.notes) || line.notes < 0 || line.notes > 100_000) throw new APIError('The note count is not valid.', 400)
+      if (kind === 'count') { moved[c.currency] = (moved[c.currency] ?? 0) + (line.notes - c.notes) * c.denomination * 100; c.notes = line.notes; continue }
+      const sign = kind === 'load' ? 1 : -1
+      const next = c.notes + sign * line.notes
+      if (next < 0) throw new APIError(`Cassette ${c.position} holds only ${c.notes} notes.`, 409)
+      if (kind === 'load' && c.capacity > 0 && next > c.capacity) throw new APIError(`Cassette ${c.position} holds at most ${c.capacity} notes; it would have ${next}.`, 409)
+      c.notes = next
+      moved[c.currency] = (moved[c.currency] ?? 0) + line.notes * c.denomination * 100
     }
+    if (kind === 'count') {
+      const listed = new Set(lines.map(l => l.position))
+      const missing = before.filter(c => !listed.has(c.position))
+      if (missing.length) throw new APIError(`Count every cassette: ${missing.map(c => c.position).join(', ')} not counted.`, 400)
+    } else if (!Object.values(moved).some(v => (v ?? 0) > 0)) throw new APIError('Enter the notes moved.', 400)
+    await saveCassettes(payload, r, atmId, after, atm.cashRevision)
+    const refs: string[] = []
+    for (const [currency, value] of Object.entries(moved) as [LedgerCurrency, number][]) {
+      if (!value) continue
+      const ref = `JE-${event.reference}${currency === 'ZMW' ? '' : `-${currency}`}`
+      const v = Math.abs(value)
+      const lines2: JournalLine[] = kind === 'load' ? [{ code: '1020', side: 'debit', amount: v }, { code: '1010', side: 'credit', amount: v }]
+        : kind === 'unload' ? [{ code: '1010', side: 'debit', amount: v }, { code: '1020', side: 'credit', amount: v }]
+        : value < 0 ? [{ code: '1960', side: 'debit', amount: v }, { code: '1020', side: 'credit', amount: v }] : [{ code: '1020', side: 'debit', amount: v }, { code: '1960', side: 'credit', amount: v }]
+      const what = kind === 'load' ? 'loaded from the vault' : kind === 'unload' ? 'returned to the vault' : `count ${value < 0 ? 'shortage' : 'overage'}`
+      await writeJournal(payload, r, { reference: ref, groupId: event.reference!, source: kind === 'count' ? 'atm-cash-count' : `atm-cash-${kind}`, narrative: `ATM ${atm.terminalId}: ${currency} cash ${what} (${event.reference})`, currency, lines: lines2 })
+      refs.push(ref)
+    }
+    const differences = kind === 'count' ? moved : {}
     // The decision is the idempotency receipt: it commits with the cash, so a retry finds the event approved.
-    return save({ ...decided, before, after, differenceNgwee: difference, journalReference })
+    return save({ ...decided, beforeCassettes: storedCassettes(before), afterCassettes: storedCassettes(after), differences, differenceNgwee: kind === 'count' ? (moved.ZMW ?? 0) : 0, journalReference: refs.join(', ') || null })
   })
 }
 
@@ -852,8 +876,8 @@ export async function ensureAtmCashOpening(payload: Payload) {
     if (done.totalDocs) return
     let cassettes = 0, page = 1
     for (;;) {
-      const res = await payload.find({ collection: 'atms', req, depth: 0, limit: 200, page, overrideAccess: true, select: { cash: true } })
-      for (const a of res.docs) cassettes += cassetteValueNgwee(a.cash)
+      const res = await payload.find({ collection: 'atms', req, depth: 0, limit: 200, page, overrideAccess: true, select: { cassettes: true } as never })
+      for (const a of res.docs) cassettes += valueMinor(notesIn(cassettesOf(a), 'ZMW'))
       if (!res.hasNextPage) break
       page++
     }
@@ -882,9 +906,9 @@ export async function ledgerReport(payload: Payload) {
     // Foreign banknote books (cash only), shown when they have any activity.
     const foreign = [] as Awaited<ReturnType<typeof trialBalance>>[]
     for (const c of CASH_ONLY) foreign.push(await trialBalance(payload, r, c))
-    const atms: { id: number | string; terminalId: string; displayName?: string | null; status?: string | null; cash?: Partial<Record<NoteKey, number | null>> | null; lastCount?: { at?: string | null; difference: number } }[] = []
+    const atms: { id: number | string; terminalId: string; displayName?: string | null; status?: string | null; cassettes?: unknown; lastCount?: { at?: string | null; difference: number } }[] = []
     for (let page = 1; ; page++) {
-      const res = await payload.find({ collection: 'atms', req: r, depth: 0, limit: 200, page, overrideAccess: true, sort: 'terminalId', select: { terminalId: true, displayName: true, status: true, cash: true } })
+      const res = await payload.find({ collection: 'atms', req: r, depth: 0, limit: 200, page, overrideAccess: true, sort: 'terminalId', select: { terminalId: true, displayName: true, status: true, cassettes: true } as never })
       atms.push(...res.docs)
       if (!res.hasNextPage) break
     }

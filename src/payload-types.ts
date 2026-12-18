@@ -1817,26 +1817,42 @@ export interface Atm {
    */
   cashRevision?: number | null;
   /**
-   * Notes in the cassettes. Changed only by ATM cash events (load, unload, count, each approved by a second person) and by the machine as it pays out or takes deposits.
+   * One row per cassette: its position in the machine, currency, banknote and capacity. Change the layout only with the ATM in maintenance; a cassette holding notes cannot change currency or banknote, or be removed, until it is unloaded. The notes are booked only by ATM cash events and the machine.
    */
-  cash?: {
-    notes10?: number | null;
-    notes20?: number | null;
-    notes50?: number | null;
-    notes100?: number | null;
-    notes200?: number | null;
-  };
+  cassettes?:
+    | {
+        /**
+         * As labelled in the machine, for example C1.
+         */
+        position: string;
+        currency: 'ZMW' | 'ZAR' | 'USD' | 'EUR' | 'GBP' | 'CHF';
+        /**
+         * The value of the notes it holds, for example 100.
+         */
+        denomination: number;
+        /**
+         * Most notes it holds.
+         */
+        capacity: number;
+        /**
+         * Notes in it now (booked by cash events and the machine).
+         */
+        notes?: number | null;
+        status?: ('in-service' | 'fault' | 'removed') | null;
+        id?: string | null;
+      }[]
+    | null;
   /**
    * Required when creating a terminal. Write only. Paste a new random key (at least 32 characters) to connect or re-key this terminal. It is hashed and then discarded, so keep a copy for the terminal.
    */
   newTerminalKey?: string | null;
   keyHash?: string | null;
   /**
-   * Value of the notes loaded.
+   * Value of the notes loaded, per currency.
    */
   cashTotal?: string | null;
   /**
-   * Low means under K2,000 or fewer than 20 notes of any denomination loaded. Reload the machine.
+   * Empty or low cassettes in service (low: under 20% of capacity, or under 20 notes).
    */
   cashLevel?: string | null;
   connection?: string | null;
@@ -1964,7 +1980,20 @@ export interface AtmCashEvent {
   atm: number | Atm;
   kind: 'load' | 'unload' | 'count';
   /**
-   * For load and unload: the notes moved. For a count: every note found in the cassettes.
+   * One line per cassette, by its position in the machine. Load and unload: the notes put in or taken out. Count: the notes found in every cassette.
+   */
+  lines?:
+    | {
+        /**
+         * For example C1.
+         */
+        position: string;
+        notes: number;
+        id?: string | null;
+      }[]
+    | null;
+  /**
+   * Kwacha notes, for events recorded before cassettes had positions.
    */
   notes?: {
     notes10?: number | null;
@@ -1973,7 +2002,6 @@ export interface AtmCashEvent {
     notes100?: number | null;
     notes200?: number | null;
   };
-  valueKwacha?: string | null;
   /**
    * For example the cash-in-transit slip or seal number.
    */
@@ -1986,9 +2014,6 @@ export interface AtmCashEvent {
   requestedBy?: (number | null) | Admin;
   decidedBy?: (number | null) | Admin;
   decidedAt?: string | null;
-  /**
-   * Cassettes before the event. For a count, the cassettes when it was recorded: approval is refused if they have changed since.
-   */
   before?: {
     notes10?: number | null;
     notes20?: number | null;
@@ -1996,9 +2021,6 @@ export interface AtmCashEvent {
     notes100?: number | null;
     notes200?: number | null;
   };
-  /**
-   * Cassettes after the event.
-   */
   after?: {
     notes10?: number | null;
     notes20?: number | null;
@@ -2006,6 +2028,43 @@ export interface AtmCashEvent {
     notes100?: number | null;
     notes200?: number | null;
   };
+  /**
+   * Cassettes before the event. For a count, the cassettes when it was recorded: approval is refused if any cash has moved since.
+   */
+  beforeCassettes?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  /**
+   * Cassettes after the event.
+   */
+  afterCassettes?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  /**
+   * Counts only: counted minus recorded, per currency, in minor units. Negative is a shortage.
+   */
+  differences?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  differenceText?: string | null;
   /**
    * Counts only: the ATM cash revision when the count was recorded. Approval requires it to be unchanged.
    */
@@ -4125,14 +4184,16 @@ export interface AtmsSelect<T extends boolean = true> {
       };
   acceptsDeposits?: T;
   cashRevision?: T;
-  cash?:
+  cassettes?:
     | T
     | {
-        notes10?: T;
-        notes20?: T;
-        notes50?: T;
-        notes100?: T;
-        notes200?: T;
+        position?: T;
+        currency?: T;
+        denomination?: T;
+        capacity?: T;
+        notes?: T;
+        status?: T;
+        id?: T;
       };
   newTerminalKey?: T;
   keyHash?: T;
@@ -4195,6 +4256,13 @@ export interface AtmCashEventsSelect<T extends boolean = true> {
   reference?: T;
   atm?: T;
   kind?: T;
+  lines?:
+    | T
+    | {
+        position?: T;
+        notes?: T;
+        id?: T;
+      };
   notes?:
     | T
     | {
@@ -4204,7 +4272,6 @@ export interface AtmCashEventsSelect<T extends boolean = true> {
         notes100?: T;
         notes200?: T;
       };
-  valueKwacha?: T;
   reason?: T;
   status?: T;
   decisionNote?: T;
@@ -4229,6 +4296,10 @@ export interface AtmCashEventsSelect<T extends boolean = true> {
         notes100?: T;
         notes200?: T;
       };
+  beforeCassettes?: T;
+  afterCassettes?: T;
+  differences?: T;
+  differenceText?: T;
   cashRevision?: T;
   differenceNgwee?: T;
   differenceKwacha?: T;
