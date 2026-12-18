@@ -14,7 +14,7 @@ const privateCollections = [
   'scheduled-transfers', 'deposits', 'atm-sessions', 'atm-transactions', 'atms', 'cash-out-codes',
   'commitment-fees', 'otp-challenges', 'risk-flags', 'whatsapp-sessions', 'push-subscriptions',
   'job-applications', 'job-application-documents', 'support-requests', 'careers-audit', 'vacancies',
-  'folders', 'tags', 'gl-accounts', 'journal-entries', 'fx-rates', 'account-restrictions', 'kyc-reviews', 'atm-cash-events', 'holds', 'card-transactions', 'devices', 'login-events', 'staff-security-events', 'cash-currency-permissions', 'atm-fees',
+  'folders', 'tags', 'gl-accounts', 'journal-entries', 'fx-rates', 'account-restrictions', 'kyc-reviews', 'atm-cash-events', 'holds', 'card-transactions', 'devices', 'login-events', 'staff-security-events', 'cash-currency-permissions', 'atm-fees', 'atm-quotes',
   'gateway-messages', 'sanctions-entries', 'screening-hits', 'compliance-log', 'teller-drawers', 'teller-transactions',
 ]
 // Public by design: site images and published leadership profiles.
@@ -128,6 +128,15 @@ await check('GET /staff/reports/ledger shows no ledger data without login', asyn
   expect(/Sign in to the/.test(r.text), 'expected the sign-in message')
   expect(!/Trial balance|Reconciliation|Migration suspense/.test(r.text), 'ledger figures shown to an anonymous visitor')
 })
+
+// ATM host API: every operation needs a registered terminal key; without one nothing is quoted, paid or shown.
+for (const op of ['config', 'cash-currencies', 'cash-quote', 'cash-withdraw', 'withdraw', 'withdraw-result', 'balance']) {
+  await check(`POST /atm-api/${op} without a terminal key is refused`, async () => {
+    const r = await call(`/atm-api/${op}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer probe-not-a-terminal-key-000000000000' }, body: JSON.stringify({ currency: 'USD', amount: 100, quote: 'QATMPROBE000000' }) })
+    expect(r.status === 401, `expected 401, got ${r.status}: ${r.text.slice(0, 160)}`)
+    expect(!r.body || (!('quote' in r.body) && !('currencies' in r.body) && !('balance' in r.body)), 'ATM data returned without a terminal key')
+  })
+}
 
 // The card network accepts only authenticated messages through its adapter; anonymous or unsigned messages get nothing.
 for (const op of ['authorize', 'capture', 'reverse', 'refund']) {

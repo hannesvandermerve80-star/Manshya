@@ -184,6 +184,7 @@ export interface Config {
     'atm-sessions': AtmSession;
     'atm-cash-events': AtmCashEvent;
     'cash-currency-permissions': CashCurrencyPermission;
+    'atm-quotes': AtmQuote;
     users: User;
     applications: Application;
     'application-documents': ApplicationDocument;
@@ -244,6 +245,7 @@ export interface Config {
     'atm-sessions': AtmSessionsSelect<false> | AtmSessionsSelect<true>;
     'atm-cash-events': AtmCashEventsSelect<false> | AtmCashEventsSelect<true>;
     'cash-currency-permissions': CashCurrencyPermissionsSelect<false> | CashCurrencyPermissionsSelect<true>;
+    'atm-quotes': AtmQuotesSelect<false> | AtmQuotesSelect<true>;
     users: UsersSelect<false> | UsersSelect<true>;
     applications: ApplicationsSelect<false> | ApplicationsSelect<true>;
     'application-documents': ApplicationDocumentsSelect<false> | ApplicationDocumentsSelect<true>;
@@ -1802,6 +1804,10 @@ export interface Atm {
    * Shown to customers when they approve a session in the app.
    */
   displayName: string;
+  /**
+   * Where the machine stands: decides its own currency and which foreign banknotes it may pay out (see Cash currency permissions).
+   */
+  country: 'ZM' | 'ZA';
   status: 'commissioning' | 'online' | 'degraded' | 'offline' | 'maintenance' | 'retired';
   location: {
     address: string;
@@ -1902,6 +1908,30 @@ export interface AtmTransaction {
    * Notes paid out or accepted, by denomination.
    */
   notes?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  /**
+   * Currency of the notes paid out.
+   */
+  cashCurrency?: string | null;
+  /**
+   * Notes paid out, in minor units of the cash currency.
+   */
+  cashAmount?: number | null;
+  /**
+   * The quote the customer approved (rate, fees and total).
+   */
+  quote?: string | null;
+  /**
+   * Foreign exchange fee and ATM fee, in the account currency.
+   */
+  fees?:
     | {
         [k: string]: unknown;
       }
@@ -2118,6 +2148,82 @@ export interface CashCurrencyPermission {
   proposedBy?: (number | null) | Admin;
   decidedBy?: (number | null) | Admin;
   decidedAt?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * Written automatically. Read only.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "atm-quotes".
+ */
+export interface AtmQuote {
+  id: number;
+  reference: string;
+  terminal: number | Atm;
+  account: number | Account;
+  owner: number | User;
+  country: string;
+  cashCurrency: string;
+  accountCurrency: string;
+  /**
+   * Minor units of the cash currency.
+   */
+  cashAmount: number;
+  /**
+   * Banknotes to pay out, by denomination.
+   */
+  notes:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  /**
+   * 1 unit of the account currency = this many units of the cash currency.
+   */
+  rate?: string | null;
+  inverseRate?: string | null;
+  /**
+   * Cost of the notes in the account currency (minor units).
+   */
+  cost: number;
+  fxFee: number;
+  atmFee: number;
+  /**
+   * Total taken from the account (minor units).
+   */
+  debitAmount: number;
+  converted?: boolean | null;
+  rateReference?: string | null;
+  feeReference?: string | null;
+  expiresAt: string;
+  status: 'open' | 'used';
+  /**
+   * The ATM transaction that used this quote.
+   */
+  transaction?: string | null;
   createdBy?:
     | ({
         relationTo: 'users';
@@ -3477,6 +3583,10 @@ export interface PayloadLockedDocument {
         value: number | CashCurrencyPermission;
       } | null)
     | ({
+        relationTo: 'atm-quotes';
+        value: number | AtmQuote;
+      } | null)
+    | ({
         relationTo: 'users';
         value: number | User;
       } | null)
@@ -4174,6 +4284,7 @@ export interface TellerTransactionsSelect<T extends boolean = true> {
 export interface AtmsSelect<T extends boolean = true> {
   terminalId?: T;
   displayName?: T;
+  country?: T;
   status?: T;
   location?:
     | T
@@ -4223,6 +4334,10 @@ export interface AtmTransactionsSelect<T extends boolean = true> {
   amount?: T;
   amountKwacha?: T;
   notes?: T;
+  cashCurrency?: T;
+  cashAmount?: T;
+  quote?: T;
+  fees?: T;
   ledgerReference?: T;
   note?: T;
   createdBy?: T;
@@ -4325,6 +4440,37 @@ export interface CashCurrencyPermissionsSelect<T extends boolean = true> {
   proposedBy?: T;
   decidedBy?: T;
   decidedAt?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "atm-quotes_select".
+ */
+export interface AtmQuotesSelect<T extends boolean = true> {
+  reference?: T;
+  terminal?: T;
+  account?: T;
+  owner?: T;
+  country?: T;
+  cashCurrency?: T;
+  accountCurrency?: T;
+  cashAmount?: T;
+  notes?: T;
+  rate?: T;
+  inverseRate?: T;
+  cost?: T;
+  fxFee?: T;
+  atmFee?: T;
+  debitAmount?: T;
+  converted?: T;
+  rateReference?: T;
+  feeReference?: T;
+  expiresAt?: T;
+  status?: T;
+  transaction?: T;
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;
@@ -5189,6 +5335,7 @@ export interface CollectionQueryWidget {
       | 'atm-sessions'
       | 'atm-cash-events'
       | 'cash-currency-permissions'
+      | 'atm-quotes'
       | 'users'
       | 'applications'
       | 'application-documents'
@@ -5261,6 +5408,7 @@ export interface ActivityWidget {
           | 'atm-sessions'
           | 'atm-cash-events'
           | 'cash-currency-permissions'
+          | 'atm-quotes'
           | 'users'
           | 'applications'
           | 'application-documents'

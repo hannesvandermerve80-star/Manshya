@@ -31,6 +31,13 @@ export const atmLimits = () => ({
   loginSeconds: 120,
 })
 
+/** ATM limits in an account's currency (debits, including fees). Kwacha uses the settings above; rand ATM_*_ZAR. */
+export function atmLimitsFor(currency: 'ZMW' | 'ZAR') {
+  if (currency === 'ZMW') return atmLimits()
+  const n = (name: string, d: number) => { const v = Number(process.env[`${name}_ZAR`]); return Math.round((Number.isFinite(v) && v > 0 ? v : d) * 100) }
+  return { ...atmLimits(), perWithdrawal: n('ATM_WITHDRAW_LIMIT', 3000), perDayWithdrawal: n('ATM_DAILY_LIMIT', 5000), perDeposit: n('ATM_DEPOSIT_LIMIT', 10000) }
+}
+
 /** Keyed hashes only: a database copy never holds a terminal key, login code or session token. */
 export const atmHash = (payload: Payload, kind: 'key' | 'code' | 'token', value: string) => createHmac('sha256', payload.secret).update(`atm:${kind}:${value}`).digest('hex')
 export const newSecret = (bytes = 24) => randomBytes(bytes).toString('hex')
@@ -188,3 +195,64 @@ export function moveNotes(cassettes: CassetteRow[], currency: LedgerCurrency, no
 
 /** A row as stored (the Payload array field). */
 export const storedCassettes = (rows: CassetteRow[]) => rows.map(r => ({ ...(r.id ? { id: r.id } : {}), position: r.position, currency: r.currency, denomination: r.denomination, capacity: r.capacity, notes: r.notes, status: r.status }))
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Note planning in any currency (the kwacha functions above are the same rules for K10 to K200).
+// ---------------------------------------------------------------------------------------------------------------------
+const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a)
+/** The smallest amount steps the banknotes of a currency can make (US$5 for 5/10/20…, K10 for kwacha). */
+export const noteStep = (currency: LedgerCurrency) => LEDGER_CURRENCY_INFO[currency].notes.reduce(gcd)
+
+/**
+ * The fewest notes of `currency` that make exactly `major` (whole units), from `available` (notes by denomination),
+ * using only `allowed` denominations, within the dispenser limit; or null.
+ */
+export function planCash(currency: LedgerCurrency, major: number, available: NotesByDenomination, allowed: readonly number[] = LEDGER_CURRENCY_INFO[currency].notes, limit = maxNotes()): NotesByDenomination | null {
+  const notes = LEDGER_CURRENCY_INFO[currency].notes
+  const step = noteStep(currency)
+  if (!Number.isSafeInteger(major) || major <= 0 || major % step !== 0 || major / step > 10_000) return null // bounded work per request (above any ATM limit)
+  const units = major / step
+  const denoms = notes.filter(d => allowed.includes(d) && (available[d] ?? 0) > 0)
+  let best: number[] = Array(units + 1).fill(Infinity); best[0] = 0
+  const choice: number[][] = []
+  for (const d of denoms) {
+    const du = d / step, cap = Math.min(available[d] ?? 0, Math.floor(units / du), limit)
+    const next: number[] = Array(units + 1).fill(Infinity), took: number[] = Array(units + 1).fill(0)
+    for (let u = 0; u <= units; u++) for (let k = 0; k <= cap && k * du <= u; k++) {
+      const c = best[u - k * du] + k
+      if (c < next[u]) { next[u] = c; took[u] = k }
+    }
+    best = next; choice.push(took)
+  }
+  if (!Number.isFinite(best[units]) || best[units] > limit) return null
+  const plan: NotesByDenomination = Object.fromEntries(notes.map(d => [d, 0]))
+  let u = units
+  for (let i = denoms.length - 1; i >= 0; i--) { const k = choice[i][u]; plan[denoms[i]] = k; u -= k * (denoms[i] / step) }
+  return u === 0 ? plan : null
+}
+
+/** Note mixes for `major` in `currency`: fewest notes, each single banknote, then smaller-notes mixes; at most 5. */
+export function cashOptions(currency: LedgerCurrency, major: number, available: NotesByDenomination, limit = maxNotes()): NotesByDenomination[] {
+  const notes = LEDGER_CURRENCY_INFO[currency].notes
+  const candidates = [planCash(currency, major, available, notes, limit), ...notes.map(d => planCash(currency, major, available, [d], limit)), planCash(currency, major, available, notes.slice(1), limit), planCash(currency, major, available, notes.slice(2), limit)]
+  const seen = new Set<string>(), out: NotesByDenomination[] = []
+  for (const p of candidates) { if (!p) continue; const k = JSON.stringify(p); if (!seen.has(k)) { seen.add(k); out.push(p) } }
+  return out.slice(0, 5)
+}
+
+/** The problem with a note mix the customer chose in `currency`, or null; the mix as numbers when fine. */
+export function chosenCashProblem(currency: LedgerCurrency, chosen: unknown, major: number, available: NotesByDenomination, limit = maxNotes()): string | null {
+  if (!chosen || typeof chosen !== 'object' || Array.isArray(chosen)) return 'Choose your notes.'
+  const info = LEDGER_CURRENCY_INFO[currency]
+  const n: NotesByDenomination = {}
+  for (const [k, v] of Object.entries(chosen as Record<string, unknown>)) {
+    if (!info.notes.includes(Number(k))) return `Choose ${info.notes.map(d => `${info.symbol}${d}`).join(', ')} notes.`
+    if (!Number.isSafeInteger(v) || (v as number) < 0) return 'Choose whole notes.'
+    n[Number(k)] = v as number
+  }
+  if (Object.entries(n).reduce((s, [d, c]) => s + Number(d) * c, 0) !== major) return 'Those notes do not add up to the amount.'
+  if (Object.values(n).reduce((s, c) => s + c, 0) > limit) return `This machine pays at most ${limit} notes at a time.`
+  for (const [d, c] of Object.entries(n)) if (c > (available[Number(d)] ?? 0)) return `This machine does not have enough ${info.symbol}${d} notes. Choose other notes.`
+  return null
+}
+export const describeCash = (currency: LedgerCurrency, plan: NotesByDenomination) => LEDGER_CURRENCY_INFO[currency].notes.filter(d => plan[d]).map(d => `${plan[d]} × ${LEDGER_CURRENCY_INFO[currency].symbol}${d}`).join(' + ')

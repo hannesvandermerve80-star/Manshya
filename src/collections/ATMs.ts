@@ -36,6 +36,7 @@ export const ATMs: CollectionConfig = {
   fields: [
     { name: 'terminalId', type: 'text', required: true, unique: true, index: true, maxLength: 24, admin: { description: 'Printed on the machine, for example MAN-0001.' } },
     { name: 'displayName', type: 'text', required: true, maxLength: 80, admin: { description: 'Shown to customers when they approve a session in the app.' } },
+    { name: 'country', type: 'select', required: true, defaultValue: 'ZM', index: true, options: [{ label: 'Zambia', value: 'ZM' }, { label: 'South Africa', value: 'ZA' }], admin: { description: 'Where the machine stands: decides its own currency and which foreign banknotes it may pay out (see Cash currency permissions).' } },
     { name: 'status', type: 'select', required: true, defaultValue: 'commissioning', index: true, options: ['commissioning', 'online', 'degraded', 'offline', 'maintenance', 'retired'] },
     { name: 'location', type: 'group', fields: [
       { name: 'address', type: 'text', required: true }, { name: 'city', type: 'text', required: true },

@@ -8,9 +8,9 @@ import { looksLikeStructuring, requireOutflowAllowed } from './compliance'
 import { startOfLusakaDay } from './atm'
 export { cashAccountOfPosting } from './gl'
 import { CHART, CODES_BY_CURRENCY } from './gl'
-import { CASH_ONLY, currencyOf, moneySetting, type Currency, type LedgerCurrency } from './currency'
+import { CASH_ONLY, currencyOf, formatLedgerAmount, moneySetting, type Currency, type LedgerCurrency } from './currency'
 import { quote, rateMaxAgeHours } from './fx-rates'
-import { cassettesOf, moveNotes, notesIn, notesProblem, storedCassettes, valueMinor, type CassetteRow, type NotesByDenomination } from './atm'
+import { cassettesOf, moveNotes, notesFromJournal, notesIn, notesProblem, storedCassettes, valueMinor, type CassetteRow, type NotesByDenomination } from './atm'
 import { accountRestrictions, restrictionRefusal } from './restrictions'
 import { assessOutflow, flagForReview, refuseBlocked, type Assessment, type FraudContext } from './fraud'
 export { maskName }
@@ -1031,5 +1031,95 @@ export async function postCardEntry(payload: Payload, req: Partial<PayloadReques
     accountId: input.accountId, direction: purchase ? 'debit' : 'credit', amount: input.amount, type: input.kind, contra: '2400',
     captureHold: purchase ? input.holdId : undefined, allowApproved: false,
     narrative: `${purchase ? 'Card payment' : 'Card refund'}: ${input.merchantName}`.slice(0, 200), groupId: randomUUID(), reference: `CRD-${input.networkReference}`,
+  })
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Cash at an ATM from a quote (multi-currency withdrawal engine, src/lib/atm-cash.ts).
+// ---------------------------------------------------------------------------------------------------------------------
+type QuoteDoc = { id: number | string; reference: string; status: string; expiresAt: string; terminal: unknown; account: unknown; cashCurrency: string; accountCurrency: string; cashAmount: number; notes: unknown; cost: number; fxFee: number; atmFee: number; debitAmount: number; converted?: boolean | null }
+const idOfRel = (v: unknown) => (v && typeof v === 'object' ? (v as { id: number | string }).id : (v as number | string))
+
+/**
+ * The customer's side and the bank's side of cash from a quote, as journal lines (for the payout, or mirrored for a
+ * reversal). Same currency: the account against ATM cash (1020), the ATM fee to fee income (4100). Converted: the
+ * account against the foreign exchange position (1970) in the account currency, fees to FX income (4300) and fee
+ * income (4100); then a second journal in the banknote currency, position (1970) against ATM cash (1020).
+ */
+function quoteLines(q: QuoteDoc, payout: boolean) {
+  const out = payout ? 'credit' : 'debit', back = payout ? 'debit' : 'credit'
+  const fees = q.fxFee + q.atmFee
+  const extra: JournalLine[] = q.converted
+    ? [...(fees ? [{ code: '1970' as GlCode, side: back, amount: fees } as JournalLine] : []), ...(q.fxFee ? [{ code: '4300' as GlCode, side: out, amount: q.fxFee } as JournalLine] : []), ...(q.atmFee ? [{ code: '4100' as GlCode, side: out, amount: q.atmFee } as JournalLine] : [])]
+    : q.atmFee ? [{ code: '1020', side: back, amount: q.atmFee }, { code: '4100', side: out, amount: q.atmFee }] : []
+  const cashLines: JournalLine[] = [{ code: '1970', side: back, amount: q.cashAmount }, { code: '1020', side: out, amount: q.cashAmount }]
+  return { contra: (q.converted ? '1970' : '1020') as GlCode, extra, cashLines }
+}
+
+/**
+ * Pay cash from a quote: in one database transaction, use the quote once (refused if used, expired, or for another
+ * account or machine), apply the customer's compliance position, take the total from the account, take the notes from
+ * the cassettes, write the journals, and record the ATM transaction (authorised until the machine confirms).
+ */
+export async function postAtmCashWithdrawal(payload: Payload, input: { quoteReference: string; accountId: number | string; atmId: number | string; reference: string; ownerId: number | string; record: (entry: Awaited<ReturnType<typeof post>>, quote: QuoteDoc, req: Partial<PayloadRequest>) => Promise<unknown> }) {
+  requireBankingLive()
+  requirePayoutsOpen()
+  return inLedgerTransaction(payload, undefined, async req => {
+    const r = req as PayloadRequest
+    const q = (await payload.find({ collection: 'atm-quotes', req: r, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: input.quoteReference } } })).docs[0] as unknown as QuoteDoc | undefined
+    if (!q || String(idOfRel(q.account)) !== String(input.accountId) || String(idOfRel(q.terminal)) !== String(input.atmId)) throw new APIError('This quote is not valid. Please start again.', 409)
+    if (q.status !== 'open') throw new APIError('This quote has already been used.', 409)
+    if (Date.parse(q.expiresAt) <= Date.now()) throw new APIError('This quote has expired. Get a new quote: the rate may have changed.', 409)
+    await payload.update({ collection: 'atm-quotes', id: q.id, req: r, depth: 0, overrideAccess: true, data: { status: 'used', transaction: input.reference } as never })
+    await payoutAllowed(payload, r, input.accountId, q.debitAmount, undefined)
+    const notes = notesFromJournal(q.notes)
+    if (valueMinor(notes) !== q.cashAmount) throw new APIError('The notes do not add up to the amount.', 500)
+    const { contra, extra, cashLines } = quoteLines(q, true)
+    const cashCurrency = q.cashCurrency as LedgerCurrency
+    const entry = await post(payload, req, {
+      accountId: input.accountId, direction: 'debit', amount: q.debitAmount, type: 'withdrawal', contra, extraLines: extra,
+      cassette: q.converted ? undefined : { atmId: input.atmId, notes, direction: 'remove', atMachine: true, currency: cashCurrency },
+      narrative: `ATM cash ${formatLedgerAmount(q.cashAmount, cashCurrency)} (quote ${q.reference})`, groupId: randomUUID(), reference: `WDR-${input.reference}`,
+    })
+    if (q.converted) {
+      // The banknote side, in the banknote currency: the notes leave the cassettes with the position movement.
+      await applyCassette(payload, req, { atmId: input.atmId, notes, direction: 'remove', atMachine: true, currency: cashCurrency })
+      await writeJournal(payload, req, { reference: `WDR-${input.reference}-${cashCurrency}`, groupId: `atm-${input.reference}`, source: 'atm-cash', narrative: `ATM cash ${formatLedgerAmount(q.cashAmount, cashCurrency)} sold (quote ${q.reference})`, currency: cashCurrency, lines: cashLines })
+    }
+    await input.record(entry, q, req)
+    return { entry, quote: q }
+  })
+}
+
+/**
+ * The machine did not pay out (it reported so, or staff found the cash still there): return everything taken (the cost
+ * and both fees) and put the notes back, once. Decided from the ATM transaction read inside this transaction: one that
+ * is already completed (cash paid) or reversed is left alone.
+ */
+export async function reverseAtmCashWithdrawal(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { transactionId: number | string; reason: string; resolution?: Record<string, unknown>; onlyUnconfirmed?: boolean }) {
+  requireBankingLive()
+  return inLedgerTransaction(payload, req, async request => {
+    const r = request as PayloadRequest
+    const tx = await payload.findByID({ collection: 'atm-transactions', id: input.transactionId, req: r, depth: 0, overrideAccess: true })
+    if (tx.status === 'completed') throw new APIError('This payout was already settled as paid. Nothing was refunded.', 409)
+    if (tx.status !== 'authorized' && tx.status !== 'unconfirmed') throw new APIError('This payout was already settled.', 409)
+    if (input.onlyUnconfirmed && tx.status !== 'unconfirmed') throw new APIError('This payout was settled meanwhile. Reload it before deciding.', 409)
+    const q = (await payload.find({ collection: 'atm-quotes', req: r, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: tx.quote } } })).docs[0] as unknown as QuoteDoc | undefined
+    if (!q) throw new APIError('The quote for this payout is missing. Settle it by adjustment and an ATM cash count.', 409)
+    const atmId = idOfRel(tx.terminal), accountId = idOfRel(tx.account)
+    const notes = notesFromJournal(q.notes)
+    const { contra, extra, cashLines } = quoteLines(q, false)
+    const cashCurrency = q.cashCurrency as LedgerCurrency
+    const entry = await post(payload, request, {
+      accountId, direction: 'credit', amount: q.debitAmount, type: 'reversal', relatedReference: tx.ledgerReference ?? undefined, contra, extraLines: extra,
+      cassette: q.converted ? undefined : { atmId, notes, direction: 'add', currency: cashCurrency },
+      narrative: `${input.reason} (${tx.reference})`.slice(0, 200), groupId: randomUUID(), reference: `REV-${tx.reference}`,
+    })
+    if (q.converted) {
+      await applyCassette(payload, request, { atmId, notes, direction: 'add', currency: cashCurrency })
+      await writeJournal(payload, request, { reference: `REV-${tx.reference}-${cashCurrency}`, groupId: `atm-${tx.reference}`, source: 'atm-cash', narrative: `ATM cash ${formatLedgerAmount(q.cashAmount, cashCurrency)} not paid out (${tx.reference})`, currency: cashCurrency, lines: cashLines })
+    }
+    await payload.update({ collection: 'atm-transactions', id: tx.id, req: r, depth: 0, overrideAccess: true, context: { atmSettlement: true }, data: { status: 'reversed', ...(input.resolution ?? {}) } as never })
+    return entry
   })
 }

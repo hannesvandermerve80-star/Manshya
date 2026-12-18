@@ -1,10 +1,11 @@
 import { APIError, type CollectionConfig } from 'payload'
 import { hasRole, hasRoleField, noField } from './banking-access'
 import { notesFromJournal } from '../lib/atm'
-import { cashAccountOfPosting, inLedgerTransaction, postAdjustment } from '../lib/ledger'
+import { cashAccountOfPosting, inLedgerTransaction, postAdjustment, reverseAtmCashWithdrawal } from '../lib/ledger'
 import { cashSendDispensed, cashSendNotPaid } from '../lib/staff-money'
 import { addNotification, ownerId } from '../lib/alerts'
 import { formatMoney } from '../lib/money'
+import { currencyOf, formatLedgerAmount } from '../lib/currency'
 
 /** Journal of everything an ATM did. The money itself lives in the ledger (transactions); this records the machine side. */
 export const ATMTransactions: CollectionConfig = {
@@ -35,6 +36,17 @@ export const ATMTransactions: CollectionConfig = {
       const account = typeof originalDoc.account === 'object' ? originalDoc.account.id : originalDoc.account
       const terminal = typeof originalDoc.terminal === 'object' ? originalDoc.terminal.id : originalDoc.terminal
       if (originalDoc.type === 'deposit' || originalDoc.type === 'transfer') throw new APIError('Only cash payouts can be reversed here.', 409)
+      // A withdrawal from a quote (any banknote currency, with fees): everything taken comes back and the notes return
+      // to the cassettes of their currency, in one transaction, once.
+      if (originalDoc.quote) {
+        await reverseAtmCashWithdrawal(req.payload, req, { transactionId: originalDoc.id, onlyUnconfirmed: true, reason: `ATM cash was not paid out`, resolution: { resolvedBy: req.user?.id, resolvedAt: data.resolvedAt, resolutionNote: note } })
+        try {
+          const acc = await req.payload.findByID({ collection: 'accounts', id: account, depth: 0, overrideAccess: true })
+          await addNotification(req.payload, undefined, ownerId(acc.owner), 'ATM withdrawal returned', `${formatLedgerAmount(originalDoc.amount, currencyOf(acc.currency))} from ATM withdrawal ${originalDoc.reference} (fees included) has been returned to account ${acc.accountNumber}, because the machine did not pay out the cash.`, 'money')
+        } catch (error) { req.payload.logger.warn(`[atm] return notice for ${originalDoc.reference} not saved: ${error instanceof Error ? error.message : 'unknown error'}`) }
+        data.status = 'reversed'
+        return data
+      }
       // Since the ATM cash cut-over a payout came out of cash in ATMs (1020): the notes go back with the money. An older
       // payout has no ATM cash line to unwind, so the notes stay as recorded and the next cassette count corrects them.
       const contra = await cashAccountOfPosting(req.payload, req, originalDoc.ledgerReference)
@@ -67,6 +79,11 @@ export const ATMTransactions: CollectionConfig = {
     { name: 'amount', label: 'Amount', access: { update: noField }, type: 'number', min: 0, admin: { components: { Cell: '/components/admin/KwachaCell#KwachaCell' }, description: 'Ngwee (100 ngwee = K1).' } },
     { name: 'amountKwacha', type: 'text', virtual: true, access: { update: noField }, admin: { readOnly: true }, hooks: { afterRead: [({ siblingData }) => (Number(siblingData?.amount ?? 0) / 100).toFixed(2)] } },
     { name: 'notes', access: { update: noField }, type: 'json', admin: { description: 'Notes paid out or accepted, by denomination.' } },
+    // Withdrawals from a quote (multi-currency engine): what the customer saw and approved. 'amount' is the account debit.
+    { name: 'cashCurrency', access: { update: noField }, type: 'text', admin: { readOnly: true, description: 'Currency of the notes paid out.' } },
+    { name: 'cashAmount', access: { update: noField }, type: 'number', admin: { readOnly: true, description: 'Notes paid out, in minor units of the cash currency.' } },
+    { name: 'quote', access: { update: noField }, type: 'text', index: true, admin: { readOnly: true, description: 'The quote the customer approved (rate, fees and total).' } },
+    { name: 'fees', access: { update: noField }, type: 'json', admin: { readOnly: true, description: 'Foreign exchange fee and ATM fee, in the account currency.' } },
     { name: 'ledgerReference', access: { update: noField }, type: 'text', index: true },
     { name: 'note', access: { update: noField }, type: 'text' },
   ],
