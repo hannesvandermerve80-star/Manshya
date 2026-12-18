@@ -8,7 +8,7 @@ import { looksLikeStructuring, requireOutflowAllowed } from './compliance'
 import { startOfLusakaDay } from './atm'
 export { cashAccountOfPosting } from './gl'
 import { CHART, CODES_BY_CURRENCY } from './gl'
-import { currencyOf, moneySetting, type Currency } from './currency'
+import { CASH_ONLY, currencyOf, moneySetting, type Currency } from './currency'
 import { quote, rateMaxAgeHours } from './fx-rates'
 import { cashFields, cassetteOf, DENOMINATIONS, type NoteKey } from './atm'
 import { accountRestrictions, restrictionRefusal } from './restrictions'
@@ -879,6 +879,9 @@ export async function ledgerReport(payload: Payload) {
   const read = async (req: Partial<PayloadRequest>) => {
     const r = req as PayloadRequest
     const [tb, tbZar, rec] = [await trialBalance(payload, r, 'ZMW'), await trialBalance(payload, r, 'ZAR'), await reconcile(payload, r)]
+    // Foreign banknote books (cash only), shown when they have any activity.
+    const foreign = [] as Awaited<ReturnType<typeof trialBalance>>[]
+    for (const c of CASH_ONLY) foreign.push(await trialBalance(payload, r, c))
     const atms: { id: number | string; terminalId: string; displayName?: string | null; status?: string | null; cash?: Partial<Record<NoteKey, number | null>> | null; lastCount?: { at?: string | null; difference: number } }[] = []
     for (let page = 1; ; page++) {
       const res = await payload.find({ collection: 'atms', req: r, depth: 0, limit: 200, page, overrideAccess: true, sort: 'terminalId', select: { terminalId: true, displayName: true, status: true, cash: true } })
@@ -890,7 +893,7 @@ export async function ledgerReport(payload: Payload) {
       if (last) a.lastCount = { at: last.decidedAt, difference: last.differenceNgwee ?? 0 }
     }
     const pendingCashEvents = (await payload.count({ collection: 'atm-cash-events', req: r, overrideAccess: true, where: { status: { equals: 'pending' } } })).totalDocs
-    return { tb, tbZar, rec, atms, pendingCashEvents }
+    return { tb, tbZar, foreign, rec, atms, pendingCashEvents }
   }
   return ledgerTransactionsReady(payload) ? inLedgerTransaction(payload, undefined, read) : read({})
 }

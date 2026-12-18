@@ -3220,6 +3220,61 @@ await check('the general ledger cut-over runs once only', async () => {
     const failed = (await reconcile(payload)).checks.filter(c => !c.ok && !/cut-over/.test(c.name)).map(c => c.name)
     assert.deepEqual(failed, [])
   })
+  await check('ATM cash currencies: foreign banknote books hold only cash and the FX position; foreign cash is off until an approved permission; quotes use only approved, fresh rates and fees', async () => {
+    const atmFx = await import('../../src/lib/atm-fx')
+    const st = (u: { id: number }) => ({ ...u, collection: 'admins' }) as never
+    const [t1, t2, c1, c2] = [await mkAdmin('treasury', 'afx-t1'), await mkAdmin('treasury', 'afx-t2'), await mkAdmin('compliance', 'afx-c1'), await mkAdmin('compliance', 'afx-c2')]
+    // A US dollar journal may use only the banknote, cash-difference, FX-position and suspense accounts.
+    await inLedgerTransaction(payload, undefined, req => writeJournal(payload, req, { reference: `USD-OK-${run}`, groupId: `usd-${run}`, source: 'test', narrative: 'usd position', currency: 'USD', lines: [{ code: '1020', side: 'debit', amount: 100 }, { code: '1970', side: 'credit', amount: 100 }] }))
+    await assert.rejects(inLedgerTransaction(payload, undefined, req => writeJournal(payload, req, { reference: `USD-BAD-${run}`, groupId: `usd-${run}`, source: 'test', narrative: 'usd deposit', currency: 'USD', lines: [{ code: '2010', side: 'credit', amount: 100 }, { code: '1970', side: 'debit', amount: 100 }] })))
+    const rec = await reconcile(payload)
+    const usdCheck = rec.checks.find(c => c.name.startsWith('USD trial balance'))
+    assert.ok(usdCheck?.ok, 'USD book balanced and reconciled on its own')
+    const usdTb = await trialBalance(payload, undefined, 'USD')
+    assert.ok(usdTb.rows.every(r => ['1020', '1900', '1960', '1970'].includes(r.code)))
+    // Rates: to banknote currencies only from an account currency; maker-checker as for transfers.
+    await denied(payload.create({ collection: 'fx-rates', ...as(st(t1)), data: { from: 'USD', to: 'ZMW', rate: '27.4', feeBps: 0, feeMinimumMajor: 0, source: 'Dealer' } as never }))
+    const rate = await payload.create({ collection: 'fx-rates', ...as(st(t1)), data: { from: 'ZMW', to: 'USD', rate: '0.0365', feeBps: 150, feeMinimumMajor: 10, source: `Dealer ${run}` } as never })
+    // Foreign cash is off: no permission yet, even with a rate in force.
+    await payload.update({ collection: 'fx-rates', id: rate.id, ...as(st(t2)), data: { status: 'approved' } as never })
+    await assert.rejects(atmFx.quoteAtmCash(payload, undefined, { country: 'ZM', accountCurrency: 'ZMW', cashCurrency: 'USD', cashAmount: 10_000 }), /not available at ATMs in Zambia/)
+    assert.deepEqual(await atmFx.allowedCashCurrencies(payload, undefined, 'ZM'), ['ZMW'])
+    // Permissions: never for the home currency, approval reference required, a second compliance officer approves.
+    await denied(payload.create({ collection: 'cash-currency-permissions', ...as(st(c1)), data: { country: 'ZM', currency: 'ZMW', action: 'enable', authorisationReference: 'BoZ/1/2026' } as never }))
+    await denied(payload.create({ collection: 'cash-currency-permissions', ...as(st(c1)), data: { country: 'ZM', currency: 'USD', action: 'enable' } as never }))
+    await denied(payload.create({ collection: 'cash-currency-permissions', ...as(st(t1)), data: { country: 'ZM', currency: 'USD', action: 'enable', authorisationReference: 'BoZ/1/2026' } as never }))
+    const perm = await payload.create({ collection: 'cash-currency-permissions', ...as(st(c1)), data: { country: 'ZM', currency: 'USD', action: 'enable', authorisationReference: `BoZ/AD/${run}` } as never })
+    await denied(payload.update({ collection: 'cash-currency-permissions', id: perm.id, ...as(st(c1)), data: { status: 'approved' } as never }))
+    await assert.rejects(atmFx.quoteAtmCash(payload, undefined, { country: 'ZM', accountCurrency: 'ZMW', cashCurrency: 'USD', cashAmount: 10_000 }), /not available/)
+    await payload.update({ collection: 'cash-currency-permissions', id: perm.id, ...as(st(c2)), data: { status: 'approved' } as never })
+    await denied(payload.update({ collection: 'cash-currency-permissions', id: perm.id, ...as(st(c2)), data: { country: 'ZA' } as never }))
+    // On in Zambia only.
+    await assert.rejects(atmFx.quoteAtmCash(payload, undefined, { country: 'ZA', accountCurrency: 'ZMW', cashCurrency: 'USD', cashAmount: 10_000 }), /South Africa/)
+    // Fee: maker-checker by treasury; applied only once approved.
+    const fee = await payload.create({ collection: 'atm-fees', ...as(st(t1)), data: { country: 'ZM', cashCurrency: 'USD', accountCurrency: 'ZMW', fixedMajor: 15, bps: 0 } as never })
+    let q = await atmFx.quoteAtmCash(payload, undefined, { country: 'ZM', accountCurrency: 'ZMW', cashCurrency: 'USD', cashAmount: 10_000 })
+    assert.equal(q.atmFee, 0, 'a proposed fee is not charged')
+    await denied(payload.update({ collection: 'atm-fees', id: fee.id, ...as(st(t1)), data: { status: 'approved' } as never }))
+    await payload.update({ collection: 'atm-fees', id: fee.id, ...as(st(t2)), data: { status: 'approved' } as never })
+    q = await atmFx.quoteAtmCash(payload, undefined, { country: 'ZM', accountCurrency: 'ZMW', cashCurrency: 'USD', cashAmount: 10_000 })
+    assert.deepEqual({ cost: q.cost, fxFee: q.fxFee, atmFee: q.atmFee, debit: q.debitAmount, inverse: q.inverseRate, converted: q.converted }, { cost: 273_973, fxFee: 4_110, atmFee: 1_500, debit: 279_583, inverse: '27.39726027', converted: true })
+    assert.equal(q.rateReference, (rate as { reference?: string }).reference)
+    // Home currency: no rate, no permission needed; a K50 fee set for kwacha.
+    const kFee = await payload.create({ collection: 'atm-fees', ...as(st(t1)), data: { country: 'ZM', cashCurrency: 'ZMW', accountCurrency: 'ZMW', fixedMajor: 5, bps: 50 } as never })
+    await payload.update({ collection: 'atm-fees', id: kFee.id, ...as(st(t2)), data: { status: 'approved' } as never })
+    const home = await atmFx.quoteAtmCash(payload, undefined, { country: 'ZM', accountCurrency: 'ZMW', cashCurrency: 'ZMW', cashAmount: 100_000 })
+    assert.deepEqual([home.cost, home.fxFee, home.atmFee, home.debitAmount, home.converted], [100_000, 0, 1_000, 101_000, false])
+    // A stale rate is never used: age the approval past FX_RATE_MAX_AGE_HOURS.
+    await payload.db.updateOne({ collection: 'fx-rates', id: rate.id, data: { decidedAt: new Date(Date.now() - 25 * 3_600_000).toISOString() } } as never)
+    await assert.rejects(atmFx.quoteAtmCash(payload, undefined, { country: 'ZM', accountCurrency: 'ZMW', cashCurrency: 'USD', cashAmount: 10_000 }), /not available right now/)
+    // Switching off (approved) stops it again; the newest decision is the one in force.
+    const off = await payload.create({ collection: 'cash-currency-permissions', ...as(st(c2)), data: { country: 'ZM', currency: 'USD', action: 'disable' } as never })
+    await payload.update({ collection: 'cash-currency-permissions', id: off.id, ...as(st(c1)), data: { status: 'approved' } as never })
+    assert.equal(await atmFx.cashCurrencyAllowed(payload, undefined, 'ZM', 'USD'), false)
+    // Nothing deletes these records.
+    await denied(payload.delete({ collection: 'cash-currency-permissions', id: perm.id, ...as(st(c1)) }))
+    await denied(payload.delete({ collection: 'atm-fees', id: fee.id, ...as(st(t1)) }))
+  })
   await check('Staff roles: each role reaches only the records its job needs; customer data is closed to HR and treasury; only super admins delete customers or applications', async () => {
     const roles = ['operations', 'teller', 'compliance', 'support', 'hr', 'treasury', 'finance', 'audit', 'super-admin'] as const
     const staffOf = Object.fromEntries(await Promise.all(roles.map(async r => [r, await mkAdmin(r, `matrix-${r}`)]))) as Record<typeof roles[number], { id: number }>

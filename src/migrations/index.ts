@@ -39,6 +39,7 @@ import * as migration_20261218_073601_atm_notes_10_200 from './20261218_073601_a
 import * as migration_20261218_080153_devices_login_events from './20261218_080153_devices_login_events';
 import * as migration_20261218_084330_fraud_scoring from './20261218_084330_fraud_scoring';
 import * as migration_20261218_182329_staff_mfa from './20261218_182329_staff_mfa';
+import * as migration_20261218_204441_atm_fx_foundation from './20261218_204441_atm_fx_foundation';
 
 export const migrations = [
   {
@@ -244,6 +245,11 @@ export const migrations = [
   {
     up: migration_20261218_182329_staff_mfa.up,
     down: migration_20261218_182329_staff_mfa.down,
-    name: '20261218_182329_staff_mfa'
+    name: '20261218_182329_staff_mfa',
+  },
+  {
+    up: migration_20261218_204441_atm_fx_foundation.up,
+    down: migration_20261218_204441_atm_fx_foundation.down,
+    name: '20261218_204441_atm_fx_foundation'
   },
 ];

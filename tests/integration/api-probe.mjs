@@ -14,7 +14,7 @@ const privateCollections = [
   'scheduled-transfers', 'deposits', 'atm-sessions', 'atm-transactions', 'atms', 'cash-out-codes',
   'commitment-fees', 'otp-challenges', 'risk-flags', 'whatsapp-sessions', 'push-subscriptions',
   'job-applications', 'job-application-documents', 'support-requests', 'careers-audit', 'vacancies',
-  'folders', 'tags', 'gl-accounts', 'journal-entries', 'fx-rates', 'account-restrictions', 'kyc-reviews', 'atm-cash-events', 'holds', 'card-transactions', 'devices', 'login-events', 'staff-security-events',
+  'folders', 'tags', 'gl-accounts', 'journal-entries', 'fx-rates', 'account-restrictions', 'kyc-reviews', 'atm-cash-events', 'holds', 'card-transactions', 'devices', 'login-events', 'staff-security-events', 'cash-currency-permissions', 'atm-fees',
   'gateway-messages', 'sanctions-entries', 'screening-hits', 'compliance-log', 'teller-drawers', 'teller-transactions',
 ]
 // Public by design: site images and published leadership profiles.
