@@ -592,7 +592,31 @@ export interface Application {
   province?: string | null;
   employment?: string | null;
   sourceOfFunds?: string | null;
-  idType?: ('NRC' | 'Passport') | null;
+  idType?: ('NRC' | 'SA ID' | 'Passport') | null;
+  /**
+   * The country whose rules apply: identity documents, phone, provinces, currency, limits and reporting.
+   */
+  jurisdiction?: ('ZM' | 'ZA') | null;
+  /**
+   * Required from politically exposed persons.
+   */
+  sourceOfWealth?: string | null;
+  riskScore?: number | null;
+  /**
+   * Worked out when the application is submitted.
+   */
+  riskRating?: ('low' | 'medium' | 'high') | null;
+  riskFactors?: string | null;
+  /**
+   * Compliance only. A high-risk application cannot be approved until this is approved.
+   */
+  eddStatus?: ('not-required' | 'required' | 'approved' | 'declined') | null;
+  /**
+   * Compliance: what was checked (source of wealth, adverse media, senior management sign-off).
+   */
+  eddNote?: string | null;
+  eddBy?: (number | null) | Admin;
+  eddAt?: string | null;
   monthlyIncome?: number | null;
   politicallyExposed?: boolean | null;
   termsAccepted?: boolean | null;
@@ -1885,7 +1909,7 @@ export interface ApplicationDocument {
   id: number;
   owner: number | User;
   application: number | Application;
-  kind: 'identity' | 'address' | 'supporting' | 'selfie';
+  kind: 'identity' | 'address' | 'supporting' | 'selfie' | 'business-registration' | 'ownership';
   createdBy?:
     | ({
         relationTo: 'users';
@@ -3869,6 +3893,15 @@ export interface ApplicationsSelect<T extends boolean = true> {
   employment?: T;
   sourceOfFunds?: T;
   idType?: T;
+  jurisdiction?: T;
+  sourceOfWealth?: T;
+  riskScore?: T;
+  riskRating?: T;
+  riskFactors?: T;
+  eddStatus?: T;
+  eddNote?: T;
+  eddBy?: T;
+  eddAt?: T;
   monthlyIncome?: T;
   politicallyExposed?: T;
   termsAccepted?: T;

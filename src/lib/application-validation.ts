@@ -1,13 +1,18 @@
+import { idNumberProblem, KYC_RULES } from './kyc'
+import { isJurisdiction, type Jurisdiction } from './currency'
 export const accountOptions = ['Everyday', 'Savings', 'Business'] as const
-export const provinces = ['Central', 'Copperbelt', 'Eastern', 'Luapula', 'Lusaka', 'Muchinga', 'Northern', 'North-Western', 'Southern', 'Western']
-export const applicationFields = ['accountType', 'fullName', 'phone', 'birthDate', 'nationality', 'idType', 'idNumber', 'address', 'city', 'province', 'employment', 'sourceOfFunds', 'monthlyIncome', 'politicallyExposed', 'termsAccepted', 'privacyAccepted'] as const
+export const provinces = KYC_RULES.ZM.provinces
+export const provincesFor = (j: unknown) => KYC_RULES[isJurisdiction(j) ? j : 'ZM'].provinces
+export const applicationFields = ['jurisdiction', 'sourceOfWealth', 'accountType', 'fullName', 'phone', 'birthDate', 'nationality', 'idType', 'idNumber', 'address', 'city', 'province', 'employment', 'sourceOfFunds', 'monthlyIncome', 'politicallyExposed', 'termsAccepted', 'privacyAccepted'] as const
 export type ApplicationValues = {
+  jurisdiction: Jurisdiction; sourceOfWealth: string;
   accountType: string; fullName: string; phone: string; birthDate: string; nationality: string;
   idType: string; idNumber: string; address: string; city: string; province: string;
   employment: string; sourceOfFunds: string; monthlyIncome: number; politicallyExposed: boolean;
   termsAccepted: boolean; privacyAccepted: boolean;
 }
 export const emptyApplication: ApplicationValues = {
+  jurisdiction: 'ZM', sourceOfWealth: '',
   accountType: 'Everyday', fullName: '', phone: '', birthDate: '', nationality: 'Zambian',
   idType: 'NRC', idNumber: '', address: '', city: '', province: 'Lusaka',
   employment: 'Employed', sourceOfFunds: 'Salary', monthlyIncome: 0, politicallyExposed: false,
@@ -26,16 +31,22 @@ export function validateApplication(input: Partial<ApplicationValues>, complete 
     if (complete && (!value || !String(value).trim())) errors[field] = 'This field is required.'
   }
   if (data.accountType !== undefined && !accountOptions.includes(data.accountType as typeof accountOptions[number])) errors.accountType = 'Choose a valid account.'
-  if (data.phone && !/^\+260[0-9]{9}$/.test(data.phone.replace(/[ ()-]/g, ''))) errors.phone = 'Enter +260 followed by your 9-digit phone number.'
+  // Country rules: phone, provinces and identity documents follow the applicant's country (Zambia unless chosen otherwise).
+  if (data.jurisdiction !== undefined && !isJurisdiction(data.jurisdiction)) errors.jurisdiction = 'Choose Zambia or South Africa.'
+  const rules = KYC_RULES[isJurisdiction(data.jurisdiction) ? data.jurisdiction : 'ZM']
+  if (data.phone && !rules.phonePattern.test(data.phone.replace(/[ ()-]/g, ''))) errors.phone = `Enter ${rules.phoneHint}.`
   if (data.birthDate) {
     const dob = new Date(data.birthDate)
     const cutoff = new Date()
     cutoff.setFullYear(cutoff.getFullYear() - 18)
     if (!/^\d{4}-\d{2}-\d{2}$/.test(data.birthDate) || Number.isNaN(dob.getTime()) || dob.toISOString().slice(0, 10) !== data.birthDate || dob > cutoff || dob.getFullYear() < 1900) errors.birthDate = 'Enter a valid date of birth. You must be at least 18 for this application.'
   }
-  if (data.province && !provinces.includes(data.province)) errors.province = 'Choose a province.'
-  if (data.idType && !['NRC', 'Passport'].includes(data.idType)) errors.idType = 'Choose NRC or Passport.'
-  if (data.idNumber && data.idType === 'NRC' && !/^\d{6}\/\d{2}\/\d$/.test(data.idNumber)) errors.idNumber = 'Use NRC format: 123456/78/9.'
+  if (data.province && !rules.provinces.includes(data.province)) errors.province = 'Choose a province.'
+  if (data.idType && !(rules.idTypes as string[]).includes(data.idType)) errors.idType = `Choose ${rules.idTypes.join(' or ')}.`
+  else if (data.idNumber && data.idType) { const problem = idNumberProblem(data.idType, data.idNumber.trim(), data.birthDate); if (problem) errors.idNumber = problem }
+  // Enhanced due diligence: a politically exposed person explains where their wealth comes from.
+  if (data.sourceOfWealth !== undefined && (typeof data.sourceOfWealth !== 'string' || data.sourceOfWealth.length > 500)) errors.sourceOfWealth = 'Use no more than 500 characters.'
+  if (complete && data.politicallyExposed === true && String(data.sourceOfWealth ?? '').trim().length < 10) errors.sourceOfWealth = 'Tell us where your wealth comes from (at least 10 characters).'
   if (data.employment && !['Employed', 'Self-employed', 'Student', 'Retired', 'Other'].includes(data.employment)) errors.employment = 'Choose an employment status.'
   if (data.sourceOfFunds && !['Salary', 'Business income', 'Savings', 'Pension', 'Family support', 'Other'].includes(data.sourceOfFunds)) errors.sourceOfFunds = 'Choose a source of funds.'
   if (data.monthlyIncome !== undefined && (typeof data.monthlyIncome !== 'number' || !Number.isFinite(data.monthlyIncome) || data.monthlyIncome < 0 || data.monthlyIncome > 1e10)) errors.monthlyIncome = 'Enter a valid non-negative amount in ZMW.'

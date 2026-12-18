@@ -3103,6 +3103,58 @@ await check('the general ledger cut-over runs once only', async () => {
       assert.equal(s.netIncome, tbOf('income') - tbOf('expense'))
     }
   })
+  await check('Onboarding per country: SA ID checked, risk rated at submission, high risk needs enhanced due diligence by a different person, sanctions match stops approval, South Africans get a rand account', async () => {
+    const asStaff = (a: { id: number | string }) => ({ ...a, collection: 'admins' }) as never
+    const refusedWith = async (p: Promise<unknown>, reason: RegExp) => {
+      try { await p } catch (e) { const err = e as { status?: number; message?: string }; assert.ok(typeof err.status === 'number' && err.status >= 400 && err.status < 500, `unexpected error: ${err.status} ${err.message}`); assert.match(String(err.message), reason); return }
+      throw new Error(`was allowed, expected a refusal matching ${reason}`)
+    }
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
+    const upload = (u: { id: number | string }, application: number | string, kind: string) => payload.create({ collection: 'application-documents', overrideAccess: false, user: { ...u, collection: 'users' } as never, context: { documentUpload: true }, data: { application, kind } as never, file: { data: png, mimetype: 'image/png', name: `${kind}.png`, size: png.length } })
+    const apply = async (u: { id: number | string }, data: Record<string, unknown>) => payload.create({ collection: 'applications', overrideAccess: false, user: { ...u, collection: 'users' } as never, context: { applicationMutation: true }, data: data as never })
+    const save = (u: { id: number | string }, id: number | string, data: Record<string, unknown>, submit = false) => payload.update({ collection: 'applications', id, overrideAccess: false, user: { ...u, collection: 'users' } as never, context: { applicationMutation: true, submitApplication: submit }, data: data as never })
+    const za = { jurisdiction: 'ZA', accountType: 'Everyday', fullName: 'Thandi Nomvula Dube', phone: '+27821234567', birthDate: '1980-01-01', nationality: 'South African', idType: 'SA ID', idNumber: '8001015009087', address: '12 Long Street', city: 'Johannesburg', province: 'Gauteng', employment: 'Employed', sourceOfFunds: 'Salary', monthlyIncome: 30_000, politicallyExposed: true, sourceOfWealth: 'Salary as a provincial official and an inherited family home.', termsAccepted: true, privacyAccepted: true }
+    const ops = await mkAdmin('operations', 'kyc-ops'), c1 = await mkAdmin('compliance', 'kyc-c1')
+    const applicant = await mkUser('kyc-za')
+    await payload.update({ collection: 'users', id: applicant.id, overrideAccess: true, data: { name: za.fullName, emailVerifiedAt: new Date().toISOString(), phoneVerifiedAt: new Date().toISOString(), verifiedPhone: za.phone } as never })
+    // Country rules: a Zambian NRC or phone is refused for South Africa; a wrong SA ID check digit is refused.
+    await refusedWith(apply(applicant, { ...za, idNumber: '8001015009088' }), /does not look right/)
+    await refusedWith(apply(applicant, { ...za, idType: 'NRC', idNumber: '123456/78/9' }), /SA ID or Passport/)
+    await refusedWith(apply(applicant, { ...za, phone: '+260971234567' }), /\+27/)
+    const app = await apply(applicant, za)
+    for (const kind of ['identity', 'address', 'selfie']) await upload(applicant, app.id, kind)
+    // The applicant cannot rate themselves low.
+    const submitted = await save(applicant, app.id, { riskRating: 'low', eddStatus: 'approved', riskScore: 0 }, true)
+    assert.equal(submitted.status, 'submitted'); assert.equal(submitted.riskRating, 'high'); assert.equal(submitted.eddStatus, 'required')
+    assert.ok(submitted.riskScore! >= 5); assert.match(String(submitted.riskFactors), /Politically exposed/)
+    const user = await payload.findByID({ collection: 'users', id: applicant.id, overrideAccess: true, depth: 0 })
+    assert.equal(user.jurisdiction, 'ZA')
+    const account = (await payload.find({ collection: 'accounts', overrideAccess: true, depth: 0, where: { application: { equals: app.id } } })).docs[0]
+    assert.equal(account.currency, 'ZAR', 'a South African applicant\'s first account is in rand')
+    // High risk: no approval until compliance completes enhanced due diligence; only compliance records it.
+    await refusedWith(payload.update({ collection: 'applications', id: app.id, overrideAccess: false, user: asStaff(ops), data: { status: 'approved' } as never }), /enhanced due diligence/)
+    await refusedWith(payload.update({ collection: 'applications', id: app.id, overrideAccess: false, user: asStaff(ops), data: { eddStatus: 'approved', eddNote: 'Checked everything thoroughly here.' } as never }), /Only compliance/)
+    await refusedWith(payload.update({ collection: 'applications', id: app.id, overrideAccess: false, user: asStaff(c1), data: { eddStatus: 'approved', eddNote: 'ok' } as never }), /at least 20/)
+    const edd = await payload.update({ collection: 'applications', id: app.id, overrideAccess: false, user: asStaff(c1), data: { eddStatus: 'approved', eddNote: 'Source of wealth verified against payslips and deed; no adverse media; senior manager signed off.', eddBy: ops.id } as never })
+    assert.equal(edd.eddStatus, 'approved'); assert.equal(String(typeof edd.eddBy === 'object' ? edd.eddBy?.id : edd.eddBy), String(c1.id), 'the sign-off records who did it, not what was sent')
+    await refusedWith(payload.update({ collection: 'applications', id: app.id, overrideAccess: false, user: asStaff(c1), data: { eddStatus: 'declined', eddNote: 'Changing my mind after the fact here.' } as never }), /recorded once/)
+    const approved = await payload.update({ collection: 'applications', id: app.id, overrideAccess: false, user: asStaff(ops), data: { status: 'approved' } as never })
+    assert.equal(approved.status, 'approved')
+
+    // A business application needs the company documents; a sanctions match stops approval.
+    const biz = await mkUser('kyc-biz')
+    await payload.update({ collection: 'users', id: biz.id, overrideAccess: true, data: { name: 'Mwila Banda Chisenga', emailVerifiedAt: new Date().toISOString(), phoneVerifiedAt: new Date().toISOString(), verifiedPhone: '+260971234500' } as never })
+    const zm = { accountType: 'Business', fullName: 'Mwila Banda Chisenga', phone: '+260971234500', birthDate: '1985-05-05', nationality: 'Zambian', idType: 'NRC', idNumber: '123456/78/1', address: 'Plot 1, Cairo Road', city: 'Lusaka', province: 'Lusaka', employment: 'Self-employed', sourceOfFunds: 'Business income', monthlyIncome: 20_000, politicallyExposed: false, termsAccepted: true, privacyAccepted: true }
+    const bapp = await apply(biz, zm)
+    for (const kind of ['identity', 'address', 'selfie']) await upload(biz, bapp.id, kind)
+    await refusedWith(save(biz, bapp.id, {}, true), /company registration certificate, shareholding/)
+    for (const kind of ['business-registration', 'ownership']) await upload(biz, bapp.id, kind)
+    const bsub = await save(biz, bapp.id, {}, true)
+    assert.equal(bsub.riskRating, 'low'); assert.equal(bsub.eddStatus, 'not-required')
+    await payload.create({ collection: 'sanctions-entries', overrideAccess: true, data: { name: 'Chisenga Mwila Banda', listSource: `Test list ${run}` } as never })
+    await refusedWith(payload.update({ collection: 'applications', id: bapp.id, overrideAccess: false, user: asStaff(ops), data: { status: 'approved' } as never }), /sanctions list/)
+    assert.equal((await payload.findByID({ collection: 'users', id: biz.id, overrideAccess: true, depth: 0 })).jurisdiction, 'ZM')
+  })
   await check('money goes to someone else only through a saved beneficiary; own accounts need none', async () => {
     const asUser = { ...sender, collection: 'users' } as never
     await assert.rejects(transferTarget(payload, asUser, { toAccountNumber: oAcc.accountNumber }), /beneficiary first/)
