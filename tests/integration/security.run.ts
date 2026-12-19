@@ -3567,6 +3567,97 @@ await check('the general ledger cut-over runs once only', async () => {
     const rec = await reconcile(payload); assert.deepEqual(rec.checks.filter(c => !c.ok).map(c => c.name), [])
     await denied(payload.delete({ collection: 'treasury-transfers', id: deal.id, ...st(tr1) }))
   })
+  await check('Settlement reconciliation: treasury or finance records a statement; it is matched by reference, batch and amount; outstanding items carry forward; approval by another officer needs every unmatched item explained and a note for any difference; statements are reconciled in date order; nothing is posted', async () => {
+    const { computeReconciliation } = await import('../../src/lib/settlement-recon-server')
+    const { lusakaDay, addDays, CARRIED_BASE } = await import('../../src/lib/settlement-recon')
+    const [tr1, tr2, fin, aud, ops, hrR] = [await mkAdmin('treasury', 'rec-1'), await mkAdmin('treasury', 'rec-2'), await mkAdmin('finance', 'rec-fin'), await mkAdmin('audit', 'rec-aud'), await mkAdmin('operations', 'rec-ops'), await mkAdmin('hr', 'rec-hr')]
+    const st = (u: { id: number }) => as({ ...u, collection: 'admins' })
+    const today = lusakaDay(new Date())
+    const cu = await mkUser('rec-cust'), ca = await mkAccount(cu.id as number, 993)
+    await postDeposit(payload, undefined, { accountId: ca.id, amount: 5_000_000, method: 'bank-transfer', externalReference: `REC-B-${run}` })
+    await postDeposit(payload, undefined, { accountId: ca.id, amount: 123_457, method: 'bank-transfer', externalReference: `REC-Q-${run}` })
+    const jeOf = async (ref: string) => {
+      const tx = (await payload.find({ collection: 'transactions', overrideAccess: true, limit: 1, where: { reference: { equals: ref } } })).docs[0]
+      return (await payload.find({ collection: 'journal-entries', overrideAccess: true, limit: 1, where: { transaction: { equals: tx.id } } })).docs[0]
+    }
+    const [d1, d2] = [await jeOf(`DEP-REC-B-${run}`), await jeOf(`DEP-REC-Q-${run}`)]
+    const journalsBefore = (await payload.count({ collection: 'journal-entries', overrideAccess: true })).totalDocs
+    const mk = (u: { id: number }, data: Record<string, unknown>) => payload.create({ collection: 'settlement-reconciliations', ...st(u), data: { account: '1030', currency: 'ZMW', counterparty: 'Settlement bank', ...data } as never })
+    const upd = (u: { id: number }, id: unknown, data: Record<string, unknown>) => payload.update({ collection: 'settlement-reconciliations', id: id as number, ...st(u), data: data as never })
+    const csv = (rows: string[]) => ['date,reference,amount,description', ...rows].join('\n')
+
+    // An earlier statement: one bank charge the ledger does not have yet. It balances (the charge explains the difference).
+    const e1From = addDays(today, -40), e1To = addDays(today, -35)
+    const early = { statementReference: `ST-E1-${run}`, periodFrom: e1From, periodTo: e1To, openingMajor: '0', closingMajor: '-10.00', statementCsv: csv([`${e1To},OLDCHG-${run},-10.00,Monthly fee`]) }
+    // Who records, and what is refused.
+    for (const u of [aud, ops, hrR]) await denied(mk(u, early))
+    await assert.rejects(mk(tr1, { ...early, currency: 'ZAR', account: '1040' }), /kept in ZMW only/)
+    await assert.rejects(mk(tr1, { ...early, closingMajor: '-9.00' }), /does not add up/)
+    await assert.rejects(mk(tr1, { ...early, periodTo: addDays(today, 1) }), /future/)
+    await assert.rejects(mk(tr1, { ...early, statementCsv: 'when,what\n1,2' }), /header row/)
+    const e1 = await mk(tr1, { ...early, status: 'approved', preparedBy: tr2.id, reference: 'REC-FAKE' })
+    assert.match(String(e1.reference), /^REC-[0-9A-F]{10}$/)
+    assert.deepEqual([e1.status, String((e1.preparedBy as { id?: number })?.id ?? e1.preparedBy), e1.opening, e1.closing], ['open', String(tr1.id), 0, -1000])
+    await assert.rejects(mk(fin, early), /already been recorded/)
+    const r1 = e1.result as { summary: { unexplainedDifference: number; unexplainedItems: string[] }; unmatchedLines: { line: number }[] }
+    assert.deepEqual([r1.summary.unexplainedDifference, r1.summary.unexplainedItems, e1.balanced], [0, ['L1'], true])
+    // Readers.
+    assert.equal((await payload.findByID({ collection: 'settlement-reconciliations', id: e1.id, ...st(ops) })).id, e1.id)
+    assert.equal((await payload.findByID({ collection: 'settlement-reconciliations', id: e1.id, ...st(aud) })).id, e1.id)
+    await denied(payload.findByID({ collection: 'settlement-reconciliations', id: e1.id, ...st(hrR) }))
+    // Deciding: not the preparer, not audit or operations; a rejection needs a reason; unexplained items block approval.
+    await assert.rejects(upd(tr1, e1.id, { status: 'approved' }), /different staff member/)
+    await denied(upd(aud, e1.id, { status: 'approved' }))
+    await denied(upd(ops, e1.id, { status: 'approved' }))
+    await assert.rejects(upd(fin, e1.id, { status: 'rejected' }), /why/)
+    await assert.rejects(upd(fin, e1.id, { status: 'approved' }), /Explain every unmatched line/)
+    await assert.rejects(upd(tr2, e1.id, { explanationInput: 'L1: fee' }), /Only the preparer/)
+    await assert.rejects(upd(tr1, e1.id, { explanationInput: 'L1: no' }), /5 to 200/)
+    await upd(tr1, e1.id, { explanationInput: 'L1: monthly fee, to be booked with an adjustment against suspense' })
+    const e1ok = await upd(fin, e1.id, { status: 'approved' })
+    assert.deepEqual([e1ok.status, e1ok.balanced, String((e1ok.decidedBy as { id?: number })?.id ?? e1ok.decidedBy)], ['approved', true, String(fin.id)])
+    await assert.rejects(upd(tr1, e1.id, { explanationInput: 'L1: changed afterwards' }), /already been decided/)
+
+    // This period: the first deposit by reference, the second by amount and date, a bank charge not in the ledger, and
+    // the earlier fee carried forward as C1. The statement closes 1.00 away from what explains it.
+    const lines = [`${today},DEP-REC-B-${run},50000.00,Customer EFT`, `${today},CHG-${run},-25.17,Service fee`, `${today},BANKREF-${run},1234.57,Incoming transfer`]
+    const sum = 5_000_000 - 2_517 + 123_457
+    const probe = await computeReconciliation(payload, undefined, { account: '1030', currency: 'ZMW', periodFrom: addDays(today, -1), periodTo: today, closing: 0, lines: lines.map((l, i) => { const [date, reference, amount, description] = l.split(','); return { line: i + 1, date, reference, description, amount: Math.round(Number(amount) * 100) } }), manual: [], explanations: {} })
+    const fair = probe.summary.ledgerClosing - probe.summary.inTransit + probe.summary.notInLedger
+    const closing = fair - 100
+    const a = await mk(tr1, { statementReference: `ST-A-${run}`, periodFrom: addDays(today, -1), periodTo: today, openingMajor: ((closing - sum) / 100).toFixed(2), closingMajor: (closing / 100).toFixed(2), statementCsv: csv(lines) })
+    const ra = a.result as { carriedFrom: string; matches: { lines: number[]; journals: string[]; rule: string }[]; unmatchedLines: { line: number }[]; unmatchedItems: { journalReference: string; journalId: string }[]; summary: { unexplainedDifference: number; unexplainedItems: string[]; difference: number; inTransit: number; notInLedger: number } }
+    assert.equal(ra.carriedFrom, e1.reference)
+    assert.deepEqual(ra.matches.find(m => m.lines[0] === 1), { lines: [1], journals: [d1.reference], rule: 'reference', amount: 5_000_000 })
+    assert.deepEqual(ra.matches.find(m => m.lines[0] === 3)?.journals, [d2.reference])
+    assert.deepEqual(ra.unmatchedLines.map(l => l.line).sort((x, y) => x - y), [2, CARRIED_BASE + 1])
+    assert.equal(ra.summary.notInLedger, -2_517 - 1_000)
+    assert.equal(ra.summary.unexplainedDifference, 100, 'the statement is 1.00 off')
+    assert.equal(ra.summary.difference - (ra.summary.inTransit - ra.summary.notInLedger), 100)
+    assert.ok(!ra.unmatchedItems.some(i => i.journalReference === d1.reference || i.journalReference === d2.reference))
+    // A bad manual match is refused and changes nothing.
+    await assert.rejects(upd(tr1, a.id, { manualMatchInput: `2 = JE-NOPE-${run}` }), /not an unreconciled ledger item/)
+    await assert.rejects(upd(tr1, a.id, { manualMatchInput: `2 = ${d1.reference}` }), /lines total -25.17 but the journals total 50000.00/)
+    const why = ['L2: service fee, adjustment requested', 'C1: monthly fee from the earlier statement, adjustment requested', ...ra.unmatchedItems.map(i => `${i.journalReference}: other settlement activity in the test run`)].join('\n')
+    const a2 = await upd(tr1, a.id, { explanationInput: why })
+    assert.deepEqual((a2.result as typeof ra).summary.unexplainedItems, [])
+    await assert.rejects(upd(tr2, a.id, { status: 'approved' }), /unexplained difference/)
+    await upd(tr1, a.id, { differenceNote: 'Statement 1.00 short: query raised with the settlement bank (ticket 4411)' })
+    const aok = await upd(tr2, a.id, { status: 'approved', decisionNote: 'Checked' })
+    assert.deepEqual([aok.status, aok.balanced], ['approved', false])
+    assert.ok((aok.result as { matchedJournalIds: string[] }).matchedJournalIds.includes(String(d1.id)))
+
+    // Statements are reconciled in date order; an earlier one can no longer be approved.
+    const late = await mk(tr1, { statementReference: `ST-OLD-${run}`, periodFrom: addDays(today, -70), periodTo: addDays(today, -65), openingMajor: '0', closingMajor: '5.00', statementCsv: csv([`${addDays(today, -66)},INT-${run},5.00,Interest`]) })
+    await upd(tr1, late.id, { explanationInput: 'L1: interest received, to be booked' })
+    await assert.rejects(upd(fin, late.id, { status: 'approved' }), /date order/)
+    const rej = await upd(fin, late.id, { status: 'rejected', decisionNote: 'Superseded by later statements' })
+    assert.equal(rej.status, 'rejected')
+    // Nothing was posted, the books still reconcile, and nobody deletes a reconciliation.
+    assert.equal((await payload.count({ collection: 'journal-entries', overrideAccess: true })).totalDocs, journalsBefore)
+    const rec = await reconcile(payload); assert.deepEqual(rec.checks.filter(c => !c.ok).map(c => c.name), [])
+    await denied(payload.delete({ collection: 'settlement-reconciliations', id: a.id, ...st(tr1) }))
+  })
   await check('Security incident register: who records and reads, append-only action log, required reports with deadlines from detection, reports fixed once made, closing needs root cause, resolution and every report; closed is final', async () => {
     const [co, au, hr, ops] = [await mkAdmin('compliance', 'inc-co'), await mkAdmin('audit', 'inc-au'), await mkAdmin('hr', 'inc-hr'), await mkAdmin('operations', 'inc-ops')]
     const st = (u: { id: number }) => as({ ...u, collection: 'admins' })
