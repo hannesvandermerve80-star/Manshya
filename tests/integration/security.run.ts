@@ -3667,7 +3667,7 @@ await check('the general ledger cut-over runs once only', async () => {
     const { copyFileSync, rmSync } = await import('node:fs')
     const file = `/tmp/books-${run}-${process.pid}.db`
     rmSync(file, { force: true })
-    const env: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: 'production', BANKING_LIVE: 'true', DATABASE_URL: `file:${file}`, PAYLOAD_SECRET: `test-${run}-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}` }
+    const env: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: 'production', BANKING_LIVE: 'true', DATABASE_URL: `file:${file}`, PAYLOAD_SECRET: `test-${(await import('node:crypto')).randomBytes(24).toString('hex')}` }
     try {
       execFileSync('pnpm', ['payload', 'migrate'], { env, stdio: 'pipe', timeout: 300_000 })
       const out = execFileSync('pnpm', ['payload', 'run', 'tests/integration/books-scenario.run.ts'], { env, encoding: 'utf8', stdio: 'pipe', timeout: 300_000 })
