@@ -14,7 +14,7 @@ const privateCollections = [
   'scheduled-transfers', 'deposits', 'atm-sessions', 'atm-transactions', 'atms', 'cash-out-codes',
   'commitment-fees', 'otp-challenges', 'risk-flags', 'whatsapp-sessions', 'push-subscriptions',
   'job-applications', 'job-application-documents', 'support-requests', 'careers-audit', 'vacancies',
-  'folders', 'tags', 'gl-accounts', 'journal-entries', 'fx-rates', 'account-restrictions', 'kyc-reviews', 'atm-cash-events', 'holds', 'card-transactions', 'devices', 'login-events', 'staff-security-events', 'cash-currency-permissions', 'atm-fees', 'atm-quotes',
+  'folders', 'tags', 'gl-accounts', 'journal-entries', 'fx-rates', 'account-restrictions', 'kyc-reviews', 'atm-cash-events', 'holds', 'card-transactions', 'devices', 'login-events', 'staff-security-events', 'cash-currency-permissions', 'atm-fees', 'atm-quotes', 'security-incidents',
   'gateway-messages', 'sanctions-entries', 'screening-hits', 'compliance-log', 'teller-drawers', 'teller-transactions',
 ]
 // Public by design: site images and published leadership profiles.
@@ -127,6 +127,17 @@ await check('GET /staff/reports/ledger shows no ledger data without login', asyn
   expect(r.status === 200, `expected 200 with a sign-in message, got ${r.status}`)
   expect(/Sign in to the/.test(r.text), 'expected the sign-in message')
   expect(!/Trial balance|Reconciliation|Migration suspense/.test(r.text), 'ledger figures shown to an anonymous visitor')
+})
+
+// Security incident register: nothing for anonymous visitors.
+await check('GET /staff/reports/incidents shows no incidents without login', async () => {
+  const r = await call('/staff/reports/incidents')
+  expect(r.status === 200 && /Sign in to the/.test(r.text), `expected the sign-in message, got ${r.status}`)
+  expect(!/Open incidents|Reports due|SEC-\d{8}/.test(r.text), 'incident data shown to an anonymous visitor')
+})
+await check('GET /staff/reports/incidents/export is refused without login', async () => {
+  const r = await call('/staff/reports/incidents/export?format=csv')
+  expect(r.status === 403, `expected 403, got ${r.status}`)
 })
 
 // Global ATM reports: no figures and no files for anonymous visitors.
