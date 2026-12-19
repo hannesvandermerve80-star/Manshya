@@ -28,7 +28,7 @@ export async function up({ db }: MigrateUpArgs): Promise<void> {
 export async function down({ db }: MigrateDownArgs): Promise<void> {
   const n = (await db.all<{ n: number }>(sql`SELECT COUNT(*) AS n FROM \`login_events\`;`))[0]?.n ?? 0
   if (n > 0) throw new Error('Refusing to roll back: sign-in records exist. Roll forward with a fix instead.')
-  await downStatements(db)
+  await atomically(db, () => downStatements(db))
 }
 
 async function upStatements(db: Db): Promise<void> {
@@ -215,14 +215,6 @@ async function upStatements(db: Db): Promise<void> {
 }
 
 async function downStatements(db: Db): Promise<void> {
-  await db.run(sql`DROP TABLE \`devices\`;`)
-  await db.run(sql`DROP TABLE \`devices_rels\`;`)
-  await db.run(sql`DROP TABLE \`_devices_v\`;`)
-  await db.run(sql`DROP TABLE \`_devices_v_rels\`;`)
-  await db.run(sql`DROP TABLE \`login_events\`;`)
-  await db.run(sql`DROP TABLE \`login_events_rels\`;`)
-  await db.run(sql`DROP TABLE \`_login_events_v\`;`)
-  await db.run(sql`DROP TABLE \`_login_events_v_rels\`;`)
   await db.run(sql`PRAGMA foreign_keys=OFF;`)
   await db.run(sql`CREATE TABLE \`__new_payload_locked_documents_rels\` (
   	\`id\` integer PRIMARY KEY NOT NULL,
@@ -380,4 +372,13 @@ async function downStatements(db: Db): Promise<void> {
   await db.run(sql`CREATE INDEX \`payload_locked_documents_rels_otp_challenges_id_idx\` ON \`payload_locked_documents_rels\` (\`otp_challenges_id\`);`)
   await db.run(sql`CREATE INDEX \`payload_locked_documents_rels_whatsapp_sessions_id_idx\` ON \`payload_locked_documents_rels\` (\`whatsapp_sessions_id\`);`)
   await db.run(sql`CREATE INDEX \`payload_locked_documents_rels_push_subscriptions_id_idx\` ON \`payload_locked_documents_rels\` (\`push_subscriptions_id\`);`)
+  // The collections' own tables go last: dropping one while the locked-documents table still references it fails.
+  await db.run(sql`DROP TABLE \`devices\`;`)
+  await db.run(sql`DROP TABLE \`devices_rels\`;`)
+  await db.run(sql`DROP TABLE \`_devices_v\`;`)
+  await db.run(sql`DROP TABLE \`_devices_v_rels\`;`)
+  await db.run(sql`DROP TABLE \`login_events\`;`)
+  await db.run(sql`DROP TABLE \`login_events_rels\`;`)
+  await db.run(sql`DROP TABLE \`_login_events_v\`;`)
+  await db.run(sql`DROP TABLE \`_login_events_v_rels\`;`)
 }

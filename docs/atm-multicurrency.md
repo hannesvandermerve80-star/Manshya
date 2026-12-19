@@ -92,6 +92,22 @@ dashboard; no hardware abstraction (XFS) or card-network (ISO 8583) adapters; En
 - **ATM screens:** currency → amount → notes → summary (rate, cost, exchange fee, ATM fee, total, time left) →
   confirm; an expired quote offers a new one. The receipt shows the currency, rate, fees and total debit.
 
+## Step 4: what is built
+- **Global network page** (`/staff/reports/atm/global`, period up to 92 days, Lusaka days): machines and connections per
+  country; activity (withdrawals, cash paid per banknote currency, deposits); fee and FX revenue per account currency
+  (from completed payouts only: a reversed payout returned its fees); declined, reversed and unsettled payouts.
+- **Map:** each ATM can have a latitude and longitude (ATMs → Location). The page plots them (no outside map service,
+  so nothing about the network leaves the bank); green in service, red not.
+- **By country and city:** machines, connected, in service, cash held per currency, and for each banknote currency how
+  many machines can pay it now (online, in service, a cassette in service with notes).
+- **Cash forecast:** per machine and currency, notes in cassettes in service divided by the average paid out per day in
+  the period; days left and the date it empties; critical under 2 days, soon under 5.
+- **Exports:** terminals, cash forecast, transactions, and fees and FX revenue, each as CSV, Excel (.xlsx) or PDF, for
+  the chosen period. No customer names; accounts show their last four digits. Spreadsheet formulas are neutralised.
+  Every export is recorded in staff security events. Generated in the app (no new packages). Up to 50 000 transactions
+  per report; a longer period must be split.
+- **Roles:** super admin, operations, finance, treasury, compliance and audit.
+
 ## Regulatory note
 Paying out banknotes other than the country's own currency requires exchange-control approval: in Zambia from the Bank of
 Zambia, in South Africa as or through an authorised dealer under the SARB's Financial Surveillance Department. The

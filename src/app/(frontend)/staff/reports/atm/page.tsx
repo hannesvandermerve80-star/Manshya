@@ -34,7 +34,7 @@ export default async function AtmMonitoring() {
   return <main className="mx-auto max-w-6xl px-5 py-14">
     <p className="eyebrow">STAFF · {role.toUpperCase()}</p>
     <h1 className="mt-2 text-4xl font-semibold">ATM monitoring</h1>
-    <p className="mt-3 text-sm text-[var(--muted)]">Today since midnight (Lusaka). {rows.length} terminals · paid out {formatMoney(total('paidOut'))} · deposits {formatMoney(total('deposits'))} · cash in machines {money(cashBy)}. <a className="underline" href="/staff/reports/ledger">Reconciliation</a></p>
+    <p className="mt-3 text-sm text-[var(--muted)]">Today since midnight (Lusaka). {rows.length} terminals · paid out {formatMoney(total('paidOut'))} · deposits {formatMoney(total('deposits'))} · cash in machines {money(cashBy)}. <a className="underline" href="/staff/reports/ledger">Reconciliation</a> · <a className="underline" href="/staff/reports/atm/global">Global network, forecast and exports</a></p>
 
     <h2 className="mt-8 text-xl font-semibold">Needs attention</h2>
     {todo.length ? <ul className="mt-3 space-y-2">{todo.map(({ row, issues }) => <li key={String(row.id)} className="rounded-xl border border-[var(--line)] p-3 text-sm"><a className="font-mono underline" href={`/admin/collections/atms/${row.id}`}>{row.terminalId}</a> {row.name} · <span className="font-semibold text-[var(--danger)]">{issues.join(', ')}</span></li>)}</ul> : <p className="mt-3 text-sm text-[var(--muted)]">Nothing needs attention.</p>}

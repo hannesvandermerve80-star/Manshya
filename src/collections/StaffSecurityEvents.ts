@@ -11,7 +11,7 @@ export const StaffSecurityEvents: CollectionConfig = {
   access: { read: hasRole('compliance', 'audit'), create: () => false, update: () => false, delete: () => false },
   fields: [
     { name: 'admin', type: 'relationship', relationTo: 'admins', required: true, index: true },
-    { name: 'event', type: 'select', required: true, index: true, options: ['mfa-setup-started', 'mfa-enrolled', 'mfa-confirmed', 'mfa-failed', 'mfa-locked', 'recovery-used', 'mfa-reset'] },
+    { name: 'event', type: 'select', required: true, index: true, options: ['mfa-setup-started', 'mfa-enrolled', 'mfa-confirmed', 'mfa-failed', 'mfa-locked', 'recovery-used', 'mfa-reset', 'report-exported'] },
     { name: 'actor', type: 'relationship', relationTo: 'admins', admin: { description: 'For a reset: the super admin who did it.' } },
     { name: 'detail', type: 'text' },
     { name: 'ip', type: 'text' },

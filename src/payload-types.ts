@@ -1813,6 +1813,14 @@ export interface Atm {
     address: string;
     city: string;
     siteType?: ('branch' | 'mall' | 'retail' | 'airport' | 'standalone') | null;
+    /**
+     * For the network map (decimal degrees, e.g. -15.4167).
+     */
+    latitude?: number | null;
+    /**
+     * e.g. 28.2833.
+     */
+    longitude?: number | null;
   };
   /**
    * Tick only if the machine has a certified note acceptor.
@@ -2737,7 +2745,8 @@ export interface StaffSecurityEvent {
     | 'mfa-failed'
     | 'mfa-locked'
     | 'recovery-used'
-    | 'mfa-reset';
+    | 'mfa-reset'
+    | 'report-exported';
   /**
    * For a reset: the super admin who did it.
    */
@@ -4292,6 +4301,8 @@ export interface AtmsSelect<T extends boolean = true> {
         address?: T;
         city?: T;
         siteType?: T;
+        latitude?: T;
+        longitude?: T;
       };
   acceptsDeposits?: T;
   cashRevision?: T;
