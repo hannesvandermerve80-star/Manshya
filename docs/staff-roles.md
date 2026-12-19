@@ -67,6 +67,9 @@ record: all money moves go through the ledger with its own role and two-person r
   `/staff/reports/incidents`.
 - Treasury transfers: treasury records them; a different treasury or finance officer approves or rejects (approval posts
   the journal); finance, audit, compliance, bank admin and risk read; nobody deletes. See `docs/treasury.md`.
+- Settlement reconciliations: treasury or finance record a statement and work on it (its preparer only); a different
+  treasury or finance officer approves or rejects it; operations, risk, audit, compliance and bank admin read; nobody
+  deletes. Overview, detail and exports at `/staff/reports/settlement`. See `docs/settlement-reconciliation.md`.
 - Exchange rates: treasury proposes and approves; operations, compliance, finance, audit, bank admin and risk read.
 - ATM fees, cash currency permissions, ATM cash quotes: as before, plus bank admin (and risk for currency permissions).
 - Staff security events: compliance, audit and bank admin.
@@ -83,6 +86,7 @@ welcome panel show only the pages a role can open. A super admin opens all of th
 | Transactions export (every transaction with its account number) | operations, compliance, risk, teller, branch admin, finance, audit |
 | Ledger, financial statements, operations dashboard | operations, compliance, risk, finance, treasury, audit, bank admin |
 | Treasury | treasury, finance, risk, compliance, audit, bank admin |
+| Settlement reconciliation | treasury, finance, operations, risk, compliance, audit, bank admin |
 | Security incidents | compliance, operations, system operator, risk, audit, bank admin |
 | ATM monitoring | operations, compliance, finance, audit, system operator, bank admin |
 | Global ATM network and exports | operations, compliance, risk, finance, treasury, audit, system operator, bank admin |

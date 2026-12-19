@@ -47,6 +47,7 @@ import * as migration_20261219_072014_atm_integration from './20261219_072014_at
 import * as migration_20261219_102403_security_incidents from './20261219_102403_security_incidents';
 import * as migration_20261219_115752_treasury_transfers from './20261219_115752_treasury_transfers';
 import * as migration_20261219_163309_staff_roles_extra from './20261219_163309_staff_roles_extra';
+import * as migration_20261219_170608_settlement_reconciliations from './20261219_170608_settlement_reconciliations';
 
 export const migrations = [
   {
@@ -292,6 +293,11 @@ export const migrations = [
   {
     up: migration_20261219_163309_staff_roles_extra.up,
     down: migration_20261219_163309_staff_roles_extra.down,
-    name: '20261219_163309_staff_roles_extra'
+    name: '20261219_163309_staff_roles_extra',
+  },
+  {
+    up: migration_20261219_170608_settlement_reconciliations.up,
+    down: migration_20261219_170608_settlement_reconciliations.down,
+    name: '20261219_170608_settlement_reconciliations'
   },
 ];

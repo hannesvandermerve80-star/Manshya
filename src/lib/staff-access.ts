@@ -16,6 +16,7 @@ export const PAGE_ACCESS = {
   financialStatements: ['operations', 'compliance', 'risk', 'finance', 'treasury', 'audit', 'bank-admin'],
   operations: ['operations', 'compliance', 'risk', 'finance', 'treasury', 'audit', 'bank-admin'],
   treasury: ['treasury', 'finance', 'risk', 'compliance', 'audit', 'bank-admin'],
+  settlement: ['treasury', 'finance', 'operations', 'risk', 'compliance', 'audit', 'bank-admin'],
   incidents: ['compliance', 'operations', 'system-operator', 'risk', 'audit', 'bank-admin'],
   atm: ['operations', 'compliance', 'finance', 'audit', 'system-operator', 'bank-admin'],
   atmGlobal: ['operations', 'compliance', 'risk', 'finance', 'treasury', 'audit', 'system-operator', 'bank-admin'],

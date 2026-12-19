@@ -30,7 +30,7 @@ export default async function TreasuryPage({ searchParams }: { searchParams: Pro
   return <main className="mx-auto max-w-6xl px-5 py-14">
     <p className="eyebrow">STAFF · {role.toUpperCase()}</p>
     <h1 className="mt-2 text-4xl font-semibold">Treasury</h1>
-    <p className="mt-3 text-sm text-[var(--muted)]"><a className="underline" href="/admin/collections/treasury-transfers/create">Record a treasury transfer</a> · <a className="underline" href="/admin/collections/fx-rates/create">Propose an exchange rate</a> · <a className="underline" href="/staff/reports/ledger">Ledger and reconciliation</a></p>
+    <p className="mt-3 text-sm text-[var(--muted)]"><a className="underline" href="/admin/collections/treasury-transfers/create">Record a treasury transfer</a> · <a className="underline" href="/admin/collections/fx-rates/create">Propose an exchange rate</a> · <a className="underline" href="/staff/reports/ledger">Ledger and reconciliation</a> · <a className="underline" href="/staff/reports/settlement">Settlement reconciliation</a></p>
 
     <h2 className="mt-8 text-xl font-semibold">Liquidity (now)</h2>
     <div className="mt-3 grid gap-3 sm:grid-cols-2">{t.liquidity.map(l => <div key={l.currency} className={`rounded-2xl border p-4 ${l.breach ? 'border-[var(--danger)]' : 'border-[var(--line)]'}`}>

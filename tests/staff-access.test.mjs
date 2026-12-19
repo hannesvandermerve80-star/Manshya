@@ -23,9 +23,9 @@ test('the full transaction export is only for roles that read customer money rec
 })
 
 test('new roles: what each opens', () => {
-  assert.deepEqual(Object.keys(PAGE_ACCESS).filter(p => mayOpen(p, 'bank-admin')), ['reports', 'ledger', 'financialStatements', 'operations', 'treasury', 'incidents', 'atm', 'atmGlobal'])
+  assert.deepEqual(Object.keys(PAGE_ACCESS).filter(p => mayOpen(p, 'bank-admin')), ['reports', 'ledger', 'financialStatements', 'operations', 'treasury', 'settlement', 'incidents', 'atm', 'atmGlobal'])
   assert.deepEqual(Object.keys(PAGE_ACCESS).filter(p => mayOpen(p, 'branch-admin')), ['teller', 'reports', 'transactionsExport'])
-  assert.deepEqual(Object.keys(PAGE_ACCESS).filter(p => mayOpen(p, 'risk')), ['reports', 'transactionsExport', 'ledger', 'financialStatements', 'operations', 'treasury', 'incidents', 'atmGlobal'])
+  assert.deepEqual(Object.keys(PAGE_ACCESS).filter(p => mayOpen(p, 'risk')), ['reports', 'transactionsExport', 'ledger', 'financialStatements', 'operations', 'treasury', 'settlement', 'incidents', 'atmGlobal'])
   assert.deepEqual(Object.keys(PAGE_ACCESS).filter(p => mayOpen(p, 'system-operator')), ['incidents', 'atm', 'atmGlobal', 'gateway'])
   assert.deepEqual(Object.keys(PAGE_ACCESS).filter(p => mayOpen(p, 'hr')), [])
 })

@@ -195,6 +195,7 @@ export interface Config {
     'journal-entries': JournalEntry;
     'fx-rates': FxRate;
     'treasury-transfers': TreasuryTransfer;
+    'settlement-reconciliations': SettlementReconciliation;
     'atm-fees': AtmFee;
     devices: Device;
     'login-events': LoginEvent;
@@ -258,6 +259,7 @@ export interface Config {
     'journal-entries': JournalEntriesSelect<false> | JournalEntriesSelect<true>;
     'fx-rates': FxRatesSelect<false> | FxRatesSelect<true>;
     'treasury-transfers': TreasuryTransfersSelect<false> | TreasuryTransfersSelect<true>;
+    'settlement-reconciliations': SettlementReconciliationsSelect<false> | SettlementReconciliationsSelect<true>;
     'atm-fees': AtmFeesSelect<false> | AtmFeesSelect<true>;
     devices: DevicesSelect<false> | DevicesSelect<true>;
     'login-events': LoginEventsSelect<false> | LoginEventsSelect<true>;
@@ -2698,6 +2700,134 @@ export interface TreasuryTransfer {
   createdAt: string;
 }
 /**
+ * Statements from the settlement bank, mobile money operators and the card scheme, matched against the ledger. Prepared by one person, approved by another.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "settlement-reconciliations".
+ */
+export interface SettlementReconciliation {
+  id: number;
+  reference?: string | null;
+  account: '1030' | '1040' | '2400';
+  currency: 'ZMW' | 'ZAR';
+  /**
+   * Who issued the statement: the settlement bank, the mobile money operator or the card scheme.
+   */
+  counterparty: string;
+  /**
+   * The statement number or reference.
+   */
+  statementReference: string;
+  /**
+   * First day (YYYY-MM-DD, Lusaka time).
+   */
+  periodFrom: string;
+  /**
+   * Last day (YYYY-MM-DD). At most 92 days.
+   */
+  periodTo: string;
+  /**
+   * Opening balance on the statement, e.g. 125000.00.
+   */
+  openingMajor?: string | null;
+  /**
+   * Closing balance on the statement.
+   */
+  closingMajor?: string | null;
+  /**
+   * The statement lines as CSV with a header row: date, reference, amount (or credit and debit), description. Amounts are signed from our books’ side: positive increases the account (money into the settlement bank or mobile money float, more owed to the card scheme).
+   */
+  statementCsv?: string | null;
+  /**
+   * Manual matches, one per row: "3, 4 = JE-120, JE-121" (statement lines, C1 for a carried line, = journal references). Replaces the current manual matches.
+   */
+  manualMatchInput?: string | null;
+  /**
+   * One per row: "L3: bank charges, adjustment requested" or "JE-120: on next statement". Every unmatched line and ledger item needs one before approval. Replaces the current explanations.
+   */
+  explanationInput?: string | null;
+  /**
+   * Required before approval when there is an unexplained difference: what it is and how it will be cleared.
+   */
+  differenceNote?: string | null;
+  /**
+   * Minor units.
+   */
+  opening?: number | null;
+  /**
+   * Minor units.
+   */
+  closing?: number | null;
+  lines?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  manualMatches?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  explanations?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  /**
+   * Matches, unmatched lines and ledger items, and the summary. Computed by the server.
+   */
+  result?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  /**
+   * No unexplained difference.
+   */
+  balanced?: boolean | null;
+  status?: ('open' | 'approved' | 'rejected') | null;
+  decisionNote?: string | null;
+  preparedBy?: (number | null) | Admin;
+  decidedBy?: (number | null) | Admin;
+  decidedAt?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
  * Fees for cash withdrawals at Manshya ATMs. Shown to the customer before they approve. A second person approves each fee.
  *
  * This interface was referenced by `Config`'s JSON-Schema
@@ -3872,6 +4002,10 @@ export interface PayloadLockedDocument {
         value: number | TreasuryTransfer;
       } | null)
     | ({
+        relationTo: 'settlement-reconciliations';
+        value: number | SettlementReconciliation;
+      } | null)
+    | ({
         relationTo: 'atm-fees';
         value: number | AtmFee;
       } | null)
@@ -5034,6 +5168,41 @@ export interface TreasuryTransfersSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "settlement-reconciliations_select".
+ */
+export interface SettlementReconciliationsSelect<T extends boolean = true> {
+  reference?: T;
+  account?: T;
+  currency?: T;
+  counterparty?: T;
+  statementReference?: T;
+  periodFrom?: T;
+  periodTo?: T;
+  openingMajor?: T;
+  closingMajor?: T;
+  statementCsv?: T;
+  manualMatchInput?: T;
+  explanationInput?: T;
+  differenceNote?: T;
+  opening?: T;
+  closing?: T;
+  lines?: T;
+  manualMatches?: T;
+  explanations?: T;
+  result?: T;
+  balanced?: T;
+  status?: T;
+  decisionNote?: T;
+  preparedBy?: T;
+  decidedBy?: T;
+  decidedAt?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "atm-fees_select".
  */
 export interface AtmFeesSelect<T extends boolean = true> {
@@ -5689,6 +5858,7 @@ export interface CollectionQueryWidget {
       | 'journal-entries'
       | 'fx-rates'
       | 'treasury-transfers'
+      | 'settlement-reconciliations'
       | 'atm-fees'
       | 'devices'
       | 'login-events'
@@ -5764,6 +5934,7 @@ export interface ActivityWidget {
           | 'journal-entries'
           | 'fx-rates'
           | 'treasury-transfers'
+          | 'settlement-reconciliations'
           | 'atm-fees'
           | 'devices'
           | 'login-events'

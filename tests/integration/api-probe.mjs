@@ -14,7 +14,7 @@ const privateCollections = [
   'scheduled-transfers', 'deposits', 'atm-sessions', 'atm-transactions', 'atms', 'cash-out-codes',
   'commitment-fees', 'otp-challenges', 'risk-flags', 'whatsapp-sessions', 'push-subscriptions',
   'job-applications', 'job-application-documents', 'support-requests', 'careers-audit', 'vacancies',
-  'folders', 'tags', 'gl-accounts', 'journal-entries', 'fx-rates', 'account-restrictions', 'kyc-reviews', 'atm-cash-events', 'holds', 'card-transactions', 'devices', 'login-events', 'staff-security-events', 'cash-currency-permissions', 'atm-fees', 'atm-quotes', 'security-incidents', 'treasury-transfers',
+  'folders', 'tags', 'gl-accounts', 'journal-entries', 'fx-rates', 'account-restrictions', 'kyc-reviews', 'atm-cash-events', 'holds', 'card-transactions', 'devices', 'login-events', 'staff-security-events', 'cash-currency-permissions', 'atm-fees', 'atm-quotes', 'security-incidents', 'treasury-transfers', 'settlement-reconciliations',
   'gateway-messages', 'sanctions-entries', 'screening-hits', 'compliance-log', 'teller-drawers', 'teller-transactions',
 ]
 // Public by design: site images and published leadership profiles.
@@ -137,6 +137,21 @@ await check('GET /staff/reports/operations shows no figures without login', asyn
 })
 await check('GET /staff/reports/operations/export is refused without login', async () => {
   const r = await call('/staff/reports/operations/export?format=csv')
+  expect(r.status === 403, `expected 403, got ${r.status}`)
+})
+
+// Settlement reconciliation: nothing for anonymous visitors, not even whether a reference exists.
+await check('GET /staff/reports/settlement shows nothing without login', async () => {
+  const r = await call('/staff/reports/settlement')
+  expect(r.status === 200 && /Sign in to the/.test(r.text), `expected the sign-in message, got ${r.status}`)
+  expect(!/Never reconciled|Reconciled to|Unexplained difference/.test(r.text), 'reconciliation details shown to an anonymous visitor')
+})
+await check('GET /staff/reports/settlement/REC-0000000000 shows nothing without login', async () => {
+  const r = await call('/staff/reports/settlement/REC-0000000000')
+  expect(r.status === 200 && /Sign in to the/.test(r.text), `expected the sign-in message, got ${r.status}`)
+})
+await check('GET /staff/reports/settlement/REC-0000000000/export is refused without login', async () => {
+  const r = await call('/staff/reports/settlement/REC-0000000000/export?format=csv')
   expect(r.status === 403, `expected 403, got ${r.status}`)
 })
 

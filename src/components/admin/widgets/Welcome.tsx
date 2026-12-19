@@ -15,6 +15,7 @@ const actions: Action[] = [
   { href: '/staff/reports/financial-statements', label: 'Financial statements', roles: PAGE_ACCESS.financialStatements },
   { href: '/staff/reports/operations', label: 'Operations dashboard', roles: PAGE_ACCESS.operations },
   { href: '/staff/reports/treasury', label: 'Treasury', roles: PAGE_ACCESS.treasury },
+  { href: '/staff/reports/settlement', label: 'Settlement reconciliation', roles: PAGE_ACCESS.settlement },
   { href: '/staff/reports/atm', label: 'ATM monitoring', roles: PAGE_ACCESS.atm },
   { href: '/staff/reports/incidents', label: 'Security incidents', roles: PAGE_ACCESS.incidents },
   { href: '/staff/reports/kyc-reviews', label: 'KYC reviews due', roles: PAGE_ACCESS.kycReviews },
