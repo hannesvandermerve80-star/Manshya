@@ -1325,7 +1325,9 @@ await check('the general ledger cut-over runs once only', async () => {
       assert.equal(await balance(ea.id as number), 70_000)
       await recOk()
       // Production refuses every sandbox adapter.
+      // Sandbox adapters are on outside production only (the cut-over job runs this suite with NODE_ENV=production).
       process.env.CARD_NETWORK = 'iso8583-sandbox'
+      ;(process.env as Record<string, string>).NODE_ENV = 'test'
       assert.equal(activeCardNetwork()?.name, 'iso8583-sandbox')
       ;(process.env as Record<string, string>).NODE_ENV = 'production'
       assert.equal(activeCardNetwork(), null)
