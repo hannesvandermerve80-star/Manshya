@@ -8,11 +8,18 @@ export const secondary = `${btn} border border-[var(--line)] bg-[var(--surface)]
 export const card = 'rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-6 sm:p-8'
 export const when = (iso: string) => new Date(iso).toLocaleString('en-ZM', { timeZone: 'Africa/Lusaka', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 
-export class ApiError extends Error { errors: Record<string, string>; constructor(message: string, errors: Record<string, string> = {}) { super(message); this.errors = errors } }
+export class ApiError extends Error { errors: Record<string, string>; newDevice: boolean; constructor(message: string, errors: Record<string, string> = {}, newDevice = false) { super(message); this.errors = errors; this.newDevice = newDevice } }
+/** Tells NewDeviceDialog that an action was refused because this device is not confirmed yet. */
+export const NEW_DEVICE_EVENT = 'manshya:new-device'
+export function announceNewDevice(operation: string) {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(NEW_DEVICE_EVENT, { detail: { operation } }))
+}
+
 export async function api<T = Record<string, any>>(operation: string, body?: object): Promise<T> { // eslint-disable-line @typescript-eslint/no-explicit-any
   const response = await fetch(`/banking/${operation}`, body === undefined ? { cache: 'no-store', credentials: 'same-origin' } : { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   const result = await response.json().catch(() => ({}))
-  if (!response.ok || result.error) throw new ApiError(result.error || 'Please try again.', result.errors ?? {})
+  if (result.newDevice === true) announceNewDevice(operation)
+  if (!response.ok || result.error) throw new ApiError(result.error || 'Please try again.', result.errors ?? {}, result.newDevice === true)
   return result as T
 }
 

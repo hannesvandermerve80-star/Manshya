@@ -1,4 +1,5 @@
 import React from "react"
+import { NewDeviceDialog } from '@/components/manshya/Devices'
 import type { Metadata } from "next"
 import Script from "next/script"
 import { Inter, Plus_Jakarta_Sans } from "next/font/google"
@@ -83,6 +84,7 @@ export default function RootLayout({
         )}
         <div id="root" tabIndex={-1}>
           <MarketProvider>{children}</MarketProvider>
+          <NewDeviceDialog />
         </div>
         {googleAnalyticsId && (
           <>

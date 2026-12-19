@@ -1,6 +1,6 @@
 'use client'
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { api, ApiError, Banner, Field, primary, secondary } from './banking-ui'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { api, ApiError, Banner, Field, NEW_DEVICE_EVENT, primary, secondary } from './banking-ui'
 
 type Device = { id: number; label: string | null; status: 'trusted' | 'new'; lastSeenAt: string | null; firstSeenAt: string | null; current: boolean }
 const when = (d: string | null) => (d ? new Date(d).toLocaleString('en-ZM', { dateStyle: 'medium', timeStyle: 'short' }) : '')
@@ -52,4 +52,27 @@ export function ConfirmThisDevice({ action, onConfirmed }: { action: string; onC
         <div className="flex flex-wrap gap-3"><button type="button" className={primary} disabled={busy || code.length !== 6} onClick={() => void run(async () => { await api('device-confirm-verify', { code }); onConfirmed() })}>{busy ? 'Checking…' : 'Confirm device'}</button>
           <button type="button" className={secondary} disabled={busy} onClick={() => void run(async () => { await api('device-confirm-send', {}); setCode('') })}>Send a new code</button></div></div>}
   </div>
+}
+
+/**
+ * Mounted once for the whole site: when any action is refused because this device is not confirmed yet, offer to
+ * confirm it here with an emailed code, then the customer tries the action again. Cash Send shows its own confirmation.
+ */
+export function NewDeviceDialog() {
+  const [open, setOpen] = useState(false), [done, setDone] = useState(false)
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const on = (e: Event) => { if ((e as CustomEvent<{ operation?: string }>).detail?.operation === 'cash-send') return; setDone(false); setOpen(true) }
+    window.addEventListener(NEW_DEVICE_EVENT, on)
+    return () => window.removeEventListener(NEW_DEVICE_EVENT, on)
+  }, [])
+  useEffect(() => { const d = ref.current; if (!d) return; if (open && !d.open) d.showModal(); if (!open && d.open) d.close() }, [open])
+  return <dialog ref={ref} onClose={() => setOpen(false)} aria-labelledby="new-device-title" className="m-auto w-[min(32rem,calc(100vw-2rem))] rounded-2xl border border-[var(--line,#e1e6e5)] bg-[var(--surface,#fff)] p-0 text-[var(--ink,#0b1f3a)] shadow-xl backdrop:bg-black/50">
+    {open && <div className="space-y-4 p-5">
+      <h2 id="new-device-title" className="text-lg font-semibold">{done ? 'Device confirmed' : 'Confirm this device'}</h2>
+      {done ? <><Banner tone="ok">This device is confirmed. Please try again.</Banner><button type="button" className={primary} autoFocus onClick={() => setOpen(false)}>Try again</button></>
+        : <ConfirmThisDevice action="this action" onConfirmed={() => setDone(true)} />}
+      {!done && <button type="button" className={secondary} onClick={() => setOpen(false)}>Not now</button>}
+    </div>}
+  </dialog>
 }

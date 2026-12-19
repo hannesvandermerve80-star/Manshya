@@ -7,7 +7,7 @@ import { clearLocked, hashPin, isLocked, pinProblem, setChallenge, setLocked, ta
 import { pushPublicKey, pushReady } from '@/lib/push'
 import { checkOrigin, rateLimit, readJsonObject } from '@/lib/request-security'
 import { cookies } from 'next/headers'
-import { DEVICE_COOKIE, requireTrustedDevice } from '@/lib/devices'
+import { DEVICE_COOKIE, NEW_DEVICE_MESSAGE, requireTrustedDevice } from '@/lib/devices'
 
 export const dynamic = 'force-dynamic'
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'private, no-store' } })
@@ -135,7 +135,7 @@ export async function POST(request: Request, { params }: Context) {
     }
     return json({ error: 'Not found.' }, 404)
   } catch (error) {
-    if (error instanceof APIError) return json({ error: error.message }, error.status)
+    if (error instanceof APIError) return json({ error: error.message, ...(error.message === NEW_DEVICE_MESSAGE ? { newDevice: true } : {}) }, error.status)
     console.error('[app-api]', error instanceof Error ? error.message : error)
     return json({ error: 'Something went wrong. Please try again.' }, 500)
   }

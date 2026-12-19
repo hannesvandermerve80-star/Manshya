@@ -38,6 +38,7 @@ recorded.
 ## Deployment notes
 
 - Migration `20261218_080153_devices_login_events` is additive (new tables, two columns on Payload's lock table).
-- Existing signed-in sessions have no device cookie: their next money-moving action is refused until they sign in
-  again (which trusts that device if it is their first). Expect a short spike in support questions after the release.
+- A signed-in browser with no device record (a session from before devices were recorded, or a cleared cookie) is
+  recorded as a new device on its next request, never trusted automatically: an emailed code confirms it, or it is
+  trusted 24 hours after first use. Wherever an action is limited, the app offers to confirm the device in place.
 - Optional: `NEW_DEVICE_HOURS` to change the waiting time.
