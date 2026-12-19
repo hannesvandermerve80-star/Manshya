@@ -8,7 +8,7 @@ import { applicationFields, validateApplication, type ApplicationValues } from '
 import { randomUUID } from 'node:crypto'
 import { checkOrigin, clientIp, rateLimit, readJsonObject, readMultipart } from '@/lib/request-security'
 import { cookies } from 'next/headers'
-import { adoptDevice, DEVICE_COOKIE, deviceFor, newDeviceId, recordFailedSignIn, recordSignIn, requireTrustedDevice, validDeviceId } from '@/lib/devices'
+import { adoptDevice, DEVICE_COOKIE, deviceFor, NEW_DEVICE_MESSAGE, newDeviceId, recordFailedSignIn, recordSignIn, requireTrustedDevice, validDeviceId } from '@/lib/devices'
 import { addNotification } from '@/lib/alerts'
 import { validateSupport, type SupportValues, signedInFormProblem } from '@/lib/support-validation'
 import { otpRequired, sendOtp, verifyOtp, type Channel } from '@/lib/otp'
@@ -334,7 +334,8 @@ export async function POST(request: Request, context: Context) {
     if (!(error instanceof APIError && error.status < 500)) console.error(`[banking/${operation}]`, error)
     // APIError messages are written for customers; 503 says a service (email, text messages, money services) is
     // unavailable, which the customer should see instead of a generic failure.
-    if (error instanceof APIError && (error.status < 500 || error.status === 503)) return json({ error: error.message }, error.status)
+    // newDevice lets the app offer to confirm this device in place (see NewDeviceDialog).
+    if (error instanceof APIError && (error.status < 500 || error.status === 503)) return json({ error: error.message, ...(error.message === NEW_DEVICE_MESSAGE ? { newDevice: true } : {}) }, error.status)
     if (operation === 'login') return json({ error: 'Email or password is incorrect, or sign-in is temporarily locked. Try again later.' }, 401)
     if (operation === 'signup') return json({ error: 'Unable to create this login. If you already registered, please log in.' }, 400)
     return json({ error: 'We could not save your changes. Please try again.' }, 500)

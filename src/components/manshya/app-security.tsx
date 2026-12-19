@@ -1,4 +1,5 @@
 'use client'
+import { announceNewDevice } from './banking-ui'
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { browserSupportsWebAuthn, platformAuthenticatorIsAvailable, startAuthentication, startRegistration } from '@simplewebauthn/browser'
@@ -10,6 +11,7 @@ type ApiError = Error & { data?: { signedOut?: boolean }; status?: number }
 export async function call<T = Record<string, unknown>>(op: string, body?: unknown): Promise<T> {
   const r = await fetch(`/app-api/${op}`, { method: body === undefined ? 'GET' : 'POST', headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store' })
   const d = await r.json().catch(() => ({}))
+  if (d.newDevice === true) announceNewDevice(op)
   if (!r.ok) throw Object.assign(new Error(d.error || 'Something went wrong. Please try again.'), { data: d, status: r.status }) as ApiError
   return d as T
 }
