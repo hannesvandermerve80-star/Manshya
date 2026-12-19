@@ -23,6 +23,7 @@ const actions: Action[] = [
   { href: '/admin/collections/risk-flags', label: 'Risk flags', roles: ['risk'] },
   { href: '/admin/collections/admins', label: 'Staff accounts', roles: ['bank-admin'] },
   { href: '/staff/reports/compliance', label: 'Compliance report', roles: PAGE_ACCESS.compliance },
+  { href: '/staff/reports/readiness', label: 'Production readiness', roles: PAGE_ACCESS.readiness },
   { href: '/staff/reports/gateway', label: 'Payment gateway', roles: PAGE_ACCESS.gateway },
   { href: '/staff/reports', label: 'Operations summary', roles: PAGE_ACCESS.reports },
   { href: '/admin/collections/support-requests', label: 'Customer enquiries', roles: ['support'] },

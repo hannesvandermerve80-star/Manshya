@@ -93,6 +93,7 @@ welcome panel show only the pages a role can open. A super admin opens all of th
 | Payment gateway | operations, compliance, system operator |
 | Compliance report | compliance |
 | KYC reviews due | compliance, audit |
+| Production readiness | bank admin, system operator, compliance, audit |
 
 Before this change the operations summary and the transactions export were open to every staff role except support,
 so HR and treasury could download every transaction with its account number. Both now use the list above.
