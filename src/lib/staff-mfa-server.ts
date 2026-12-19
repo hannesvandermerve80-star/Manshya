@@ -1,5 +1,5 @@
 import { APIError, type Payload } from 'payload'
-import { roleOf } from '@/collections/banking-access'
+import { BANK_ADMIN_MANAGES, roleOf, type StaffRole } from '@/collections/banking-access'
 import { sendEmail } from './notify'
 import { MFA_LOCK_MINUTES, MFA_MAX_FAILURES, isStaffUser, mfaRequired, sessionConfirmed, withConfirmedSession } from './staff-mfa'
 import { matchTotp, newRecoveryCodes, newTotpSecret, normaliseRecovery, openSecret, otpauthUri, recoveryHash, sealSecret } from './totp'
@@ -114,13 +114,16 @@ export async function confirmSession(payload: Payload, user: Admin | null | unde
 
 /** A super admin (with a confirmed session) clears another staff member's set-up, so they set it up again. */
 export async function resetMfa(payload: Payload, actor: Admin | null | undefined, targetEmail: string, reason: string, ip: string | null) {
-  if (!actor || roleOf({ user: actor as never }) !== 'super-admin') throw new APIError('Only a super admin with a confirmed sign-in can reset two-step sign-in.', 403)
+  const actorRole = actor ? roleOf({ user: actor as never }) : null
+  if (!actor || (actorRole !== 'super-admin' && actorRole !== 'bank-admin')) throw new APIError('Only a super admin or a bank admin with a confirmed sign-in can reset two-step sign-in.', 403)
   if (reason.trim().length < 10) throw new APIError('Record why (at least 10 characters).', 400)
   const target = (await payload.find({ collection: 'admins', depth: 0, limit: 1, overrideAccess: true, where: { email: { equals: targetEmail.trim().toLowerCase() } } })).docs[0] as unknown as Admin | undefined
   if (!target) throw new APIError('No staff account has that email.', 404)
   if (String(target.id) === String(actor.id)) throw new APIError('Another super admin must reset your own two-step sign-in.', 403)
+  // A bank admin resets staff it manages; super admins and bank admins are reset only by a super admin.
+  if (actorRole === 'bank-admin' && !BANK_ADMIN_MANAGES.includes(((target as { role?: StaffRole | null }).role ?? 'super-admin') as StaffRole)) throw new APIError('Only a super admin resets the two-step sign-in of a super admin or bank admin.', 403)
   await save(payload, target.id, { mfaEnabledAt: null, mfaSecret: null, mfaPendingSecret: null, mfaLastStep: null, mfaRecovery: [], mfaSessions: [], mfaFailures: 0, mfaLockedUntil: null })
   await log(payload, target.id, 'mfa-reset', ip, reason.trim().slice(0, 300), actor.id)
-  tell(target.email, 'Your Manshya staff two-step sign-in was reset', `A super admin reset two-step sign-in on your Manshya back-office account. Sign in and set it up again at /staff/security. If you did not ask for this, tell security straight away.`)
+  tell(target.email, 'Your Manshya staff two-step sign-in was reset', `${actorRole === 'bank-admin' ? 'A bank admin' : 'A super admin'} reset two-step sign-in on your Manshya back-office account. Sign in and set it up again at /staff/security. If you did not ask for this, tell security straight away.`)
   return { ok: true }
 }

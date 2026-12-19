@@ -12,7 +12,7 @@ export const AtmFees: CollectionConfig = {
   slug: 'atm-fees',
   labels: { singular: 'ATM fee', plural: 'ATM fees' },
   admin: { group: 'Treasury', useAsTitle: 'reference', defaultColumns: ['reference', 'country', 'cashCurrency', 'accountCurrency', 'fixedMajor', 'bps', 'status', 'decidedAt'], description: 'Fees for cash withdrawals at Manshya ATMs. Shown to the customer before they approve. A second person approves each fee.' },
-  access: { read: hasRole('treasury', 'operations', 'compliance', 'finance', 'audit'), create: hasRole('treasury'), update: hasRole('treasury'), delete: () => false },
+  access: { read: hasRole('treasury', 'operations', 'compliance', 'finance', 'audit', 'bank-admin'), create: hasRole('treasury'), update: hasRole('treasury'), delete: () => false },
   hooks: {
     beforeChange: [makerChecker({ roles: ['treasury'], prefix: 'ATF', what: 'ATM fees', validate: data => {
       const { country, cashCurrency, accountCurrency } = data

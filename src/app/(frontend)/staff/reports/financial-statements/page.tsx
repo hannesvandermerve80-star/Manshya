@@ -6,6 +6,7 @@ import { formatMoney } from '@/lib/money'
 import { roleOf } from '@/collections/banking-access'
 import { CURRENCY_INFO, currencies, currencyOf } from '@/lib/currency'
 import { dayStart, financialStatements, type StatementRow } from '@/lib/financial-statements'
+import { mayOpen } from '@/lib/staff-access'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Financial statements', robots: { index: false, follow: false } }
@@ -19,7 +20,7 @@ export default async function FinancialStatements({ searchParams }: { searchPara
   const payload = await getPayload({ config })
   const { user } = await payload.auth({ headers: await headers() })
   const role = staffRoleFor(user)
-  if (!role || !['super-admin', 'finance', 'operations', 'compliance', 'treasury', 'audit'].includes(role)) {
+  if (!mayOpen('financialStatements', role)) {
     return <main className="mx-auto max-w-3xl px-5 py-20"><h1 className="text-3xl font-semibold">Financial statements</h1><p className="mt-4 text-[var(--muted)]">Sign in to the <a className="underline" href="/admin">admin panel</a> with a finance, operations, compliance, treasury or audit role.</p></main>
   }
   const q = await searchParams

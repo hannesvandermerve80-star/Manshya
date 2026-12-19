@@ -22,7 +22,7 @@ export const AccountRestrictions: CollectionConfig = {
   admin: { group: 'Compliance', useAsTitle: 'reference', defaultColumns: ['reference', 'account', 'kind', 'status', 'createdAt'], description: 'Hold an account (court order, fraud, investigation). A second staff member approves each restriction and each lift.' },
   access: {
     create: ({ req }) => mayDecide(req),
-    read: hasRole('compliance', 'operations', 'audit'),
+    read: hasRole('compliance', 'risk', 'operations', 'audit'),
     update: ({ req }) => mayDecide(req),
     delete: () => false,
   },

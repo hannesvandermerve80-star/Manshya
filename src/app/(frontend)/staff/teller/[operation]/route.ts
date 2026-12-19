@@ -3,7 +3,7 @@ import { isStaffUser, MFA_PENDING_MESSAGE } from '@/lib/staff-mfa'
 import config from '@payload-config'
 import { checkOrigin, rateLimit, readJsonObject } from '@/lib/request-security'
 import { rateLimitSubject } from '@/lib/rate-limit'
-import { roleOf } from '@/collections/banking-access'
+import { branchOf, roleOf } from '@/collections/banking-access'
 import { decideDrawerClose, decideTellerTransaction, openDrawer, recordTellerTransaction, requestDrawerClose, type TellerKind } from '@/lib/teller'
 import { parseKwacha } from '@/lib/money'
 
@@ -20,7 +20,7 @@ export async function POST(request: Request, context: { params: Promise<{ operat
     const { user } = await payload.auth({ headers: request.headers })
     if (!user || !isStaffUser(user as never)) { if (user?.collection === 'admins') return json({ error: MFA_PENDING_MESSAGE }, 403); rateLimit(request, 'teller-auth'); return json({ error: 'Sign in as staff first.' }, 401) }
     rateLimitSubject(`admin:${user.id}`, 'teller-action')
-    const staff = { id: user.id, role: roleOf({ user }) }
+    const staff = { id: user.id, role: roleOf({ user }), branch: branchOf(user) }
     const { operation } = await context.params
     const body = await readJsonObject(request)
     const text = (v: unknown, max = 300) => (typeof v === 'string' ? v.trim().slice(0, max) : '')

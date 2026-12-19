@@ -1,9 +1,11 @@
-import type { Access, CollectionConfig } from 'payload'
-import { noField, roleOf } from './banking-access'
+import type { Access, CollectionConfig, Where } from 'payload'
+import { branchOf, noField, roleOf } from './banking-access'
 
+/** Tellers read their own movements; a branch admin those on drawers at their branch; operations, compliance and super-admins read all. */
 const readOwn: Access = ({ req }) => {
   const role = roleOf(req)
   if (role === 'super-admin' || role === 'operations' || role === 'compliance') return true
+  if (role === 'branch-admin') { const branch = branchOf(req.user); return branch ? ({ 'drawer.branch': { equals: branch } } as Where) : false }
   return role === 'teller' ? { teller: { equals: req.user!.id } } : false
 }
 

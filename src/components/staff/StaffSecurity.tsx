@@ -79,9 +79,9 @@ export default function StaffSecurity({ initial }: { initial: Status }) {
 
     {!status.required && <p className="mt-6 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">Two-step sign-in is switched off for this site (STAFF_MFA_REQUIRED=false). Staff have access without a code. Switch it back on as soon as the emergency is over.</p>}
 
-    {status.role === 'super-admin' && <section className={card} aria-labelledby="reset">
+    {(status.role === 'super-admin' || status.role === 'bank-admin') && <section className={card} aria-labelledby="reset">
       <h2 id="reset" className="text-xl font-semibold">Reset another staff member</h2>
-      <p className="mt-2 text-sm text-[var(--muted)]">For a lost or replaced phone. Check who you are talking to first (in person or a call-back on the number on file). The reset is recorded and the staff member is emailed.</p>
+      <p className="mt-2 text-sm text-[var(--muted)]">For a lost or replaced phone.{status.role === 'bank-admin' ? ' A bank admin resets staff other than super admins and bank admins.' : ''} Check who you are talking to first (in person or a call-back on the number on file). The reset is recorded and the staff member is emailed.</p>
       <form onSubmit={e => { e.preventDefault(); void run(async () => { await call('reset', reset); setReset({ email: '', reason: '' }); setNote('Reset. They will set it up again at their next sign-in.') }) }}>
         <label className="mt-4 block text-sm font-medium">Staff email<input className={input.replace(' tracking-widest', '')} type="email" required value={reset.email} onChange={e => setReset({ ...reset, email: e.target.value })} /></label>
         <label className="mt-4 block text-sm font-medium">Why (what you checked)<input className={input.replace(' tracking-widest', '')} required minLength={10} maxLength={500} value={reset.reason} onChange={e => setReset({ ...reset, reason: e.target.value })} /></label>

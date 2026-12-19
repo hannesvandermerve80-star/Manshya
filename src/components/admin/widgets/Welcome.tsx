@@ -1,26 +1,32 @@
 import type { WidgetServerProps } from 'payload'
-import { roleOf, type StaffRole } from '@/collections/banking-access'
+import { roleOf, STAFF_ROLES, type StaffRole } from '@/collections/banking-access'
+import { PAGE_ACCESS } from '@/lib/staff-access'
 import { staffPendingMfa } from '@/lib/staff-mfa'
 import '../theme.css'
 
-const roleName: Record<StaffRole, string> = { 'super-admin': 'Super admin', operations: 'Operations', teller: 'Teller', compliance: 'Compliance', support: 'Customer support', hr: 'People and careers', treasury: 'Treasury', finance: 'Finance', audit: 'Audit' }
+const roleName: Record<StaffRole, string> = { 'super-admin': 'Super admin', 'bank-admin': 'Bank admin', operations: 'Operations', 'branch-admin': 'Branch admin', teller: 'Teller', compliance: 'Compliance', risk: 'Risk', support: 'Customer support', hr: 'People and careers', treasury: 'Treasury', finance: 'Finance', audit: 'Audit', 'system-operator': 'System operator' }
 
-type Action = { href: string; label: string; roles: StaffRole[] }
-// The staff pages each role works from; a super admin sees all of them.
+type Action = { href: string; label: string; roles: readonly StaffRole[] }
+// The staff pages each role works from (src/lib/staff-access.ts); a super admin sees all of them.
 const actions: Action[] = [
-  { href: '/staff/queue', label: 'Staff queue', roles: ['operations', 'compliance'] },
-  { href: '/staff/teller', label: 'Teller desk', roles: ['teller', 'operations'] },
-  { href: '/staff/reports/ledger', label: 'Ledger and reconciliation', roles: ['operations', 'compliance', 'finance', 'treasury', 'audit'] },
-  { href: '/staff/reports/financial-statements', label: 'Financial statements', roles: ['operations', 'compliance', 'finance', 'treasury', 'audit'] },
-  { href: '/staff/reports/atm', label: 'ATM monitoring', roles: ['operations', 'compliance', 'finance', 'audit'] },
-  { href: '/staff/reports/kyc-reviews', label: 'KYC reviews due', roles: ['compliance', 'audit'] },
+  { href: '/staff/queue', label: 'Staff queue', roles: PAGE_ACCESS.queue },
+  { href: '/staff/teller', label: 'Teller desk', roles: PAGE_ACCESS.teller },
+  { href: '/staff/reports/ledger', label: 'Ledger and reconciliation', roles: PAGE_ACCESS.ledger },
+  { href: '/staff/reports/financial-statements', label: 'Financial statements', roles: PAGE_ACCESS.financialStatements },
+  { href: '/staff/reports/operations', label: 'Operations dashboard', roles: PAGE_ACCESS.operations },
+  { href: '/staff/reports/treasury', label: 'Treasury', roles: PAGE_ACCESS.treasury },
+  { href: '/staff/reports/atm', label: 'ATM monitoring', roles: PAGE_ACCESS.atm },
+  { href: '/staff/reports/incidents', label: 'Security incidents', roles: PAGE_ACCESS.incidents },
+  { href: '/staff/reports/kyc-reviews', label: 'KYC reviews due', roles: PAGE_ACCESS.kycReviews },
   { href: '/admin/collections/fx-rates', label: 'Exchange rates', roles: ['treasury'] },
-  { href: '/staff/reports/compliance', label: 'Compliance report', roles: ['compliance'] },
-  { href: '/staff/reports/gateway', label: 'Payment gateway', roles: ['operations'] },
-  { href: '/staff/reports', label: 'Operations summary', roles: ['operations', 'compliance'] },
+  { href: '/admin/collections/risk-flags', label: 'Risk flags', roles: ['risk'] },
+  { href: '/admin/collections/admins', label: 'Staff accounts', roles: ['bank-admin'] },
+  { href: '/staff/reports/compliance', label: 'Compliance report', roles: PAGE_ACCESS.compliance },
+  { href: '/staff/reports/gateway', label: 'Payment gateway', roles: PAGE_ACCESS.gateway },
+  { href: '/staff/reports', label: 'Operations summary', roles: PAGE_ACCESS.reports },
   { href: '/admin/collections/support-requests', label: 'Customer enquiries', roles: ['support'] },
   { href: '/admin/collections/vacancies', label: 'Vacancies', roles: ['hr'] },
-  { href: '/staff/security', label: 'Sign-in security', roles: ['operations', 'teller', 'compliance', 'support', 'hr', 'treasury', 'finance', 'audit'] },
+  { href: '/staff/security', label: 'Sign-in security', roles: STAFF_ROLES.filter(r => r !== 'super-admin') },
 ]
 
 const greeting = (hour: number) => (hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening')

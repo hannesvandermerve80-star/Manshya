@@ -12,7 +12,7 @@ export const Users: CollectionConfig = {
   access: {
     admin: () => false,
     create: ({ req }) => hasRole('operations')({ req } as never) === true || req.context.publicSignup === true,
-    read: ({ req }) => hasRole('operations', 'compliance', 'support', 'teller', 'audit')({ req } as never) === true ? true : req.user?.collection === 'users' ? { id: { equals: req.user.id } } : false,
+    read: ({ req }) => hasRole('operations', 'compliance', 'support', 'teller', 'branch-admin', 'risk', 'audit')({ req } as never) === true ? true : req.user?.collection === 'users' ? { id: { equals: req.user.id } } : false,
     update: ({ req }) => hasRole('operations', 'compliance')({ req } as never) === true ? true : isStaff(req) ? false : req.user?.collection === 'users' && req.context.accountMutation === true ? { id: { equals: req.user.id } } : false,
     delete: superAdminOnly,
   },

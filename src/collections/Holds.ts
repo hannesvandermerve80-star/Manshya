@@ -10,7 +10,7 @@ import { noField, ownerOrRoles } from './banking-access'
 export const Holds: CollectionConfig = {
   slug: 'holds',
   admin: { group: 'Banking operations', useAsTitle: 'reference', defaultColumns: ['reference', 'account', 'amount', 'status', 'expiresAt'], description: 'Funds reserved by card authorisations, withdrawal requests and bill payments. Managed by the ledger only.' },
-  access: { create: () => false, read: ownerOrRoles('operations', 'compliance', 'support', 'finance', 'audit'), update: () => false, delete: () => false },
+  access: { create: () => false, read: ownerOrRoles('operations', 'compliance', 'support', 'risk', 'finance', 'audit'), update: () => false, delete: () => false },
   fields: [
     { name: 'reference', access: { create: noField, update: noField }, type: 'text', required: true, unique: true, index: true },
     { name: 'account', access: { create: noField, update: noField }, type: 'relationship', relationTo: 'accounts', required: true, index: true },

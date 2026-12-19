@@ -3,6 +3,7 @@ import { getPayload } from 'payload'
 import config from '@payload-config'
 import { roleOf } from '@/collections/banking-access'
 import { complianceCsv, exportRange } from '@/lib/compliance-export'
+import { mayOpen } from '@/lib/staff-access'
 
 export const dynamic = 'force-dynamic'
 
@@ -11,7 +12,7 @@ export async function GET(request: Request) {
   const payload = await getPayload({ config })
   const { user } = await payload.auth({ headers: await headers() })
   const role = roleOf({ user })
-  if (role !== 'super-admin' && role !== 'compliance') return Response.json({ error: 'Not allowed.' }, { status: 403, headers: { 'Cache-Control': 'no-store' } })
+  if (!mayOpen('compliance', role)) return Response.json({ error: 'Not allowed.' }, { status: 403, headers: { 'Cache-Control': 'no-store' } })
   const url = new URL(request.url)
   const range = exportRange(url.searchParams.get('from'), url.searchParams.get('to'))
   if (!range) return Response.json({ error: 'Choose a range of up to one year.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } })
