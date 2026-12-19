@@ -15,6 +15,7 @@
 import { getPayload } from 'payload'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { randomInt } from 'node:crypto'
 import config from '../../src/payload.config'
 import { luhnCheckDigit } from '../../src/lib/money'
 import { postDeposit, postTransfer, postWithdrawal } from '../../src/lib/ledger'
@@ -46,7 +47,7 @@ const errorSamples: string[] = []
 const refusedWhy: Record<string, number> = {}
 const latencies: number[] = []
 let next = 0
-const rnd = (n: number) => Math.floor(Math.random() * n)
+const rnd = (n: number) => randomInt(n)
 async function worker() {
   for (let k = next++; k < OPS; k = next++) {
     const c = customers[rnd(N)], roll = rnd(100), amount = 100 + rnd(50_000), t = performance.now()
