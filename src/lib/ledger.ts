@@ -9,6 +9,7 @@ import { startOfLusakaDay } from './atm'
 export { cashAccountOfPosting } from './gl'
 import { CHART, CODES_BY_CURRENCY } from './gl'
 import { CASH_ONLY, currencyOf, formatLedgerAmount, moneySetting, type Currency, type LedgerCurrency } from './currency'
+import { drawdowns, treasuryJournals, TREASURY_KINDS, type TreasuryRequest } from './treasury'
 import { quote, rateMaxAgeHours } from './fx-rates'
 import { cassettesOf, moveNotes, notesFromJournal, notesIn, notesProblem, storedCassettes, valueMinor, type CassetteRow, type NotesByDenomination } from './atm'
 import { accountRestrictions, restrictionRefusal } from './restrictions'
@@ -1121,5 +1122,54 @@ export async function reverseAtmCashWithdrawal(payload: Payload, req: Partial<Pa
     }
     await payload.update({ collection: 'atm-transactions', id: tx.id, req: r, depth: 0, overrideAccess: true, context: { atmSettlement: true }, data: { status: 'reversed', ...(input.resolution ?? {}) } as never })
     return entry
+  })
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Treasury transfers (src/lib/treasury.ts): moves between the bank's own accounts and exchange deals, maker-checker.
+// ---------------------------------------------------------------------------------------------------------------------
+/** A general ledger account's balance in one currency, on its natural side. */
+export async function glBalance(payload: Payload, req: Partial<PayloadRequest> | undefined, code: GlCode, currency: LedgerCurrency): Promise<number> {
+  let total = 0, page = 1
+  for (;;) {
+    const res = await payload.find({ collection: 'journal-entries', req, depth: 0, limit: 500, page, overrideAccess: true, select: { lines: true }, where: { and: [{ currency: { equals: currency } }, { 'lines.code': { equals: code } }] } })
+    for (const j of res.docs) for (const l of j.lines ?? []) if (l.code === code) total += (l.debit ?? 0) - (l.credit ?? 0)
+    if (!res.hasNextPage) break
+    page++
+  }
+  const t = CHART[code].type
+  return t === 'asset' || t === 'expense' ? total : -total
+}
+
+/**
+ * Approve (post) or reject a treasury transfer, once, by someone other than the person who recorded it. Approval posts
+ * the journals in the same database transaction as the decision, after checking that each account drawn down has the
+ * money (an asset account cannot go below zero; the card scheme cannot be paid more than is owed).
+ */
+export async function decideTreasuryTransfer(payload: Payload, req: Partial<PayloadRequest> | undefined, input: { id: number | string; decision: 'approved' | 'rejected'; decidedBy: number | string; note?: string | null }) {
+  requireBankingLive()
+  return inLedgerTransaction(payload, req, async request => {
+    const r = request as PayloadRequest
+    const t = await payload.findByID({ collection: 'treasury-transfers', id: input.id, req: r, depth: 0, overrideAccess: true })
+    if (t.status !== 'pending') throw new APIError('This treasury transfer has already been decided and cannot be changed.', 409)
+    const maker = typeof t.requestedBy === 'object' && t.requestedBy ? t.requestedBy.id : t.requestedBy
+    if (String(maker) === String(input.decidedBy)) throw new APIError('A different staff member must approve this. You cannot approve your own treasury transfer.', 403)
+    const decided = { status: input.decision === 'approved' ? 'posted' : 'rejected', decidedBy: input.decidedBy as number, decidedAt: new Date().toISOString(), decisionNote: input.note || null }
+    const save = (data: Record<string, unknown>) => payload.update({ collection: 'treasury-transfers', id: t.id, req: r, depth: 0, overrideAccess: true, context: { treasuryDecision: true }, data: data as never })
+    if (input.decision === 'rejected') return save(decided)
+    requirePayoutsOpen()
+    const request_ = t as unknown as TreasuryRequest
+    for (const d of drawdowns(request_)) {
+      const have = await glBalance(payload, r, d.code, d.currency)
+      if (have < d.amount) throw new APIError(`Not enough on ${d.code} ${CHART[d.code].name} (${formatLedgerAmount(have, d.currency)}) for ${formatLedgerAmount(d.amount, d.currency)}.`, 409)
+    }
+    const journals = treasuryJournals(request_)
+    const refs: string[] = []
+    for (const [i, j] of journals.entries()) {
+      const reference = journals.length > 1 ? `JE-${t.reference}-${j.currency}` : `JE-${t.reference}`
+      await writeJournal(payload, r, { reference, groupId: `treasury-${t.reference}`, source: 'treasury', narrative: `${TREASURY_KINDS[request_.kind].label} (${t.reference})${journals.length > 1 ? ` leg ${i + 1}` : ''}`.slice(0, 200), currency: j.currency, lines: j.lines })
+      refs.push(reference)
+    }
+    return save({ ...decided, journalReference: refs.join(',') })
   })
 }

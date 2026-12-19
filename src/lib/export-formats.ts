@@ -9,7 +9,8 @@ export type Cell = string | number | null | undefined
 export type Table = { title: string; headers: string[]; rows: Cell[][] }
 
 export function toCsv(t: Table): string {
-  return [t.headers, ...t.rows].map(r => r.map(csvCell).join(',')).join('\r\n') + '\r\n'
+  // Numbers are written as numbers (a negative amount is not a formula); text goes through the formula guard.
+  return [t.headers, ...t.rows].map(r => r.map(v => (typeof v === 'number' && Number.isFinite(v) ? `"${v}"` : csvCell(v))).join(',')).join('\r\n') + '\r\n'
 }
 
 const xml = (s: string) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
