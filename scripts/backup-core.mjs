@@ -146,13 +146,17 @@ export function auditBooks(file) {
   }
 }
 
-/** Creates the lock file atomically; a lock older than two hours is taken over (its backup died). */
+/**
+ * Creates the lock file atomically (it records when it was taken). A lock taken over two hours ago belonged to a backup
+ * that died, and is taken over; an unreadable lock counts as stale.
+ */
 function takeLock(lock) {
   for (let attempt = 0; attempt < 2; attempt++) {
-    try { const fd = openSync(lock, 'wx'); writeSync(fd, String(process.pid)); closeSync(fd); return } catch (e) {
+    try { const fd = openSync(lock, 'wx'); writeSync(fd, JSON.stringify({ pid: process.pid, at: Date.now() })); closeSync(fd); return } catch (e) {
       if (e?.code !== 'EEXIST') throw e
-      let fd
-      try { fd = openSync(lock, 'r'); if (Date.now() - fstatSync(fd).mtimeMs < 2 * 3_600_000) throw new Error('Another backup is running (lock file present). If none is, remove .backup.lock.') } finally { if (fd !== undefined) closeSync(fd) }
+      let at = 0
+      try { at = Number(JSON.parse(readFileSync(lock, 'utf8')).at) || 0 } catch { at = 0 }
+      if (Date.now() - at < 2 * 3_600_000) throw new Error('Another backup is running (lock file present). If none is, remove .backup.lock.')
       rmSync(lock, { force: true })
     }
   }
