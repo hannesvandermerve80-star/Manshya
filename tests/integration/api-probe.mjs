@@ -162,6 +162,13 @@ for (const op of ['authorize', 'capture', 'reverse', 'refund']) {
   })
 }
 
+await check('POST /card-network/iso8583 without a valid signature is refused and processes nothing', async () => {
+  const msg = '0100' + '7020000000000000' + '000000' + '000000010000' + '1219090000' + '000001'
+  const r = await call('/card-network/iso8583', { method: 'POST', headers: { 'content-type': 'text/plain' }, body: msg })
+  expect([503, 401, 404].includes(r.status), `expected 503 (not configured), 401 or 404, got ${r.status}: ${r.text.slice(0, 160)}`)
+  expect(!/^0110/.test(r.text), 'an ISO 8583 response was returned without a signature')
+})
+
 // The payment gateway accepts only authenticated provider messages; anonymous or unsigned messages move no money.
 for (const op of ['credit', 'payout-result']) {
   await check(`POST /payment-gateway/${op} without a valid signature is refused and processes nothing`, async () => {

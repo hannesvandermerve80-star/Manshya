@@ -2,10 +2,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { formatMoney } from '@/lib/money'
 import { formatLedgerAmount, isLedgerCurrency } from '@/lib/currency'
-import { getDevice, NO_NOTES, NOTE_DENOMINATIONS, type Notes } from './device'
+import { isLang, LANGUAGES, translate, type Lang } from './i18n'
+import { getDevice, NO_NOTES, NOTE_DENOMINATIONS, type DispenseOutcome, type Notes } from './device'
 import './atm.css'
 
-type Cfg = { terminal: { terminalId: string; name: string; city: string }; acceptsDeposits: boolean; cash: Record<string, number>; banking: boolean; limits: { perWithdrawal: number; perDay: number; minimum: number; perDeposit: number } }
+type Cfg = { terminal: { terminalId: string; name: string; city: string }; acceptsDeposits: boolean; cash: Record<string, number>; banking: boolean; languages?: string[]; limits: { perWithdrawal: number; perDay: number; minimum: number; perDeposit: number } }
 type Session = { token: string; name: string; account: { number: string; label: string } }
 type Receipt = { title: string; rows: [string, string][] }
 type Screen = 'pair' | 'booting' | 'down' | 'welcome' | 'code' | 'menu' | 'w-currency' | 'w-pick' | 'w-other' | 'w-notes' | 'w-confirm' | 'working' | 'take' | 'balance' | 'statement' | 'dep' | 't-to' | 't-amount' | 't-confirm' | 'ask' | 'bye'
@@ -94,7 +95,11 @@ function Keypad({ value, onChange, max, allowZero = true }: { value: string; onC
 }
 
 export default function AtmKiosk() {
+  const [lang, setLang] = useState<Lang>('en')
   const [key, setKey] = useState(''), [cfg, setCfg] = useState<Cfg | null>(null), [screen, setScreen] = useState<Screen>('booting'), [large, setLarge] = useState(false), [contrast, setContrast] = useState(false), [showBal, setShowBal] = useState(true)
+  /** Languages this ATM offers (English always first). */
+  const offered: Lang[] = ['en', ...((cfg?.languages ?? []).filter(isLang).filter(l => l !== 'en'))]
+  const t = (text: string, vars?: Record<string, string | number>) => translate(lang, text, vars)
   const [session, setSession] = useState<Session | null>(null), [bal, setBal] = useState<number | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const [qr, setQr] = useState<{ code: string; img: string } | null>(null), [typed, setTyped] = useState(''), [codePin, setCodePin] = useState(''), [askPin, setAskPin] = useState(false), [amount, setAmount] = useState(''), [to, setTo] = useState(''), [toName, setToName] = useState('')
   const [notes, setNotes] = useState<Notes | null>(null), [payRef, setPayRef] = useState(''), [receipt, setReceipt] = useState<Receipt | null>(null), [entries, setEntries] = useState<{ date: string; text: string; direction: string; amount: number }[]>([])
@@ -105,7 +110,7 @@ export default function AtmKiosk() {
   const touch = useCallback(() => { last.current = Date.now(); setIdle(0) }, [])
 
   const run = useCallback(async <T,>(op: string, body: object = {}): Promise<T> => call<T>(key, op, { ...body, ...(session ? { session: session.token } : {}) }), [key, session])
-  const reset = useCallback(() => { setSession(null); setBal(null); setError(''); setTyped(''); setAmount(''); setTo(''); setToName(''); setNotes(null); setReceipt(null); setEntries([]); setDep({ ...NO_NOTES }); setCashList(null); setQuote(null); setQuoteOptions([]); setMix(null); setTKey(crypto.randomUUID()); setScreen('welcome') }, [])
+  const reset = useCallback(() => { setSession(null); setBal(null); setError(''); setTyped(''); setAmount(''); setTo(''); setToName(''); setNotes(null); setReceipt(null); setEntries([]); setDep({ ...NO_NOTES }); setCashList(null); setQuote(null); setQuoteOptions([]); setMix(null); setLang('en'); setTKey(crypto.randomUUID()); setScreen('welcome') }, [])
   const finish = useCallback(async () => { try { if (session) await run('end-session') } catch { /* already ended */ } reset() }, [run, session, reset])
 
   // Boot: use the saved terminal key, or ask for one.
@@ -163,14 +168,19 @@ export default function AtmKiosk() {
 
   async function payOut(reference: string, n: Record<string, number>, title: string, rows: [string, string][], total: number, currency = 'ZMW') {
     setScreen('working'); const notesOut = Object.fromEntries(Object.entries(n).map(([d, c]) => [d, Number(c) || 0])) as Notes; setNotes(notesOut); setPaidCur(currency)
-    let ok = false; try { ok = await device.current.dispense(notesOut, currency) } catch { ok = false }
+    // Three outcomes (hal.ts): paid, not paid (no note left the cassettes: refunded at once), or unknown (left for staff).
+    let out: DispenseOutcome = { result: 'unknown' }
+    try { out = await device.current.dispenseCash(notesOut, currency) } catch (e) { out = { result: 'unknown', detail: e instanceof Error ? e.message.slice(0, 80) : 'device error' } }
+    const ok = out.result === 'paid'
     // Report the outcome, retrying a short while. A payout the bank never hears about is flagged for staff to settle.
     // The customer is told the money is back only when the bank confirms the refund (reversed: true).
     let refunded = false
+    const report = out.result === 'unknown' ? { reference, outcome: 'unknown', detail: out.detail } : { reference, dispensed: ok }
     for (let attempt = 0; attempt < 3; attempt++) {
-      try { const r = await call<{ reversed?: boolean }>(key, 'withdraw-result', { reference, dispensed: ok }); refunded = r.reversed === true; break }
+      try { const r = await call<{ reversed?: boolean }>(key, 'withdraw-result', report); refunded = r.reversed === true; break }
       catch (e) { if (e instanceof CallError && e.status < 500) break; await new Promise(r => setTimeout(r, 1500 * (attempt + 1))) }
     }
+    if (out.result === 'unknown') { setError(`We could not confirm that your cash was paid out. Our team will check the machine and return any money you did not receive. Keep this reference: ${reference}.`); setScreen(session ? 'menu' : 'welcome'); return }
     if (!ok) { setError(refunded ? 'We could not pay out your cash. The money taken from your account, fees included, has been returned.' : `We could not pay out your cash. Our team will check this payout and return any money taken. Keep this reference: ${reference}.`); setScreen(session ? 'menu' : 'welcome'); return }
     setReceipt({ title, rows: [...rows, ['Amount', fmt(total, currency)], ['Reference', reference]] }); setScreen('take')
   }
@@ -251,17 +261,17 @@ export default function AtmKiosk() {
   const depTotal = notesTotal(dep)
   const shell = (children: ReactNode, o: { title?: string; back?: () => void; cls?: string; foot?: ReactNode } = {}) => <div className={`atm-screen ${o.cls ?? ''}`}>
     <header className="atm-header">
-      <div className="atm-header-side">{o.back && <button className="atm-icon-text" onClick={o.back}><Icon name="back" /> Back</button>}</div>
+      <div className="atm-header-side">{o.back && <button className="atm-icon-text" onClick={o.back}><Icon name="back" /> {t('Back')}</button>}</div>
       <Logo />
-      <div className="atm-header-side end">{o.title && <span className="atm-secure-label"><Icon name="shield" size={17} /> {o.title}</span>}
-        <button className="atm-chip dark" aria-pressed={large} onClick={toggleLarge}>Larger text</button>
-        {inSession && <button className="atm-exit" onClick={() => void finish()}>Finish <Icon name="close" size={18} /></button>}</div>
+      <div className="atm-header-side end">{o.title && <span className="atm-secure-label"><Icon name="shield" size={17} /> {t(o.title)}</span>}
+        <button className="atm-chip dark" aria-pressed={large} onClick={toggleLarge}>{t('Larger text')}</button>
+        {inSession && <button className="atm-exit" onClick={() => void finish()}>{t('Finish')} <Icon name="close" size={18} /></button>}</div>
     </header>
     {children}
     <div className="atm-security-footer">{o.foot ?? <><Icon name="shield" size={17} /> Your banking session is encrypted and protected</>}</div>
   </div>
 
-  return <main className={`atm ${large ? 'atm-large' : ''} ${contrast ? 'atm-contrast' : ''}`} onPointerDown={touch}>
+  return <main lang={lang} className={`atm ${large ? 'atm-large' : ''} ${contrast ? 'atm-contrast' : ''}`} onPointerDown={touch}>
     {screen === 'booting' && shell(<div className="atm-center-stage"><div className="atm-spin" /><h1>Starting up…</h1></div>)}
     {screen === 'down' && shell(<div className="atm-center-stage"><div className="atm-state-mark warn"><Icon name="alert" size={40} /></div><span className="atm-label">OUT OF SERVICE</span><h1>This machine is not available.</h1><p>Please use another Manshya ATM or the Manshya app. We are sorry for the inconvenience.</p></div>)}
     {screen === 'pair' && shell(<form className="atm-center-stage atm-pair" onSubmit={async e => { e.preventDefault(); setBusy(true); if (await connect(pairKey.trim())) { try { window.localStorage.setItem(KEY, pairKey.trim()) } catch { /* ignore */ } setKey(pairKey.trim()); setPairKey(''); setError('') } else setError('That key was not accepted. Check it and try again.'); setBusy(false) }}>
@@ -270,18 +280,19 @@ export default function AtmKiosk() {
 
     {screen === 'welcome' && <div className="atm-welcome">
       <div className="atm-ambient one" /><div className="atm-ambient two" />
-      <header className="atm-welcome-header"><Logo /><div className="atm-welcome-tools"><button onClick={toggleLarge} aria-pressed={large}><Icon name="access" size={19} />Larger text</button><button onClick={() => setContrast(v => !v)} aria-pressed={contrast}><Icon name="eye" size={19} />High contrast</button></div></header>
+      <header className="atm-welcome-header"><Logo /><div className="atm-welcome-tools"><button onClick={toggleLarge} aria-pressed={large}><Icon name="access" size={19} />{t('Larger text')}</button><button onClick={() => setContrast(v => !v)} aria-pressed={contrast}><Icon name="eye" size={19} />High contrast</button></div></header>
       <div className="atm-welcome-main">
         <Campaigns />
         <section className="atm-start-card">
-          <div className="atm-start-eyebrow"><span>{where}</span><i />Available now</div>
-          <div className="atm-qr-visual" aria-label="Login code">{qr ? <><img src={qr.img} alt="QR code to start an ATM session from the Manshya app" width={190} height={190} /><span>SCAN WITH THE MANSHYA APP</span></> : <div className="atm-spin" />}</div>
-          <div className="atm-start-copy"><span>SECURE SELF-SERVICE BANKING</span><h2>Ready when you are.</h2><p>Open the app, go to Transact, then Use an ATM. Scan this code and approve with your password. No card or PIN needed.</p></div>
+          <div className="atm-start-eyebrow"><span>{where}</span><i />{t('Available now')}</div>
+          <div className="atm-qr-visual" aria-label="Login code">{qr ? <><img src={qr.img} alt="QR code to start an ATM session from the Manshya app" width={190} height={190} /><span>{t('SCAN WITH THE MANSHYA APP')}</span></> : <div className="atm-spin" />}</div>
+          <div className="atm-start-copy"><span>{t('SECURE SELF-SERVICE BANKING')}</span><h2>{t('Ready when you are.')}</h2><p>{t('Open the app, go to Transact, then Use an ATM. Scan this code and approve with your password. No card or PIN needed.')}</p></div>
           {err}
-          <button className="atm-primary" onClick={() => { setError(''); setTyped(''); setCodePin(''); setAskPin(false); setScreen('code') }}>I have a Cash Send code <Icon name="arrow" /></button>
+          <button className="atm-primary" onClick={() => { setError(''); setTyped(''); setCodePin(''); setAskPin(false); setScreen('code') }}>{t('I have a Cash Send code')} <Icon name="arrow" /></button>
+          {offered.length > 1 && <div className="atm-lang" role="group" aria-label={t('Choose language')}>{offered.map(l => <button key={l} lang={l} aria-pressed={lang === l} className={lang === l ? 'selected' : ''} onClick={() => setLang(l)}>{LANGUAGES[l].native}</button>)}</div>}
           <div className="atm-alt-actions">
-            <a href="tel:+260955548500"><Icon name="help" /><span><b>Need help?</b><small>Call 0955 548 500</small></span><Icon name="chevron" size={18} /></a>
-            <div><Icon name="phone" /><span><b>Cardless banking</b><small>Use the Manshya app</small></span></div></div>
+            <a href="tel:+260955548500"><Icon name="help" /><span><b>{t('Need help?')}</b><small>Call 0955 548 500</small></span><Icon name="chevron" size={18} /></a>
+            <div><Icon name="phone" /><span><b>{t('Cardless banking')}</b><small>{t('Use the Manshya app')}</small></span></div></div>
         </section>
       </div>
       <footer className="atm-welcome-footer"><span><Icon name="shield" size={16} /> Protected by Manshya Secure</span><p>Manshya Bank · Licensed financial services provider</p></footer>
@@ -300,7 +311,7 @@ export default function AtmKiosk() {
         <div className="atm-info"><Icon name="shield" size={19} /><p>Codes expire and can only be used once.</p></div></section>}</main>, { back: askPin ? () => { setAskPin(false); setCodePin('') } : goBack('welcome'), title: 'Cash Send' })}
 
     {screen === 'menu' && session && shell(<main className="atm-menu-wrap">
-      <div className="atm-menu-intro"><div><span className="atm-label">WELCOME BACK</span><h1>What would you like to do, {session.name}?</h1><p>{session.account.label} · {session.account.number}</p></div>
+      <div className="atm-menu-intro"><div><span className="atm-label">{t('WELCOME BACK')}</span><h1>{t('What would you like to do, {name}?', { name: session.name })}</h1><p>{session.account.label} · {session.account.number}</p></div>
         <div className="atm-balance-card"><span>AVAILABLE BALANCE <button onClick={() => setShowBal(v => !v)} aria-label={showBal ? 'Hide balance' : 'Show balance'}><Icon name="eye" size={18} /></button></span><strong>{bal === null ? '…' : showBal ? kw(bal) : 'K ••••••'}</strong><small>{session.account.label}</small></div></div>
       {err}
       <div className="atm-menu-grid">
@@ -310,60 +321,60 @@ export default function AtmKiosk() {
           else if (target === 'statement') void run<{ entries: typeof entries }>('mini-statement').then(r => { setEntries(r.entries); setScreen('statement') }).catch(fail)
           else if (target === 'w-pick') void startWithdrawal()
           else { setAmount(''); setTo(''); setScreen(target as Screen) }
-        }}><span className="atm-tile-icon"><Icon name={icon} /></span><b>{label}</b><Icon name="chevron" size={19} /></button>)}</div>
+        }}><span className="atm-tile-icon"><Icon name={icon} /></span><b>{t(label)}</b><Icon name="chevron" size={19} /></button>)}</div>
       <Campaigns compact />
-      <div className="atm-quick-footer"><a href="tel:+260955548500"><Icon name="help" size={18} />Help &amp; assistance</a><span><Icon name="shield" size={17} />Secure session</span></div></main>, { title: 'Secure session' })}
+      <div className="atm-quick-footer"><a href="tel:+260955548500"><Icon name="help" size={18} />{t('Help & assistance')}</a><span><Icon name="shield" size={17} />{t('Secure session')}</span></div></main>, { title: 'Secure session' })}
 
-    {screen === 'w-currency' && cashList && shell(<main className="atm-two-col"><section><span className="atm-step">STEP 1 OF 4</span><h1>Which currency would you like?</h1><p>Your account is in {cashList.accountCurrency}. Other banknotes are paid at the rate shown before you approve.</p></section>
-      <section className="atm-panel"><div className="atm-amount-grid">{cashList.currencies.map(c => <button key={c.currency} disabled={!c.available} className={cashCur === c.currency ? 'selected' : ''} onClick={() => { setError(''); setCashCur(c.currency); setAmount(''); setQuote(null); setScreen('w-pick') }}><small>{c.available ? (c.converted ? 'EXCHANGE RATE APPLIES' : 'YOUR CURRENCY') : (c.reason ?? 'NOT AVAILABLE').toUpperCase()}</small>{c.currency}<small>{c.name}</small></button>)}</div>{err}
-        <div className="atm-info"><Icon name="shield" size={19} /><p>We never change the currency for you. Choose another currency yourself if the one you want is not available.</p></div></section></main>, { back: goBack('menu'), title: 'Cash withdrawal' })}
-    {screen === 'w-pick' && shell(<main className="atm-amount-layout"><section><div className="atm-title"><span className="atm-step">STEP 2 OF 4</span><h1>How much would you like?</h1><p>{cashList && cashCur !== cashList.accountCurrency ? `${curRow?.name ?? cashCur} banknotes. You will see the rate and fees next.` : `${bal !== null && cashCur === 'ZMW' ? `Balance ${kw(bal)} · ` : ''}Up to ${kw(lim?.perWithdrawal ?? 0)} each time.`}</p></div>
+    {screen === 'w-currency' && cashList && shell(<main className="atm-two-col"><section><span className="atm-step">{t('STEP {n} OF 4', { n: 1 })}</span><h1>{t('Which currency would you like?')}</h1><p>Your account is in {cashList.accountCurrency}. Other banknotes are paid at the rate shown before you approve.</p></section>
+      <section className="atm-panel"><div className="atm-amount-grid">{cashList.currencies.map(c => <button key={c.currency} disabled={!c.available} className={cashCur === c.currency ? 'selected' : ''} onClick={() => { setError(''); setCashCur(c.currency); setAmount(''); setQuote(null); setScreen('w-pick') }}><small>{c.available ? (c.converted ? t('EXCHANGE RATE APPLIES') : t('YOUR CURRENCY')) : (c.reason ?? 'NOT AVAILABLE').toUpperCase()}</small>{c.currency}<small>{c.name}</small></button>)}</div>{err}
+        <div className="atm-info"><Icon name="shield" size={19} /><p>{t('We never change the currency for you. Choose another currency yourself if the one you want is not available.')}</p></div></section></main>, { back: goBack('menu'), title: 'Cash withdrawal' })}
+    {screen === 'w-pick' && shell(<main className="atm-amount-layout"><section><div className="atm-title"><span className="atm-step">{t('STEP {n} OF 4', { n: 2 })}</span><h1>{t('How much would you like?')}</h1><p>{cashList && cashCur !== cashList.accountCurrency ? `${curRow?.name ?? cashCur} banknotes. You will see the rate and fees next.` : `${bal !== null && cashCur === 'ZMW' ? `Balance ${kw(bal)} · ` : ''}Up to ${kw(lim?.perWithdrawal ?? 0)} each time.`}</p></div>
       <div className="atm-amount-grid">{(cashCur === 'ZMW' ? [100, 200, 300, 500, 1000, 2000] : [20, 50, 100, 200, 300, 500]).filter(v => v % step === 0).filter(v => !own || cashCur !== 'ZMW' || v * 100 <= (lim?.perWithdrawal ?? 0)).map(v => <button key={v} className={amount === String(v) ? 'selected' : ''} disabled={own && cashCur === 'ZMW' && bal !== null && v * 100 > bal} onClick={() => setAmount(String(v))}><small>{cashCur}</small>{v.toLocaleString('en-GB')}</button>)}</div></section>
-      <aside className="atm-custom"><label>OTHER AMOUNT</label><div className="atm-amount-input"><span>{symbolOf(cashCur).trim()}</span><output>{amount || '0'}</output></div>{err}<p>Enter a multiple of {symbolOf(cashCur)}{step}.{own && cashCur === 'ZMW' ? ` Smallest ${kw(lim?.minimum ?? 0)}.` : ''}</p>
+      <aside className="atm-custom"><label>{t('OTHER AMOUNT')}</label><div className="atm-amount-input"><span>{symbolOf(cashCur).trim()}</span><output>{amount || '0'}</output></div>{err}<p>Enter a multiple of {symbolOf(cashCur)}{step}.{own && cashCur === 'ZMW' ? ` Smallest ${kw(lim?.minimum ?? 0)}.` : ''}</p>
         <Keypad value={amount} onChange={setAmount} max={5} allowZero />
-        {own && cashCur === 'ZMW' && <div className="atm-limit-row"><span>Daily limit</span><b>{kw(lim?.perDay ?? 0)}</b></div>}
-        <button className="atm-primary" disabled={!amountOk || busy} onClick={() => void getQuote()}>{busy ? 'Please wait…' : 'Choose your notes'} <Icon name="arrow" /></button></aside></main>, { back: goBack(cashList && cashList.currencies.length > 1 ? 'w-currency' : 'menu'), title: 'Cash withdrawal' })}
-    {screen === 'w-notes' && quote && shell(<main className="atm-two-col"><section><span className="atm-step">STEP 3 OF 4</span><h1>Which notes would you like?</h1><p>{fmt(quote.cashAmount, quote.cashCurrency)} · up to {cashList?.maxNotes ?? 40} notes.</p>
+        {own && cashCur === 'ZMW' && <div className="atm-limit-row"><span>{t('Daily limit')}</span><b>{kw(lim?.perDay ?? 0)}</b></div>}
+        <button className="atm-primary" disabled={!amountOk || busy} onClick={() => void getQuote()}>{busy ? t('Please wait…') : t('Choose your notes')} <Icon name="arrow" /></button></aside></main>, { back: goBack(cashList && cashList.currencies.length > 1 ? 'w-currency' : 'menu'), title: 'Cash withdrawal' })}
+    {screen === 'w-notes' && quote && shell(<main className="atm-two-col"><section><span className="atm-step">{t('STEP {n} OF 4', { n: 3 })}</span><h1>{t('Which notes would you like?')}</h1><p>{fmt(quote.cashAmount, quote.cashCurrency)} · up to {cashList?.maxNotes ?? 40} notes.</p>
       <div className="atm-amount-grid">{quoteOptions.map(o => { const on = !mix && notesText(quote.notes, quote.cashCurrency) === notesText(o.notes, quote.cashCurrency); return <button key={o.label} className={on ? 'selected' : ''} disabled={busy} onClick={() => void getQuote(o.notes)}><small>{(k => `${k} NOTE${k === 1 ? '' : 'S'}`)(Object.values(o.notes).reduce((t, c) => t + c, 0))}</small>{o.label}</button> })}
-        <button className={mix ? 'selected' : ''} onClick={() => setMix(Object.fromEntries((curRow?.denominations ?? []).map(d => [String(d), 0])))}><small>YOUR MIX</small>Choose my own</button></div></section>
+        <button className={mix ? 'selected' : ''} onClick={() => setMix(Object.fromEntries((curRow?.denominations ?? []).map(d => [String(d), 0])))}><small>YOUR MIX</small>{t('Choose my own')}</button></div></section>
       <aside className="atm-custom">{mix ? <><label>YOUR NOTES</label>
         {(curRow?.denominations ?? []).map(String).map(d => <div key={d} className="atm-limit-row"><span>{symbolOf(cashCur)}{d}</span><b><button aria-label={`One fewer ${symbolOf(cashCur)}${d}`} disabled={!mix[d]} onClick={() => setMix(c => c && ({ ...c, [d]: (c[d] ?? 0) - 1 }))}>−</button> {mix[d] ?? 0} <button aria-label={`One more ${symbolOf(cashCur)}${d}`} disabled={mixTotal({ ...mix, [d]: (mix[d] ?? 0) + 1 }) > Number(amount)} onClick={() => setMix(c => c && ({ ...c, [d]: (c[d] ?? 0) + 1 }))}>+</button></b></div>)}
         <div className="atm-limit-row"><span>Still to choose</span><b>{symbolOf(cashCur)}{Number(amount) - mixTotal(mix)}</b></div>
-        <button className="atm-outline wide" disabled={busy || mixTotal(mix) !== Number(amount)} onClick={() => void getQuote(Object.fromEntries(Object.entries(mix).filter(([, c]) => c > 0)))}>Use these notes</button></> : <p>{quote.notesLabel}</p>}{err}
-        <button className="atm-primary" disabled={busy || !!mix} onClick={() => { setError(''); setScreen('w-confirm') }}>See rate, fees and total <Icon name="arrow" /></button></aside></main>, { back: goBack('w-pick'), title: 'Choose your notes' })}
-    {screen === 'w-confirm' && quote && shell(<main className="atm-two-col"><section><span className="atm-step">STEP 4 OF 4</span><h1>Everything look right?</h1><p>This is exactly what you get and what we take from your account. Nothing moves until you confirm.</p>
+        <button className="atm-outline wide" disabled={busy || mixTotal(mix) !== Number(amount)} onClick={() => void getQuote(Object.fromEntries(Object.entries(mix).filter(([, c]) => c > 0)))}>{t('Use these notes')}</button></> : <p>{quote.notesLabel}</p>}{err}
+        <button className="atm-primary" disabled={busy || !!mix} onClick={() => { setError(''); setScreen('w-confirm') }}>{t('See rate, fees and total')} <Icon name="arrow" /></button></aside></main>, { back: goBack('w-pick'), title: 'Choose your notes' })}
+    {screen === 'w-confirm' && quote && shell(<main className="atm-two-col"><section><span className="atm-step">{t('STEP {n} OF 4', { n: 4 })}</span><h1>{t('Everything look right?')}</h1><p>{t('This is exactly what you get and what we take from your account. Nothing moves until you confirm.')}</p>
       <div className="atm-cash-illustration"><div className="atm-notes"><i /><i /><i /></div><span><Icon name="shield" />SECURE WITHDRAWAL</span></div></section>
-      <section className="atm-summary"><h2>Withdrawal summary</h2><div><span>From account</span><b>{session?.account.label}<small> {session?.account.number}</small></b></div>
-        <div><span>You get</span><strong>{fmt(quote.cashAmount, quote.cashCurrency)}</strong></div><div><span>Your notes</span><b>{quote.notesLabel}</b></div>
-        {quote.converted && <><div><span>Exchange rate</span><b>1 {quote.cashCurrency} = {Number(quote.inverseRate).toFixed(4)} {quote.accountCurrency}</b></div><div><span>Cost of the notes</span><b>{fmt(quote.cost, quote.accountCurrency)}</b></div><div><span>Exchange fee</span><b>{fmt(quote.fxFee, quote.accountCurrency)}</b></div></>}
-        <div><span>ATM fee</span><b>{fmt(quote.atmFee, quote.accountCurrency)}</b></div>
-        <div className="total"><span>Total debit</span><strong>{fmt(quote.debitAmount, quote.accountCurrency)}</strong></div>
-        <p className="atm-quote-timer" aria-live="polite">{quoteLeft > 0 ? `Rate and fees held for ${quoteLeft} seconds.` : 'This quote has expired. The rate may have changed.'}</p>{err}
-        {quoteLeft > 0 ? <button className="atm-primary" disabled={busy} onClick={() => void withdrawQuoted()}>{busy ? 'Please wait…' : 'Confirm & withdraw'} <Icon name="arrow" /></button>
-          : <button className="atm-primary" disabled={busy} onClick={() => void getQuote(quote.notes)}>{busy ? 'Please wait…' : 'Get a new quote'} <Icon name="arrow" /></button>}
-        <button className="atm-cancel" onClick={goBack('menu')}>Cancel transaction</button></section></main>, { back: goBack('w-notes'), title: 'Review transaction' })}
+      <section className="atm-summary"><h2>{t('Withdrawal summary')}</h2><div><span>{t('From account')}</span><b>{session?.account.label}<small> {session?.account.number}</small></b></div>
+        <div><span>{t('You get')}</span><strong>{fmt(quote.cashAmount, quote.cashCurrency)}</strong></div><div><span>{t('Your notes')}</span><b>{quote.notesLabel}</b></div>
+        {quote.converted && <><div><span>{t('Exchange rate')}</span><b>1 {quote.cashCurrency} = {Number(quote.inverseRate).toFixed(4)} {quote.accountCurrency}</b></div><div><span>{t('Cost of the notes')}</span><b>{fmt(quote.cost, quote.accountCurrency)}</b></div><div><span>{t('Exchange fee')}</span><b>{fmt(quote.fxFee, quote.accountCurrency)}</b></div></>}
+        <div><span>{t('ATM fee')}</span><b>{fmt(quote.atmFee, quote.accountCurrency)}</b></div>
+        <div className="total"><span>{t('Total debit')}</span><strong>{fmt(quote.debitAmount, quote.accountCurrency)}</strong></div>
+        <p className="atm-quote-timer" aria-live="polite">{quoteLeft > 0 ? t('Rate and fees held for {n} seconds.', { n: quoteLeft }) : t('This quote has expired. The rate may have changed.')}</p>{err}
+        {quoteLeft > 0 ? <button className="atm-primary" disabled={busy} onClick={() => void withdrawQuoted()}>{busy ? t('Please wait…') : t('Confirm & withdraw')} <Icon name="arrow" /></button>
+          : <button className="atm-primary" disabled={busy} onClick={() => void getQuote(quote.notes)}>{busy ? t('Please wait…') : t('Get a new quote')} <Icon name="arrow" /></button>}
+        <button className="atm-cancel" onClick={goBack('menu')}>{t('Cancel transaction')}</button></section></main>, { back: goBack('w-notes'), title: 'Review transaction' })}
 
-    {screen === 'working' && shell(<div className="atm-center-stage"><div className="atm-orbit"><Icon name="banknote" size={42} /><i /></div><span className="atm-label">PAYING OUT SECURELY</span><h1>Counting your cash…</h1><p>Please wait. Do not walk away from the machine.</p>{device.current.simulated && <small className="atm-sim">Simulator: no real cash is paid out.</small>}</div>, { title: 'Secure transaction', foot: <><Icon name="shield" size={17} /> This may take a few moments. Please do not repeat the transaction.</> })}
-    {screen === 'take' && shell(<main className="atm-success"><section className="atm-success-copy"><div className="atm-success-mark"><Icon name="check" size={48} /></div><span className="atm-label">TRANSACTION APPROVED</span><h1>Please take your cash.</h1><p>{notes ? notesText(notes, paidCur).replace(/ \+ /g, ' · ') : 'Your cash is ready below.'}</p><div className="atm-cash-slot"><i /><span>COLLECT CASH</span></div></section>
+    {screen === 'working' && shell(<div className="atm-center-stage"><div className="atm-orbit"><Icon name="banknote" size={42} /><i /></div><span className="atm-label">PAYING OUT SECURELY</span><h1>{t('Counting your cash…')}</h1><p>{t('Please wait. Do not walk away from the machine.')}</p>{device.current.simulated && <small className="atm-sim">Simulator: no real cash is paid out.</small>}</div>, { title: 'Secure transaction', foot: <><Icon name="shield" size={17} /> This may take a few moments. Please do not repeat the transaction.</> })}
+    {screen === 'take' && shell(<main className="atm-success"><section className="atm-success-copy"><div className="atm-success-mark"><Icon name="check" size={48} /></div><span className="atm-label">TRANSACTION APPROVED</span><h1>{t('Please take your cash.')}</h1><p>{notes ? notesText(notes, paidCur).replace(/ \+ /g, ' · ') : 'Your cash is ready below.'}</p><div className="atm-cash-slot"><i /><span>COLLECT CASH</span></div></section>
       <section className="atm-receipt-card"><div className="atm-receipt-head"><Logo /><span>APPROVED</span></div><div className="atm-receipt-amount"><small>{(rec?.title ?? 'Withdrawal').toUpperCase()}</small><strong>{rec ? rec.rows.find(r => r[0] === 'Amount')?.[1] : ''}</strong></div>{rec?.rows.filter(r => r[0] !== 'Amount').map(([k, v], i) => <div className="row" key={i}><span>{k}</span><b>{v}</b></div>)}
-        <button className="atm-primary" onClick={() => setScreen(session ? 'ask' : 'bye')}>I have taken my cash <Icon name="arrow" /></button></section></main>, { cls: 'success', title: 'Transaction complete' })}
+        <button className="atm-primary" onClick={() => setScreen(session ? 'ask' : 'bye')}>{t('I have taken my cash')} <Icon name="arrow" /></button></section></main>, { cls: 'success', title: 'Transaction complete' })}
 
-    {screen === 'balance' && shell(<main className="atm-stage"><div className="atm-title"><span className="atm-label">{session?.account.label} · {session?.account.number}</span><h1>Your account balance</h1><p>Balance information updated moments ago.</p></div>
-      <div className="atm-balance-display"><div><span>AVAILABLE BALANCE</span><strong>{kw(bal ?? 0)}</strong><p>Available for withdrawal or transfer</p></div><div className="atm-balance-details"><span><small>ACCOUNT</small><b>{session?.account.label}</b></span><span><small>NUMBER</small><b>{session?.account.number}</b></span><span><small>CURRENCY</small><b>Zambian Kwacha (ZMW)</b></span></div></div>
-      <div className="atm-bottom-actions"><button className="atm-outline" onClick={() => { setReceipt({ title: 'Balance enquiry', rows: [['Account', session?.account.number ?? ''], ['Balance', kw(bal ?? 0)]] }); setScreen('ask') }}><Icon name="print" />Get a receipt</button><button className="atm-primary" onClick={goBack('menu')}>Back to main menu <Icon name="arrow" /></button></div></main>, { back: goBack('menu'), title: 'Balance inquiry' })}
+    {screen === 'balance' && shell(<main className="atm-stage"><div className="atm-title"><span className="atm-label">{session?.account.label} · {session?.account.number}</span><h1>{t('Your account balance')}</h1><p>Balance information updated moments ago.</p></div>
+      <div className="atm-balance-display"><div><span>{t('AVAILABLE BALANCE')}</span><strong>{kw(bal ?? 0)}</strong><p>Available for withdrawal or transfer</p></div><div className="atm-balance-details"><span><small>ACCOUNT</small><b>{session?.account.label}</b></span><span><small>NUMBER</small><b>{session?.account.number}</b></span><span><small>CURRENCY</small><b>Zambian Kwacha (ZMW)</b></span></div></div>
+      <div className="atm-bottom-actions"><button className="atm-outline" onClick={() => { setReceipt({ title: 'Balance enquiry', rows: [['Account', session?.account.number ?? ''], ['Balance', kw(bal ?? 0)]] }); setScreen('ask') }}><Icon name="print" />{t('Get a receipt')}</button><button className="atm-primary" onClick={goBack('menu')}>{t('Back to main menu')} <Icon name="arrow" /></button></div></main>, { back: goBack('menu'), title: 'Balance inquiry' })}
 
-    {screen === 'statement' && shell(<main className="atm-stage wide"><div className="atm-title-row"><div><span className="atm-label">{session?.account.label} · {session?.account.number}</span><h1>Recent transactions</h1><p>Your last 5 transactions</p></div>
+    {screen === 'statement' && shell(<main className="atm-stage wide"><div className="atm-title-row"><div><span className="atm-label">{session?.account.label} · {session?.account.number}</span><h1>{t('Recent transactions')}</h1><p>Your last 5 transactions</p></div>
       <button className="atm-outline" disabled={!entries.length} onClick={() => { setReceipt({ title: 'Mini statement', rows: entries.map(e => [`${new Date(e.date).toLocaleDateString('en-GB', { timeZone: 'Africa/Lusaka', day: 'numeric', month: 'short' })} ${e.text.slice(0, 24)}`, `${e.direction === 'credit' ? '+' : '−'}${kw(e.amount)}`] as [string, string]) }); setScreen('ask') }}><Icon name="print" />Print statement</button></div>
       {entries.length ? <div className="atm-table"><div className="atm-trow head"><span>DATE</span><span>DESCRIPTION</span><span>AMOUNT</span></div>{entries.map((e, i) => <div className="atm-trow" key={i}><span>{new Date(e.date).toLocaleDateString('en-GB', { timeZone: 'Africa/Lusaka', day: 'numeric', month: 'short' })}</span><span><b>{e.text}</b></span><span className={e.direction === 'credit' ? 'credit' : ''}>{e.direction === 'credit' ? '+' : '−'}{kw(e.amount)}</span></div>)}</div> : <p className="atm-empty">No transactions yet.</p>}
-      <div className="atm-bottom-actions end"><button className="atm-primary" onClick={goBack('menu')}>Back to main menu <Icon name="arrow" /></button></div></main>, { back: goBack('menu'), title: 'Mini statement' })}
+      <div className="atm-bottom-actions end"><button className="atm-primary" onClick={goBack('menu')}>{t('Back to main menu')} <Icon name="arrow" /></button></div></main>, { back: goBack('menu'), title: 'Mini statement' })}
 
     {screen === 'dep' && shell(<main className="atm-two-col"><section><span className="atm-step">CASH ACCEPTOR READY</span><h1>Insert your banknotes</h1><p>Place unfolded Zambian Kwacha notes into the illuminated deposit slot.</p><div className="atm-deposit-machine"><div className="atm-deposit-slot"><i /><span>INSERT NOTES HERE</span></div><div className="atm-accepts">Accepts K20, K50 and K100 notes</div></div></section>
       <section className="atm-panel"><label>DEPOSITING TO</label><div className="atm-selected-account"><Icon name="wallet" /><span><b>{session?.account.label}</b><small>{session?.account.number}</small></span></div>{err}
         {device.current.simulated ? <><label>SIMULATOR: ADD NOTES</label><div className="atm-notes-add">{[...NOTE_DENOMINATIONS].reverse().map(d => <button key={d} onClick={() => setDep(v => ({ ...v, [d]: v[d] + 1 }))}>+ K{d}<small>{dep[d]} in slot</small></button>)}</div></>
-          : <button className="atm-outline wide" disabled={busy} onClick={() => void device.current.acceptNotes?.().then(setDep).catch(() => setError('The machine could not count your notes.'))}>Put notes in the slot</button>}
+          : <button className="atm-outline wide" disabled={busy} onClick={() => void device.current.acceptNotes?.('ZMW').then(n => setDep({ ...NO_NOTES, ...n } as Notes)).catch(() => setError('The machine could not count your notes.'))}>Put notes in the slot</button>}
         <label>COUNTED AMOUNT</label><div className="atm-amount-input"><span>K</span><output>{(depTotal / 100).toLocaleString('en-GB')}</output></div>
         <div className="atm-info"><Icon name="alert" size={19} /><p>Cash deposits are credited immediately, subject to note verification and reconciliation.</p></div>
-        <button className="atm-primary" disabled={busy || depTotal === 0} onClick={() => void deposit()}>{busy ? 'Please wait…' : 'Confirm deposit'} <Icon name="arrow" /></button></section></main>, { back: goBack('menu'), title: 'Cash deposit' })}
+        <button className="atm-primary" disabled={busy || depTotal === 0} onClick={() => void deposit()}>{busy ? t('Please wait…') : 'Confirm deposit'} <Icon name="arrow" /></button></section></main>, { back: goBack('menu'), title: 'Cash deposit' })}
 
     {screen === 't-to' && shell(<main className="atm-two-col"><section><span className="atm-step">SEND MONEY</span><h1>Who are you paying?</h1><p>Enter the 12-digit Manshya account number of the person you are paying.</p></section>
       <section className="atm-panel"><label>RECIPIENT ACCOUNT NUMBER</label><div className="atm-display mono">{to.padEnd(12, '•').replace(/(.{4})/g, '$1 ').trim()}</div>{err}<Keypad value={to} onChange={setTo} max={12} />
@@ -371,16 +382,16 @@ export default function AtmKiosk() {
     {screen === 't-amount' && shell(<main className="atm-two-col"><section><span className="atm-step">SEND MONEY</span><h1>How much to {toName}?</h1><p>Account {to.slice(0, 4)}••••{to.slice(-3)}</p></section>
       <section className="atm-panel"><label>AMOUNT</label><div className="atm-amount-input"><span>K</span><output>{amount || '0'}</output></div>{err}<Keypad value={amount} onChange={setAmount} max={7} />
         <button className="atm-primary" disabled={!amountNgwee} onClick={() => setScreen('t-confirm')}>Review & continue <Icon name="arrow" /></button></section></main>, { back: goBack('t-to'), title: 'Send money' })}
-    {screen === 't-confirm' && shell(<main className="atm-two-col"><section><span className="atm-step">SEND MONEY</span><h1>Everything look right?</h1><p>Please check the name before you send.</p></section>
-      <section className="atm-summary"><h2>Transfer summary</h2><div><span>From account</span><b>{session?.account.label}<small> {session?.account.number}</small></b></div><div><span>To</span><b>{toName}<small> {to.slice(0, 4)}••••{to.slice(-3)}</small></b></div><div><span>Fee</span><b>K0.00</b></div><div className="total"><span>Total</span><strong>{kw(amountNgwee)}</strong></div>{err}
+    {screen === 't-confirm' && shell(<main className="atm-two-col"><section><span className="atm-step">SEND MONEY</span><h1>{t('Everything look right?')}</h1><p>Please check the name before you send.</p></section>
+      <section className="atm-summary"><h2>Transfer summary</h2><div><span>{t('From account')}</span><b>{session?.account.label}<small> {session?.account.number}</small></b></div><div><span>To</span><b>{toName}<small> {to.slice(0, 4)}••••{to.slice(-3)}</small></b></div><div><span>Fee</span><b>K0.00</b></div><div className="total"><span>Total</span><strong>{kw(amountNgwee)}</strong></div>{err}
         <button className="atm-primary" disabled={busy} onClick={() => void transfer()}>{busy ? 'Sending…' : 'Confirm & send'} <Icon name="arrow" /></button><button className="atm-cancel" onClick={goBack('menu')}>Cancel</button></section></main>, { back: goBack('t-amount'), title: 'Review transaction' })}
 
-    {screen === 'ask' && shell(<div className="atm-center-stage"><div className="atm-success-mark small"><Icon name="check" size={36} /></div><span className="atm-label">ALL DONE</span><h1>Would you like a receipt?</h1><p>We can print one for you.</p><div className="atm-row">
-      <button className="atm-primary" onClick={async () => { if (rec) { if (device.current.print) await device.current.print([rec.title, ...rec.rows.map(r => `${r[0]}: ${r[1]}`)]).catch(() => undefined); else window.print() } setScreen('bye') }}><Icon name="print" />Print receipt</button>
-      <button className="atm-outline" onClick={() => setScreen('bye')}>No thanks</button></div></div>, { title: 'Transaction complete' })}
-    {screen === 'bye' && <div className="atm-screen atm-goodbye"><div className="atm-center-stage"><Logo /><div className="atm-return"><Icon name="shield" size={54} /><i /></div><span className="atm-label">SESSION COMPLETE</span><h1>Thank you for banking with Manshya.</h1><p>Remember to take your receipt.<br />Your session has ended securely.</p><button className="atm-primary lime" onClick={() => void finish()}>Done</button></div><div className="atm-security-footer"><Icon name="shield" size={17} /> For your security, remember to take all your belongings</div></div>}
+    {screen === 'ask' && shell(<div className="atm-center-stage"><div className="atm-success-mark small"><Icon name="check" size={36} /></div><span className="atm-label">ALL DONE</span><h1>{t('Would you like a receipt?')}</h1><p>{t('We can print one for you.')}</p><div className="atm-row">
+      <button className="atm-primary" onClick={async () => { if (rec) { if (device.current.print) await device.current.print([rec.title, ...rec.rows.map(r => `${r[0]}: ${r[1]}`)]).catch(() => undefined); else window.print() } setScreen('bye') }}><Icon name="print" />{t('Print receipt')}</button>
+      <button className="atm-outline" onClick={() => setScreen('bye')}>{t('No thanks')}</button></div></div>, { title: 'Transaction complete' })}
+    {screen === 'bye' && <div className="atm-screen atm-goodbye"><div className="atm-center-stage"><Logo /><div className="atm-return"><Icon name="shield" size={54} /><i /></div><span className="atm-label">SESSION COMPLETE</span><h1>{t('Thank you for banking with Manshya.')}</h1><p>Remember to take your receipt.<br />Your session has ended securely.</p><button className="atm-primary lime" onClick={() => void finish()}>Done</button></div><div className="atm-security-footer"><Icon name="shield" size={17} /> For your security, remember to take all your belongings</div></div>}
 
-    {inSession && idle >= 45 && <div className="atm-overlay" role="alertdialog" aria-label="Still there?"><div><h2>Are you still there?</h2><p>For your safety this session ends in {Math.max(0, 60 - idle)} seconds.</p><button className="atm-primary" onClick={touch}>I am still here</button></div></div>}
-    {rec && <div className="atm-receipt" aria-hidden="true"><h2>Manshya Bank</h2><p>{cfg?.terminal.name} ({cfg?.terminal.terminalId})</p><p>{stamp()}</p><hr /><h3>{rec.title}</h3>{rec.rows.map(([k, v], i) => <div key={i}><span>{k}</span><b>{v}</b></div>)}<hr /><p>Thank you for banking with Manshya.</p></div>}
+    {inSession && idle >= 45 && <div className="atm-overlay" role="alertdialog" aria-label="Still there?"><div><h2>{t('Are you still there?')}</h2><p>For your safety this session ends in {Math.max(0, 60 - idle)} seconds.</p><button className="atm-primary" onClick={touch}>{t('I am still here')}</button></div></div>}
+    {rec && <div className="atm-receipt" aria-hidden="true"><h2>Manshya Bank</h2><p>{cfg?.terminal.name} ({cfg?.terminal.terminalId})</p><p>{stamp()}</p><hr /><h3>{rec.title}</h3>{rec.rows.map(([k, v], i) => <div key={i}><span>{k}</span><b>{v}</b></div>)}<hr /><p>{t('Thank you for banking with Manshya.')}</p></div>}
   </main>
 }

@@ -1805,6 +1805,10 @@ export interface Atm {
    */
   displayName: string;
   /**
+   * Languages the customer can choose on this machine. English is always offered. Bemba, Nyanja and isiZulu are draft translations: have a native speaker review them before offering them.
+   */
+  languages?: ('en' | 'fr' | 'pt' | 'af' | 'bem' | 'ny' | 'zu')[] | null;
+  /**
    * Where the machine stands: decides its own currency and which foreign banknotes it may pay out (see Cash currency permissions).
    */
   country: 'ZM' | 'ZA';
@@ -4293,6 +4297,7 @@ export interface TellerTransactionsSelect<T extends boolean = true> {
 export interface AtmsSelect<T extends boolean = true> {
   terminalId?: T;
   displayName?: T;
+  languages?: T;
   country?: T;
   status?: T;
   location?:
