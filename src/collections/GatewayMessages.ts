@@ -10,7 +10,7 @@ import { hasRole, noField } from './banking-access'
 export const GatewayMessages: CollectionConfig = {
   slug: 'gateway-messages',
   admin: { group: 'Banking operations', useAsTitle: 'reference', defaultColumns: ['reference', 'kind', 'status', 'amount', 'createdAt'], description: 'EFT and mobile-money messages from payment providers. Read only.' },
-  access: { create: () => false, read: hasRole('operations', 'compliance', 'audit'), update: () => false, delete: () => false },
+  access: { create: () => false, read: hasRole('operations', 'compliance', 'risk', 'system-operator', 'audit'), update: () => false, delete: () => false },
   fields: [
     { name: 'reference', access: { create: noField, update: noField }, type: 'text', required: true, unique: true, index: true, admin: { description: 'Rail and provider reference. The same reference is never processed twice.' } },
     { name: 'rail', access: { create: noField, update: noField }, type: 'select', required: true, index: true, options: [{ label: 'EFT (bank transfer)', value: 'eft' }, { label: 'Mobile money', value: 'mobile-money' }] },

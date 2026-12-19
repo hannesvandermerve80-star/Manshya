@@ -8,7 +8,7 @@ import { hasRole } from './banking-access'
 export const Devices: CollectionConfig = {
   slug: 'devices',
   admin: { group: 'Security', useAsTitle: 'label', defaultColumns: ['user', 'label', 'status', 'lastSeenAt', 'firstSeenAt'], description: 'Devices customers sign in from. A new device cannot move money to others until confirmed or 24 hours old.' },
-  access: { create: () => false, read: hasRole('support', 'compliance', 'operations', 'audit'), update: () => false, delete: () => false },
+  access: { create: () => false, read: hasRole('support', 'compliance', 'risk', 'operations', 'audit'), update: () => false, delete: () => false },
   fields: [
     { name: 'user', type: 'relationship', relationTo: 'users', required: true, index: true },
     { name: 'idHash', type: 'text', required: true, unique: true, index: true, admin: { hidden: true } },

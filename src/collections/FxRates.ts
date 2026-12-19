@@ -19,7 +19,7 @@ export const FxRates: CollectionConfig = {
   admin: { group: 'Treasury', useAsTitle: 'reference', defaultColumns: ['reference', 'from', 'to', 'rate', 'feeBps', 'status', 'decidedAt'], description: 'Rates used to convert money between rand and kwacha accounts, and to sell foreign banknotes at ATMs. Include the margin in the rate or the fee. A second treasury officer must approve each rate.' },
   access: {
     create: ({ req }) => treasury(req),
-    read: hasRole('treasury', 'operations', 'compliance', 'finance', 'audit'),
+    read: hasRole('treasury', 'operations', 'compliance', 'finance', 'audit', 'bank-admin', 'risk'),
     update: ({ req }) => treasury(req),
     delete: () => false,
   },

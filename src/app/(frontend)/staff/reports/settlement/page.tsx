@@ -17,7 +17,7 @@ export default async function SettlementPage() {
   const { user } = await payload.auth({ headers: await headers() })
   const role = staffRoleFor(user)
   if (!role || !(RECON_REPORT_ROLES as readonly string[]).includes(role)) {
-    return <main className="mx-auto max-w-3xl px-5 py-20"><h1 className="text-3xl font-semibold">Settlement reconciliation</h1><p className="mt-4 text-[var(--muted)]">Sign in to the <a className="underline" href="/admin">admin panel</a> with a treasury, finance, operations, audit or compliance role.</p></main>
+    return <main className="mx-auto max-w-3xl px-5 py-20"><h1 className="text-3xl font-semibold">Settlement reconciliation</h1><p className="mt-4 text-[var(--muted)]">Sign in to the <a className="underline" href="/admin">admin panel</a> with a treasury, finance, operations, risk, audit, compliance or bank admin role.</p></main>
   }
   const o = await reconOverview(payload)
   const th = 'p-3', num = 'p-3 text-right tabular-nums'

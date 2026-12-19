@@ -1,9 +1,10 @@
 import type { Payload, Where } from 'payload'
 import { trialBalance } from './gl'
 import type { OpsInput } from './operations-report'
+import { rolesFor } from './staff-access'
 
 /** Roles that see the operations dashboard: management, finance, treasury, compliance, operations and audit. */
-export const OPS_REPORT_ROLES = ['super-admin', 'operations', 'finance', 'treasury', 'compliance', 'audit'] as const
+export const OPS_REPORT_ROLES = rolesFor('operations')
 /** Most records of one kind read for one period; a longer period must be split. */
 export const OPS_MAX_ROWS = 100_000
 

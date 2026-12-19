@@ -540,11 +540,29 @@ export interface User {
 export interface Admin {
   id: number;
   /**
-   * Controls what this employee can do. Only a super admin can change it. Accounts created before roles existed keep full access.
+   * Controls what this employee can do. A super admin sets any role; a bank admin sets every role except super admin and bank admin. Nobody changes their own role. Accounts created before roles existed keep full access.
    */
   role?:
-    | ('super-admin' | 'operations' | 'teller' | 'compliance' | 'support' | 'hr' | 'treasury' | 'finance' | 'audit')
+    | (
+        | 'super-admin'
+        | 'bank-admin'
+        | 'operations'
+        | 'branch-admin'
+        | 'teller'
+        | 'compliance'
+        | 'risk'
+        | 'support'
+        | 'hr'
+        | 'treasury'
+        | 'finance'
+        | 'audit'
+        | 'system-operator'
+      )
     | null;
+  /**
+   * For tellers and branch admins: the branch they work at (for example "Lusaka Cairo Road"). A teller with a branch always opens drawers there; a branch admin supervises drawers at their branch only.
+   */
+  branch?: string | null;
   /**
    * When this person set up their authenticator app. Empty: not set up yet. A super admin can reset it at /staff/security.
    */
@@ -2952,9 +2970,11 @@ export interface StaffSecurityEvent {
     | 'mfa-locked'
     | 'recovery-used'
     | 'mfa-reset'
-    | 'report-exported';
+    | 'report-exported'
+    | 'staff-created'
+    | 'staff-role-changed';
   /**
-   * For a reset: the super admin who did it.
+   * For a reset or a staff change: the super admin or bank admin who did it.
    */
   actor?: (number | null) | Admin;
   detail?: string | null;
@@ -5535,6 +5555,7 @@ export interface CareersAuditSelect<T extends boolean = true> {
  */
 export interface AdminsSelect<T extends boolean = true> {
   role?: T;
+  branch?: T;
   mfaEnabledAt?: T;
   mfaSecret?: T;
   mfaPendingSecret?: T;

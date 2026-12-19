@@ -13,7 +13,7 @@ export const CashCurrencyPermissions: CollectionConfig = {
   slug: 'cash-currency-permissions',
   labels: { singular: 'Cash currency permission', plural: 'Cash currency permissions' },
   admin: { group: 'ATM network', useAsTitle: 'reference', defaultColumns: ['reference', 'country', 'currency', 'action', 'status', 'decidedAt'], description: 'Foreign banknotes at ATMs, per country. Switch a currency on only with the exchange-control approval in hand; a second person approves.' },
-  access: { read: hasRole('compliance', 'operations', 'treasury', 'audit'), create: hasRole('compliance'), update: hasRole('compliance'), delete: () => false },
+  access: { read: hasRole('compliance', 'operations', 'treasury', 'audit', 'bank-admin', 'risk'), create: hasRole('compliance'), update: hasRole('compliance'), delete: () => false },
   hooks: {
     beforeChange: [makerChecker({ roles: ['compliance'], prefix: 'CCP', what: 'cash currency permissions', validate: data => {
       const country = data.country, currency = data.currency, action = data.action

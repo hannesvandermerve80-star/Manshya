@@ -1,5 +1,6 @@
 import { APIError, type Payload, type PayloadRequest, type Where } from 'payload'
 import { inLedgerTransaction } from './ledger'
+import { rolesFor } from './staff-access'
 import {
   CARRIED_BASE, endOfLusakaDay, lusakaDay, matchStatement, naturalAmount, startOfLusakaDay, summarise,
   type LedgerItem, type ManualMatch, type MatchResult, type ReconAccount, type ReconSummary, type StatementLine,
@@ -7,7 +8,7 @@ import {
 
 /** Reading the ledger for a reconciliation. Nothing here posts: reconciliations only read journals. */
 
-export const RECON_REPORT_ROLES = ['super-admin', 'treasury', 'finance', 'audit', 'compliance', 'operations'] as const
+export const RECON_REPORT_ROLES = rolesFor('settlement')
 export const RECON_ROLES = ['super-admin', 'treasury', 'finance'] as const
 const MAX_JOURNALS = 100_000
 

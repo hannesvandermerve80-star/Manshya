@@ -6,6 +6,7 @@ import { roleOf } from '@/collections/banking-access'
 import { formatMoney } from '@/lib/money'
 import { kycLevels } from '@/lib/compliance'
 import { TellerAction } from '@/components/staff/TellerDesk'
+import { mayOpen } from '@/lib/staff-access'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Staff queue', robots: { index: false, follow: false } }
@@ -20,7 +21,7 @@ export default async function StaffQueue() {
   const payload = await getPayload({ config })
   const { user } = await payload.auth({ headers: await headers() })
   const role = staffRoleFor(user)
-  if (role !== 'super-admin' && role !== 'operations' && role !== 'compliance') {
+  if (!mayOpen('queue', role)) {
     return <main className="mx-auto max-w-3xl px-5 py-20"><h1 className="text-3xl font-semibold">Staff queue</h1><p className="mt-4 text-[var(--muted)]">Sign in to the <a className="underline" href="/admin">admin panel</a> with an operations, compliance or super-admin account, then open this page again.</p></main>
   }
   const isOps = role === 'operations' || role === 'super-admin', isCompliance = role === 'compliance' || role === 'super-admin'

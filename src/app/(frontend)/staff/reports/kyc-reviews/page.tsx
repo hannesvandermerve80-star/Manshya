@@ -3,6 +3,7 @@ import { staffRoleFor } from '@/lib/staff-page'
 import { getPayload } from 'payload'
 import config from '@payload-config'
 import { roleOf } from '@/collections/banking-access'
+import { mayOpen } from '@/lib/staff-access'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'KYC reviews due', robots: { index: false, follow: false } }
@@ -12,7 +13,7 @@ export default async function KycReviewsDue() {
   const payload = await getPayload({ config })
   const { user } = await payload.auth({ headers: await headers() })
   const role = staffRoleFor(user)
-  if (!role || !['super-admin', 'compliance', 'audit'].includes(role)) {
+  if (!mayOpen('kycReviews', role)) {
     return <main className="mx-auto max-w-3xl px-5 py-20"><h1 className="text-3xl font-semibold">KYC reviews due</h1><p className="mt-4 text-[var(--muted)]">Sign in to the <a className="underline" href="/admin">admin panel</a> with a compliance or audit role.</p></main>
   }
   const today = new Date().toISOString().slice(0, 10)

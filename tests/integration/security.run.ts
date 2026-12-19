@@ -3709,26 +3709,32 @@ await check('the general ledger cut-over runs once only', async () => {
     await assert.rejects(payload.update({ collection: 'security-incidents', id: inc.id, ...st(co), data: { lessons: 'x' } as never }), /cannot be changed/)
     await denied(payload.delete({ collection: 'security-incidents', id: inc.id, ...st(co) }))
   })
-  await check('Staff roles: each role reaches only the records its job needs; customer data is closed to HR and treasury; only super admins delete customers or applications', async () => {
-    const roles = ['operations', 'teller', 'compliance', 'support', 'hr', 'treasury', 'finance', 'audit', 'super-admin'] as const
+  await check('Staff roles: each role reaches only the records its job needs; customer data is closed to HR, treasury, bank admins and system operators; only super admins delete customers or applications', async () => {
+    const roles = ['operations', 'teller', 'compliance', 'support', 'hr', 'treasury', 'finance', 'audit', 'bank-admin', 'branch-admin', 'risk', 'system-operator', 'super-admin'] as const
     const staffOf = Object.fromEntries(await Promise.all(roles.map(async r => [r, await mkAdmin(r, `matrix-${r}`)]))) as Record<typeof roles[number], { id: number }>
     // Which roles may read each collection (super admins always may).
     const expected: Record<string, string[]> = {
-      users: ['operations', 'compliance', 'support', 'teller', 'audit'],
-      accounts: ['operations', 'compliance', 'support', 'teller', 'finance', 'audit'],
-      transactions: ['operations', 'compliance', 'support', 'teller', 'finance', 'audit'],
-      holds: ['operations', 'compliance', 'support', 'finance', 'audit'],
+      users: ['operations', 'compliance', 'support', 'teller', 'branch-admin', 'risk', 'audit'],
+      accounts: ['operations', 'compliance', 'support', 'teller', 'branch-admin', 'risk', 'finance', 'audit'],
+      transactions: ['operations', 'compliance', 'support', 'teller', 'branch-admin', 'risk', 'finance', 'audit'],
+      holds: ['operations', 'compliance', 'support', 'risk', 'finance', 'audit'],
       'application-documents': ['operations', 'compliance', 'audit'],
       applications: ['operations', 'compliance', 'support', 'audit'],
       beneficiaries: ['operations', 'compliance', 'support', 'audit'],
       cards: ['operations', 'compliance', 'support', 'audit'],
       'withdrawal-requests': ['operations', 'compliance', 'support', 'audit'],
       'support-requests': ['operations', 'compliance', 'support', 'audit'],
-      'journal-entries': ['operations', 'compliance', 'finance', 'treasury', 'audit'],
-      'risk-flags': ['operations', 'compliance', 'audit'],
+      'journal-entries': ['operations', 'compliance', 'finance', 'treasury', 'audit', 'bank-admin', 'risk'],
+      'risk-flags': ['operations', 'compliance', 'risk', 'audit'],
       'compliance-log': ['compliance', 'audit'],
-      'staff-security-events': ['compliance', 'audit'],
-      'fx-rates': ['treasury', 'operations', 'compliance', 'finance', 'audit'],
+      'staff-security-events': ['compliance', 'audit', 'bank-admin'],
+      'fx-rates': ['treasury', 'operations', 'compliance', 'finance', 'audit', 'bank-admin', 'risk'],
+      'gateway-messages': ['operations', 'compliance', 'risk', 'system-operator', 'audit'],
+      'atm-sessions': ['operations', 'compliance', 'system-operator', 'audit'],
+      'security-incidents': ['compliance', 'operations', 'system-operator', 'risk', 'bank-admin', 'audit'],
+      'card-transactions': ['operations', 'compliance', 'support', 'risk', 'audit'],
+      'devices': ['support', 'compliance', 'risk', 'operations', 'audit'],
+      'treasury-transfers': ['treasury', 'finance', 'audit', 'compliance', 'bank-admin', 'risk'],
     }
     const problems: string[] = []
     for (const [collection, allowed] of Object.entries(expected)) {
@@ -3742,7 +3748,7 @@ await check('the general ledger cut-over runs once only', async () => {
     // Writing customer records: only operations and compliance edit customers and applications; nobody but a super
     // admin deletes them; HR, treasury, finance, audit, teller and support cannot edit a customer.
     const cust = await mkUser('matrix-cust')
-    for (const role of ['teller', 'support', 'hr', 'treasury', 'finance', 'audit'] as const) {
+    for (const role of ['teller', 'support', 'hr', 'treasury', 'finance', 'audit', 'bank-admin', 'branch-admin', 'risk', 'system-operator'] as const) {
       await denied(payload.update({ collection: 'users', id: cust.id, ...as({ ...staffOf[role], collection: 'admins' }), data: { name: 'Changed' } as never }))
     }
     await payload.update({ collection: 'users', id: cust.id, ...as({ ...staffOf.operations, collection: 'admins' }), data: { name: 'Changed by ops' } as never })
@@ -3759,6 +3765,82 @@ await check('the general ledger cut-over runs once only', async () => {
     const ownAccount = await mkAccount(cust.id as number, 986)
     const mine = await payload.find({ collection: 'accounts', ...as({ ...cust, collection: 'users' }), depth: 0 })
     assert.deepEqual(mine.docs.map(d => d.id), [ownAccount.id])
+  })
+  await check('Extra staff roles: a bank admin manages staff below it (recorded) but never super admins, bank admins, its own role, or another person\u2019s email or password; a branch admin supervises only its own branch; risk reviews flags; a system operator records incidents but cannot close them or read customers', async () => {
+    const tl = await import('../../src/lib/teller')
+    const mfa = await import('../../src/lib/staff-mfa-server')
+    const [ba, root2, ba2, opsX] = [await mkAdmin('bank-admin', 'xr-ba'), await mkAdmin('super-admin', 'xr-root'), await mkAdmin('bank-admin', 'xr-ba2'), await mkAdmin('operations', 'xr-ops')]
+    const A = (u: { id: number }) => as({ ...u, collection: 'admins' })
+    const events = async (adminId: unknown, event: string) => (await payload.find({ collection: 'staff-security-events', overrideAccess: true, depth: 0, where: { and: [{ admin: { equals: adminId } }, { event: { equals: event } }] } })).docs
+    // Bank admin: creates staff below it, never a super admin or bank admin; each creation is recorded with who did it.
+    const created = await payload.create({ collection: 'admins', ...A(ba), data: { email: `xr-new-${run}@test.local`, password: 'Test-pass-123456!', role: 'teller', branch: 'Ndola Main' } as never })
+    assert.deepEqual([created.role, created.branch], ['teller', 'Ndola Main'])
+    const ev = await events(created.id, 'staff-created')
+    assert.equal(ev.length, 1); assert.equal(String((ev[0].actor as { id?: number })?.id ?? ev[0].actor), String(ba.id))
+    for (const role of ['super-admin', 'bank-admin']) await assert.rejects(payload.create({ collection: 'admins', ...A(ba), data: { email: `xr-${role}-${run}@test.local`, password: 'Test-pass-123456!', role } as never }), /cannot create a super admin/)
+    // Changing a role and branch is recorded; promoting to super admin or bank admin, or touching one, is refused.
+    await payload.update({ collection: 'admins', id: created.id, ...A(ba), data: { role: 'branch-admin', branch: 'Ndola Main' } as never })
+    const ch = await events(created.id, 'staff-role-changed')
+    assert.equal(ch.length, 1); assert.match(String(ch[0].detail), /role teller → branch-admin/)
+    await assert.rejects(payload.update({ collection: 'admins', id: created.id, ...A(ba), data: { role: 'super-admin' } as never }), /cannot make anyone a super admin/)
+    await assert.rejects(payload.update({ collection: 'admins', id: root2.id, ...A(ba), data: { branch: 'x' } as never }), /Only a super admin|not allowed|Forbidden|not found/i)
+    await assert.rejects(payload.update({ collection: 'admins', id: ba2.id, ...A(ba), data: { role: 'operations' } as never }), /Only a super admin|not allowed|Forbidden|not found/i)
+    await assert.rejects(payload.update({ collection: 'admins', id: ba.id, ...A(ba), data: { role: 'operations' } as never }), /own role/)
+    await assert.rejects(payload.update({ collection: 'admins', id: root2.id, ...A(root2), data: { role: 'operations' } as never }), /own role/)
+    await assert.rejects(payload.update({ collection: 'admins', id: opsX.id, ...A(ba), data: { email: `taken-${run}@test.local` } as never }), /email/)
+    await assert.rejects(payload.update({ collection: 'admins', id: opsX.id, ...A(ba), data: { password: 'Another-pass-123456!' } as never }), /password/)
+    await assert.rejects(payload.update({ collection: 'admins', id: opsX.id, ...A(opsX), data: { branch: 'Mine' } as never }).then(d => { if ((d as { branch?: string }).branch === 'Mine') throw new Error('branch changed by its owner') ; throw new Error('kept') }), /kept/)
+    await denied(payload.delete({ collection: 'admins', id: opsX.id, ...A(ba) }))
+    // Bank admin reads staff security events and oversight reports, not customers.
+    await payload.find({ collection: 'staff-security-events', ...A(ba), limit: 1 })
+    await denied(payload.find({ collection: 'users', ...A(ba), limit: 1 }))
+    await denied(payload.find({ collection: 'accounts', ...A(ba), limit: 1 }))
+    // Two-step sign-in reset: a bank admin resets staff it manages, never a super admin or bank admin.
+    const actor = { ...(await payload.findByID({ collection: 'admins', id: ba.id, overrideAccess: true, depth: 0 })), collection: 'admins', _sid: TEST_SID }
+    await mfa.resetMfa(payload, actor as never, `xr-ops-${run}@test.local`, 'Phone replaced, checked by call-back', null)
+    await assert.rejects(mfa.resetMfa(payload, actor as never, `xr-root-${run}@test.local`, 'Phone replaced, checked by call-back', null), /Only a super admin resets/)
+    await assert.rejects(mfa.resetMfa(payload, actor as never, `xr-ba2-${run}@test.local`, 'Phone replaced, checked by call-back', null), /Only a super admin resets/)
+
+    // Branch admin: supervises drawers at its own branch only; a teller with a branch always opens drawers there.
+    const [tA, tB, brA] = [await mkAdmin('teller', 'xr-ta'), await mkAdmin('teller', 'xr-tb'), await mkAdmin('branch-admin', 'xr-bra')]
+    await payload.update({ collection: 'admins', id: tA.id, overrideAccess: true, data: { branch: 'Lusaka East' } as never })
+    await payload.update({ collection: 'admins', id: brA.id, overrideAccess: true, data: { branch: 'Lusaka East' } as never })
+    const TA = { id: tA.id, role: 'teller', branch: 'Lusaka East' }, TB = { id: tB.id, role: 'teller', branch: null }, BRA = { id: brA.id, role: 'branch-admin', branch: 'Lusaka East' }, OPSX = { id: opsX.id, role: 'operations' }
+    const da = await tl.openDrawer(payload, TA, { branch: 'Somewhere else' })
+    assert.equal(da.branch, 'Lusaka East')
+    const db = await tl.openDrawer(payload, TB, { branch: 'Kitwe Central' })
+    const fa = await tl.recordTellerTransaction(payload, TA, { kind: 'float-in', amount: 10_000 })
+    const fb = await tl.recordTellerTransaction(payload, TB, { kind: 'float-in', amount: 10_000 })
+    await assert.rejects(tl.decideTellerTransaction(payload, BRA, { id: fb.id, decision: 'approve' }), /another branch/)
+    await assert.rejects(tl.decideTellerTransaction(payload, { ...BRA, branch: null }, { id: fa.id, decision: 'approve' }), /another branch/)
+    assert.equal((await tl.decideTellerTransaction(payload, BRA, { id: fa.id, decision: 'approve' })).status, 'posted')
+    assert.equal((await tl.decideTellerTransaction(payload, OPSX, { id: fb.id, decision: 'approve' })).status, 'posted')
+    const seen = await payload.find({ collection: 'teller-drawers', ...as({ ...brA, branch: 'Lusaka East', collection: 'admins' }), depth: 0, limit: 100 })
+    assert.ok(seen.docs.length >= 1 && seen.docs.every(d => d.branch === 'Lusaka East'), 'a branch admin sees only its branch')
+    const moves = await payload.find({ collection: 'teller-transactions', ...as({ ...brA, branch: 'Lusaka East', collection: 'admins' }), depth: 0, limit: 100 })
+    assert.ok(moves.docs.some(m => String(m.id) === String(fa.id)) && !moves.docs.some(m => String(m.id) === String(fb.id)))
+    await denied(payload.find({ collection: 'teller-drawers', ...as({ ...brA, branch: null, collection: 'admins' }), limit: 1 }))
+    await tl.requestDrawerClose(payload, TA, { countedCash: 10_000 })
+    await tl.requestDrawerClose(payload, TB, { countedCash: 10_000 })
+    await assert.rejects(tl.decideDrawerClose(payload, BRA, { drawerId: db.id, decision: 'approve' }), /another branch/)
+    assert.equal((await tl.decideDrawerClose(payload, BRA, { drawerId: da.id, decision: 'approve' })).status, 'closed')
+    assert.equal((await tl.decideDrawerClose(payload, OPSX, { drawerId: db.id, decision: 'approve' })).status, 'closed')
+
+    // Risk: reads money records and reviews risk flags; cannot restrict accounts or edit customers.
+    const rk = await mkAdmin('risk', 'xr-risk')
+    const ru = await mkUser('xr-cust'), racc = await mkAccount(ru.id as number, 958)
+    const flag = await payload.create({ collection: 'risk-flags', overrideAccess: true, data: { rule: 'large-transfer', account: racc.id, detail: 'Test flag' } as never })
+    const reviewed = await payload.update({ collection: 'risk-flags', id: flag.id, ...A(rk), data: { status: 'cleared', note: 'Known salary payment' } as never })
+    assert.equal(reviewed.status, 'cleared')
+    await payload.find({ collection: 'transactions', ...A(rk), limit: 1 })
+    await denied(payload.create({ collection: 'account-restrictions', ...A(rk), data: { account: racc.id, kind: 'no-debits', reason: 'Suspected account takeover' } as never }))
+    // System operator: ATM network and payment rails; records technical incidents, cannot close them; no customer records.
+    const so = await mkAdmin('system-operator', 'xr-so')
+    await payload.find({ collection: 'atms', ...A(so), limit: 1 })
+    await payload.find({ collection: 'gateway-messages', ...A(so), limit: 1 })
+    for (const c of ['users', 'accounts', 'transactions', 'journal-entries', 'devices']) await denied(payload.find({ collection: c as never, ...A(so), limit: 1 }))
+    const inc = await payload.create({ collection: 'security-incidents', ...A(so), data: { title: 'Payment rail certificate expired', category: 'outage', severity: 'medium', detectedAt: new Date(Date.now() - 3_600_000).toISOString(), countries: ['ZM'], summary: 'EFT messages refused for 20 minutes.' } as never })
+    await assert.rejects(payload.update({ collection: 'security-incidents', id: inc.id, ...A(so), data: { status: 'closed', rootCause: 'Expired certificate', resolution: 'Renewed' } as never }), /Only compliance/)
   })
   await check('Staff two-step sign-in: no staff rights until the session is confirmed; set-up, replay, recovery codes, lockout, reset and secrets', async () => {
     const mfa = await import('../../src/lib/staff-mfa-server')

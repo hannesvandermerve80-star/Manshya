@@ -23,9 +23,9 @@ export const SecurityIncidents: CollectionConfig = {
   labels: { singular: 'Security incident', plural: 'Security incidents' },
   admin: { group: 'Security', useAsTitle: 'reference', defaultColumns: ['reference', 'title', 'severity', 'status', 'detectedAt', 'owner'], description: 'Register of security incidents and the reports they need. See /staff/reports/incidents.' },
   access: {
-    read: hasRole('compliance', 'operations', 'audit'),
-    create: hasRole('compliance', 'operations'),
-    update: hasRole('compliance', 'operations'),
+    read: hasRole('compliance', 'operations', 'system-operator', 'risk', 'bank-admin', 'audit'),
+    create: hasRole('compliance', 'operations', 'system-operator'),
+    update: hasRole('compliance', 'operations', 'system-operator'),
     delete: () => false,
   },
   hooks: {

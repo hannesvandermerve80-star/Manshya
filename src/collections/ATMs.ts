@@ -12,7 +12,7 @@ export const ATMs: CollectionConfig = {
   slug: 'atms',
   labels: { singular: 'ATM', plural: 'ATMs' },
   admin: { group: 'ATM network', useAsTitle: 'terminalId', defaultColumns: ['terminalId', 'displayName', 'status', 'connection', 'cashLevel', 'cashTotal'] },
-  access: { create: hasRole('operations'), read: hasRole('operations', 'teller', 'compliance', 'support', 'finance', 'audit'), update: hasRole('operations', 'teller'), delete: () => false },
+  access: { create: hasRole('operations'), read: hasRole('operations', 'teller', 'branch-admin', 'compliance', 'support', 'finance', 'audit', 'bank-admin', 'system-operator'), update: hasRole('operations', 'teller', 'system-operator'), delete: () => false },
   hooks: {
     beforeChange: [({ data, operation, originalDoc, req }) => {
       // Cassette notes are money on the general ledger (1020, per currency). They change only through a ledger posting

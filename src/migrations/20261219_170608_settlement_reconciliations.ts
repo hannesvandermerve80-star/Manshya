@@ -29,6 +29,7 @@ export async function down({ db }: MigrateDownArgs): Promise<void> {
   await atomically(db, () => downStatements(db))
 }
 
+
 async function upStatements(db: Db): Promise<void> {
   await db.run(sql`CREATE TABLE \`settlement_reconciliations\` (
   	\`id\` integer PRIMARY KEY NOT NULL,

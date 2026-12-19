@@ -32,7 +32,7 @@ export const SettlementReconciliations: CollectionConfig = {
   slug: 'settlement-reconciliations',
   labels: { singular: 'Settlement reconciliation', plural: 'Settlement reconciliations' },
   admin: { group: 'Treasury', useAsTitle: 'reference', defaultColumns: ['reference', 'account', 'currency', 'periodTo', 'status', 'balanced', 'preparedBy'], description: 'Statements from the settlement bank, mobile money operators and the card scheme, matched against the ledger. Prepared by one person, approved by another.' },
-  access: { read: hasRole('treasury', 'finance', 'audit', 'compliance', 'operations'), create: hasRole('treasury', 'finance'), update: hasRole('treasury', 'finance'), delete: () => false },
+  access: { read: hasRole('treasury', 'finance', 'audit', 'compliance', 'operations', 'risk', 'bank-admin'), create: hasRole('treasury', 'finance'), update: hasRole('treasury', 'finance'), delete: () => false },
   hooks: {
     beforeChange: [async ({ data, operation, originalDoc, req, context }) => {
       if (context?.reconDecision === true) return data

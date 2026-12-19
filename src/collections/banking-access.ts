@@ -22,7 +22,10 @@ export const editableDraft: Access = ({ req }) => {
 }
 
 /** Staff roles. Admins created before roles existed (no role set) keep full access. */
-export type StaffRole = 'super-admin' | 'operations' | 'teller' | 'compliance' | 'support' | 'hr' | 'treasury' | 'finance' | 'audit'
+export type StaffRole = 'super-admin' | 'bank-admin' | 'operations' | 'branch-admin' | 'teller' | 'compliance' | 'risk' | 'support' | 'hr' | 'treasury' | 'finance' | 'audit' | 'system-operator'
+export const STAFF_ROLES: readonly StaffRole[] = ['super-admin', 'bank-admin', 'operations', 'branch-admin', 'teller', 'compliance', 'risk', 'support', 'hr', 'treasury', 'finance', 'audit', 'system-operator']
+/** Roles a bank admin may give or manage. Super admins and bank admins are managed only by a super admin. */
+export const BANK_ADMIN_MANAGES: readonly StaffRole[] = STAFF_ROLES.filter(r => r !== 'super-admin' && r !== 'bank-admin')
 export const roleOf = (req: { user?: { collection?: string; role?: string | null } | null }): StaffRole | null =>
   req.user && isStaffUser(req.user as never) ? ((req.user.role as StaffRole | null | undefined) ?? 'super-admin') : null
 export const hasRole = (...roles: StaffRole[]): Access => ({ req }) => { const r = roleOf(req); return r === 'super-admin' || (r !== null && roles.includes(r)) }
@@ -38,10 +41,12 @@ export const ownerOrRoles = (...roles: StaffRole[]): Access => ({ req }) => {
   if (req.user?.collection !== 'users') return false
   return { owner: { equals: req.user.id } }
 }
+/** The branch a staff member is assigned to (branch admins and tellers), or null. */
+export const branchOf = (user: unknown): string | null => { const b = user && typeof user === 'object' ? (user as { branch?: unknown }).branch : null; return typeof b === 'string' && b.trim().length >= 2 ? b.trim() : null }
 /** Super admins only. */
 export const superAdminOnly: Access = ({ req }) => roleOf(req) === 'super-admin'
 
 // Who works with which customer data (see docs/staff-roles.md).
 export const CUSTOMER_SERVICE: StaffRole[] = ['operations', 'compliance', 'support', 'audit']
-export const MONEY_READERS: StaffRole[] = ['operations', 'compliance', 'support', 'teller', 'finance', 'audit']
-export const LEDGER_READERS: StaffRole[] = ['operations', 'compliance', 'finance', 'treasury', 'audit']
+export const MONEY_READERS: StaffRole[] = ['operations', 'compliance', 'support', 'teller', 'branch-admin', 'risk', 'finance', 'audit']
+export const LEDGER_READERS: StaffRole[] = ['operations', 'compliance', 'finance', 'treasury', 'audit', 'bank-admin', 'risk']

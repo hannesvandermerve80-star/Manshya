@@ -39805,6 +39805,13 @@
           "autoincrement": false,
           "default": "'operations'"
         },
+        "branch": {
+          "name": "branch",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "mfa_enabled_at": {
           "name": "mfa_enabled_at",
           "type": "text",
@@ -39936,6 +39943,13 @@
         }
       },
       "indexes": {
+        "admins_branch_idx": {
+          "name": "admins_branch_idx",
+          "columns": [
+            "branch"
+          ],
+          "isUnique": false
+        },
         "admins_updated_at_idx": {
           "name": "admins_updated_at_idx",
           "columns": [
@@ -45801,6 +45815,6 @@
   "internal": {
     "indexes": {}
   },
-  "id": "30679235-73ec-4257-8123-3d7c3b72c8c2",
+  "id": "f6f89cad-edfd-4b01-82ef-6c5b8b00fb30",
   "prevId": "00000000-0000-0000-0000-000000000000"
 }

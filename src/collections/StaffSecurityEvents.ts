@@ -8,11 +8,11 @@ import { hasRole } from './banking-access'
 export const StaffSecurityEvents: CollectionConfig = {
   slug: 'staff-security-events',
   admin: { group: 'Security', useAsTitle: 'event', defaultColumns: ['event', 'admin', 'actor', 'ip', 'createdAt'], description: 'Written automatically. Read only.' },
-  access: { read: hasRole('compliance', 'audit'), create: () => false, update: () => false, delete: () => false },
+  access: { read: hasRole('compliance', 'audit', 'bank-admin'), create: () => false, update: () => false, delete: () => false },
   fields: [
     { name: 'admin', type: 'relationship', relationTo: 'admins', required: true, index: true },
-    { name: 'event', type: 'select', required: true, index: true, options: ['mfa-setup-started', 'mfa-enrolled', 'mfa-confirmed', 'mfa-failed', 'mfa-locked', 'recovery-used', 'mfa-reset', 'report-exported'] },
-    { name: 'actor', type: 'relationship', relationTo: 'admins', admin: { description: 'For a reset: the super admin who did it.' } },
+    { name: 'event', type: 'select', required: true, index: true, options: ['mfa-setup-started', 'mfa-enrolled', 'mfa-confirmed', 'mfa-failed', 'mfa-locked', 'recovery-used', 'mfa-reset', 'report-exported', 'staff-created', 'staff-role-changed'] },
+    { name: 'actor', type: 'relationship', relationTo: 'admins', admin: { description: 'For a reset or a staff change: the super admin or bank admin who did it.' } },
     { name: 'detail', type: 'text' },
     { name: 'ip', type: 'text' },
   ],

@@ -16,13 +16,18 @@ import { requireOutflowAllowed } from './compliance'
  *   difference to teller cash differences (1965), leaving the drawer (and 1011 for it) at zero.
  */
 
-export type Staff = { id: number | string; role?: string | null }
+export type Staff = { id: number | string; role?: string | null; branch?: string | null }
 export type TellerKind = 'float-in' | 'float-out' | 'cash-deposit' | 'cash-withdrawal'
 
 export const tellerApprovalThreshold = () => { const n = Number(process.env.TELLER_APPROVAL_ZMW); return Math.round((Number.isFinite(n) && n > 0 ? n : 20_000) * 100) }
 const MAX_AMOUNT = 100_000_000 // K1,000,000 in one movement
 const isTeller = (s: Staff) => s.role === 'teller' || s.role === 'super-admin'
-const isSupervisor = (s: Staff) => s.role === 'operations' || s.role === 'super-admin'
+const isSupervisor = (s: Staff) => s.role === 'operations' || s.role === 'super-admin' || s.role === 'branch-admin'
+const sameBranch = (a?: string | null, b?: string | null) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase()
+/** Operations and super admins supervise every branch; a branch admin only drawers at the branch they are assigned to. */
+function superviseDrawer(s: Staff, drawer: { branch?: string | null }) {
+  if (s.role === 'branch-admin' && !sameBranch(s.branch, drawer.branch)) throw new APIError('This drawer is at another branch. Only its own branch admin or operations can approve it.', 403)
+}
 const idOf = (v: unknown) => (v && typeof v === 'object' ? (v as { id: number | string }).id : (v as number | string))
 const ref = (prefix: string) => `${prefix}-${randomUUID().slice(0, 8).toUpperCase()}`
 
@@ -34,7 +39,8 @@ async function openDrawerOf(payload: Payload, req: Partial<PayloadRequest>, tell
 export async function openDrawer(payload: Payload, staff: Staff, input: { branch: string }) {
   requireBankingLive()
   if (!isTeller(staff)) throw new APIError('Only tellers open a cash drawer.', 403)
-  const branch = input.branch.trim().slice(0, 80)
+  // A teller assigned to a branch always opens drawers there, so that branch's admin supervises them.
+  const branch = (staff.branch?.trim() || input.branch.trim()).slice(0, 80)
   if (branch.length < 2) throw new APIError('Enter the branch.', 400)
   return inLedgerTransaction(payload, undefined, async req => {
     if (await openDrawerOf(payload, req, staff.id)) throw new APIError('You already have a drawer open. Close it first.', 409)
@@ -105,13 +111,14 @@ export async function recordTellerTransaction(payload: Payload, staff: Staff, in
   })
 }
 
-/** A second person (operations or super-admin, not the teller) approves or rejects a waiting movement, once. */
+/** A second person (operations, a super admin, or the drawer's branch admin; not the teller) approves or rejects a waiting movement, once. */
 export async function decideTellerTransaction(payload: Payload, staff: Staff, input: { id: number | string; decision: 'approve' | 'reject'; note?: string }) {
   requireBankingLive()
-  if (!isSupervisor(staff)) throw new APIError('Only operations staff approve cash movements.', 403)
+  if (!isSupervisor(staff)) throw new APIError('Only operations staff or the branch admin approve cash movements.', 403)
   return inLedgerTransaction(payload, undefined, async req => {
     const tx = await payload.findByID({ collection: 'teller-transactions', id: input.id, req: req as PayloadRequest, depth: 0, overrideAccess: true })
     if (tx.status !== 'pending-approval') throw new APIError('This movement has already been decided.', 409)
+    superviseDrawer(staff, await payload.findByID({ collection: 'teller-drawers', id: idOf(tx.drawer), req: req as PayloadRequest, depth: 0, overrideAccess: true }))
     if (String(idOf(tx.teller)) === String(staff.id)) throw new APIError('A different person must approve this. You recorded it.', 403)
     const decided = { decidedBy: staff.id as number, decidedAt: new Date().toISOString(), note: (input.note ?? tx.note ?? '').slice(0, 300) || undefined }
     if (input.decision === 'reject') return payload.update({ collection: 'teller-transactions', id: tx.id, req: req as PayloadRequest, depth: 0, overrideAccess: true, data: { ...decided, status: 'rejected' } })
@@ -141,10 +148,11 @@ export async function requestDrawerClose(payload: Payload, staff: Staff, input: 
  */
 export async function decideDrawerClose(payload: Payload, staff: Staff, input: { drawerId: number | string; decision: 'approve' | 'reject'; note?: string }) {
   requireBankingLive()
-  if (!isSupervisor(staff)) throw new APIError('Only operations staff approve a drawer count.', 403)
+  if (!isSupervisor(staff)) throw new APIError('Only operations staff or the branch admin approve a drawer count.', 403)
   return inLedgerTransaction(payload, undefined, async req => {
     const drawer = await payload.findByID({ collection: 'teller-drawers', id: input.drawerId, req: req as PayloadRequest, depth: 0, overrideAccess: true })
     if (drawer.status !== 'closing') throw new APIError('This drawer is not waiting for its count to be approved.', 409)
+    superviseDrawer(staff, drawer)
     if (String(idOf(drawer.teller)) === String(staff.id)) throw new APIError('A different person must approve this count. It is your drawer.', 403)
     if (input.decision === 'reject') return payload.update({ collection: 'teller-drawers', id: drawer.id, req: req as PayloadRequest, depth: 0, overrideAccess: true, data: { status: 'open', countedCash: null, difference: null, closeRequestedAt: null, note: input.note?.slice(0, 300) } })
     const expected = drawer.expectedCash ?? 0, counted = drawer.countedCash ?? 0, difference = counted - expected

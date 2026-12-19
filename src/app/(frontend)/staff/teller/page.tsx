@@ -2,10 +2,11 @@ import { headers } from 'next/headers'
 import { staffRoleFor } from '@/lib/staff-page'
 import { getPayload } from 'payload'
 import config from '@payload-config'
-import { roleOf } from '@/collections/banking-access'
+import { branchOf, roleOf } from '@/collections/banking-access'
 import { formatMoney } from '@/lib/money'
 import { tellerApprovalThreshold } from '@/lib/teller'
 import { TellerAction } from '@/components/staff/TellerDesk'
+import { mayOpen } from '@/lib/staff-access'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Teller', robots: { index: false, follow: false } }
@@ -17,14 +18,15 @@ export default async function TellerPage() {
   const payload = await getPayload({ config })
   const { user } = await payload.auth({ headers: await headers() })
   const role = staffRoleFor(user)
-  if (role !== 'super-admin' && role !== 'operations' && role !== 'teller') {
-    return <main className="mx-auto max-w-3xl px-5 py-20"><h1 className="text-3xl font-semibold">Teller</h1><p className="mt-4 text-[var(--muted)]">Sign in to the <a className="underline" href="/admin">admin panel</a> with a teller, operations or super-admin account, then open this page again.</p></main>
+  if (!mayOpen('teller', role)) {
+    return <main className="mx-auto max-w-3xl px-5 py-20"><h1 className="text-3xl font-semibold">Teller</h1><p className="mt-4 text-[var(--muted)]">Sign in to the <a className="underline" href="/admin">admin panel</a> with a teller, branch admin, operations or super-admin account, then open this page again.</p></main>
   }
   const mine = role === 'teller' || role === 'super-admin'
     ? (await payload.find({ collection: 'teller-drawers', user, overrideAccess: false, depth: 0, limit: 1, where: { and: [{ teller: { equals: user!.id } }, { status: { in: ['open', 'closing'] } }] } })).docs[0]
     : undefined
   const recent = mine ? (await payload.find({ collection: 'teller-transactions', user, overrideAccess: false, depth: 0, limit: 20, sort: '-createdAt', where: { drawer: { equals: mine.id } } })).docs : []
-  const supervisor = role === 'operations' || role === 'super-admin'
+  // A branch admin sees only drawers at their own branch (collection access), operations and super admins every branch.
+  const supervisor = role === 'operations' || role === 'super-admin' || role === 'branch-admin'
   const waiting = supervisor ? (await payload.find({ collection: 'teller-transactions', user, overrideAccess: false, depth: 1, limit: 50, sort: 'createdAt', where: { status: { equals: 'pending-approval' } } })).docs : []
   const closing = supervisor ? (await payload.find({ collection: 'teller-drawers', user, overrideAccess: false, depth: 1, limit: 50, where: { status: { equals: 'closing' } } })).docs : []
   const label = (k: string) => kinds.find(([v]) => v === k)?.[1] ?? k
@@ -36,7 +38,7 @@ export default async function TellerPage() {
 
     {(role === 'teller' || role === 'super-admin') && <section className="mt-10 rounded-2xl border border-[var(--line)] p-6">
       <h2 className="text-xl font-semibold">Your drawer</h2>
-      {!mine && <><p className="mt-2 text-sm text-[var(--muted)]">No drawer open.</p><TellerAction operation="open" label="Open drawer" fields={[{ name: 'branch', label: 'Branch', placeholder: 'Lusaka Cairo Road' }]} /></>}
+      {!mine && <><p className="mt-2 text-sm text-[var(--muted)]">No drawer open.</p><TellerAction operation="open" label={branchOf(user) ? `Open drawer at ${branchOf(user)}` : 'Open drawer'} fields={branchOf(user) ? [] : [{ name: 'branch', label: 'Branch', placeholder: 'Lusaka Cairo Road' }]} /></>}
       {mine && <>
         <p className="mt-2 text-sm">{mine.reference} · {mine.branch} · <b>{mine.status === 'open' ? 'Open' : 'Count waiting for approval'}</b> · cash expected <b className="tabular-nums">{formatMoney(mine.expectedCash ?? 0)}</b></p>
         {mine.status === 'open' && <>

@@ -12,7 +12,7 @@ export const CashOutCodes: CollectionConfig = {
   admin: { group: 'Banking operations', useAsTitle: 'reference', defaultColumns: ['reference', 'account', 'amount', 'status', 'expiresAt'] },
   // Codes are paid out at the counter or an ATM and cancelled through src/lib/staff-money.ts, where the debit, the notes
   // and the code's state commit in one ledger transaction. A new code always starts ready.
-  access: { create: () => false, read: ownerOrRoles('operations', 'compliance', 'support', 'teller', 'audit'), update: () => false, delete: () => false },
+  access: { create: () => false, read: ownerOrRoles('operations', 'compliance', 'support', 'teller', 'branch-admin', 'audit'), update: () => false, delete: () => false },
   hooks: {
     beforeChange: [({ data, operation, originalDoc, req }) => {
       if (req.context?.staffDecision === true) return data
