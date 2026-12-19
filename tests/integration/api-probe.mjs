@@ -14,7 +14,7 @@ const privateCollections = [
   'scheduled-transfers', 'deposits', 'atm-sessions', 'atm-transactions', 'atms', 'cash-out-codes',
   'commitment-fees', 'otp-challenges', 'risk-flags', 'whatsapp-sessions', 'push-subscriptions',
   'job-applications', 'job-application-documents', 'support-requests', 'careers-audit', 'vacancies',
-  'folders', 'tags', 'gl-accounts', 'journal-entries', 'fx-rates', 'account-restrictions', 'kyc-reviews', 'atm-cash-events', 'holds', 'card-transactions', 'devices', 'login-events', 'staff-security-events', 'cash-currency-permissions', 'atm-fees', 'atm-quotes', 'security-incidents',
+  'folders', 'tags', 'gl-accounts', 'journal-entries', 'fx-rates', 'account-restrictions', 'kyc-reviews', 'atm-cash-events', 'holds', 'card-transactions', 'devices', 'login-events', 'staff-security-events', 'cash-currency-permissions', 'atm-fees', 'atm-quotes', 'security-incidents', 'treasury-transfers',
   'gateway-messages', 'sanctions-entries', 'screening-hits', 'compliance-log', 'teller-drawers', 'teller-transactions',
 ]
 // Public by design: site images and published leadership profiles.
@@ -137,6 +137,17 @@ await check('GET /staff/reports/operations shows no figures without login', asyn
 })
 await check('GET /staff/reports/operations/export is refused without login', async () => {
   const r = await call('/staff/reports/operations/export?format=csv')
+  expect(r.status === 403, `expected 403, got ${r.status}`)
+})
+
+// Treasury: nothing for anonymous visitors.
+await check('GET /staff/reports/treasury shows no figures without login', async () => {
+  const r = await call('/staff/reports/treasury')
+  expect(r.status === 200 && /Sign in to the/.test(r.text), `expected the sign-in message, got ${r.status}`)
+  expect(!/Liquidity \(now\)|Foreign currency exposure|Cash flow/.test(r.text), 'treasury figures shown to an anonymous visitor')
+})
+await check('GET /staff/reports/treasury/export is refused without login', async () => {
+  const r = await call('/staff/reports/treasury/export?format=csv')
   expect(r.status === 403, `expected 403, got ${r.status}`)
 })
 

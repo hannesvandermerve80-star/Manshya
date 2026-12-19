@@ -194,6 +194,7 @@ export interface Config {
     'gl-accounts': GlAccount;
     'journal-entries': JournalEntry;
     'fx-rates': FxRate;
+    'treasury-transfers': TreasuryTransfer;
     'atm-fees': AtmFee;
     devices: Device;
     'login-events': LoginEvent;
@@ -256,6 +257,7 @@ export interface Config {
     'gl-accounts': GlAccountsSelect<false> | GlAccountsSelect<true>;
     'journal-entries': JournalEntriesSelect<false> | JournalEntriesSelect<true>;
     'fx-rates': FxRatesSelect<false> | FxRatesSelect<true>;
+    'treasury-transfers': TreasuryTransfersSelect<false> | TreasuryTransfersSelect<true>;
     'atm-fees': AtmFeesSelect<false> | AtmFeesSelect<true>;
     devices: DevicesSelect<false> | DevicesSelect<true>;
     'login-events': LoginEventsSelect<false> | LoginEventsSelect<true>;
@@ -2610,6 +2612,74 @@ export interface FxRate {
   createdAt: string;
 }
 /**
+ * Moves between the bank’s own accounts and foreign exchange deals. Recorded by treasury, approved by a second person.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "treasury-transfers".
+ */
+export interface TreasuryTransfer {
+  id: number;
+  reference?: string | null;
+  kind: 'vault-to-bank' | 'bank-to-vault' | 'bank-to-mobile' | 'mobile-to-bank' | 'scheme-settlement' | 'fx-deal';
+  summary?: string | null;
+  currency?: ('ZMW' | 'ZAR' | 'USD' | 'EUR' | 'GBP' | 'CHF') | null;
+  /**
+   * For example 250000.00
+   */
+  amountMajor?: string | null;
+  /**
+   * Minor units (cents or ngwee).
+   */
+  amount?: number | null;
+  sellCurrency?: ('ZMW' | 'ZAR' | 'USD' | 'EUR' | 'GBP' | 'CHF') | null;
+  sellAmountMajor?: string | null;
+  sellAccount?: ('1030' | '1010') | null;
+  buyCurrency?: ('ZMW' | 'ZAR' | 'USD' | 'EUR' | 'GBP' | 'CHF') | null;
+  buyAmountMajor?: string | null;
+  buyAccount?: ('1030' | '1010') | null;
+  sellAmount?: number | null;
+  buyAmount?: number | null;
+  /**
+   * 1 unit sold = this many units bought.
+   */
+  rate?: string | null;
+  /**
+   * Dealing bank, cash-in-transit company or scheme.
+   */
+  counterparty?: string | null;
+  /**
+   * Deal ticket, deposit slip or statement reference.
+   */
+  externalReference?: string | null;
+  reason: string;
+  status?: ('pending' | 'approved' | 'posted' | 'rejected') | null;
+  decisionNote?: string | null;
+  requestedBy?: (number | null) | Admin;
+  decidedBy?: (number | null) | Admin;
+  decidedAt?: string | null;
+  journalReference?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
  * Fees for cash withdrawals at Manshya ATMs. Shown to the customer before they approve. A second person approves each fee.
  *
  * This interface was referenced by `Config`'s JSON-Schema
@@ -3778,6 +3848,10 @@ export interface PayloadLockedDocument {
         value: number | FxRate;
       } | null)
     | ({
+        relationTo: 'treasury-transfers';
+        value: number | TreasuryTransfer;
+      } | null)
+    | ({
         relationTo: 'atm-fees';
         value: number | AtmFee;
       } | null)
@@ -4906,6 +4980,40 @@ export interface FxRatesSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "treasury-transfers_select".
+ */
+export interface TreasuryTransfersSelect<T extends boolean = true> {
+  reference?: T;
+  kind?: T;
+  summary?: T;
+  currency?: T;
+  amountMajor?: T;
+  amount?: T;
+  sellCurrency?: T;
+  sellAmountMajor?: T;
+  sellAccount?: T;
+  buyCurrency?: T;
+  buyAmountMajor?: T;
+  buyAccount?: T;
+  sellAmount?: T;
+  buyAmount?: T;
+  rate?: T;
+  counterparty?: T;
+  externalReference?: T;
+  reason?: T;
+  status?: T;
+  decisionNote?: T;
+  requestedBy?: T;
+  decidedBy?: T;
+  decidedAt?: T;
+  journalReference?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "atm-fees_select".
  */
 export interface AtmFeesSelect<T extends boolean = true> {
@@ -5559,6 +5667,7 @@ export interface CollectionQueryWidget {
       | 'gl-accounts'
       | 'journal-entries'
       | 'fx-rates'
+      | 'treasury-transfers'
       | 'atm-fees'
       | 'devices'
       | 'login-events'
@@ -5633,6 +5742,7 @@ export interface ActivityWidget {
           | 'gl-accounts'
           | 'journal-entries'
           | 'fx-rates'
+          | 'treasury-transfers'
           | 'atm-fees'
           | 'devices'
           | 'login-events'

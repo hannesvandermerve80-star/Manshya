@@ -3509,6 +3509,64 @@ await check('the general ledger cut-over runs once only', async () => {
     await denied(payload.update({ collection: 'atm-quotes', id: (await payload.find({ collection: 'atm-quotes', overrideAccess: true, limit: 1 })).docs[0].id, ...asOps1(), data: { status: 'open' } as never }))
     await payload.find({ collection: 'atm-quotes', ...as({ ...owner, collection: 'users' }) }).then(r => assert.equal(r.docs.length, 0), (e: { status?: number }) => assert.equal(e.status, 403))
   })
+  await check('Treasury transfers: treasury records, another treasury or finance officer approves and posts; journals land on the named accounts and balance; no account is overdrawn and the scheme is not overpaid; exchange deals post in both currencies; decided transfers are final', async () => {
+    const { glBalance } = await import('../../src/lib/ledger')
+    const [tr1, tr2, fin, aud, hrT] = [await mkAdmin('treasury', 'try-1'), await mkAdmin('treasury', 'try-2'), await mkAdmin('finance', 'try-fin'), await mkAdmin('audit', 'try-aud'), await mkAdmin('hr', 'try-hr')]
+    const st = (u: { id: number }) => as({ ...u, collection: 'admins' })
+    // Money on the settlement bank and in the vault, from customers' deposits.
+    const tu = await mkUser('try-cust'), ta = await mkAccount(tu.id as number, 994)
+    await postDeposit(payload, undefined, { accountId: ta.id, amount: 5_000_000, method: 'bank-transfer', externalReference: `TRY-B-${run}` })
+    await postDeposit(payload, undefined, { accountId: ta.id, amount: 300_000, method: 'cash', externalReference: `TRY-C-${run}` })
+    const g = (code: string, c = 'ZMW') => glBalance(payload, undefined, code as never, c as never)
+    const mk = (u: { id: number }, data: Record<string, unknown>) => payload.create({ collection: 'treasury-transfers', ...st(u), data: { reason: 'Cash-in-transit collection', ...data } as never })
+    const decide = (u: { id: number }, id: unknown, status: string, decisionNote?: string) => payload.update({ collection: 'treasury-transfers', id: id as number, ...st(u), data: { status, ...(decisionNote ? { decisionNote } : {}) } as never })
+    // Who records.
+    await denied(mk(fin, { kind: 'vault-to-bank', currency: 'ZMW', amountMajor: '1000.00' }))
+    await denied(mk(hrT, { kind: 'vault-to-bank', currency: 'ZMW', amountMajor: '1000.00' }))
+    await assert.rejects(mk(tr1, { kind: 'vault-to-bank', currency: 'USD', amountMajor: '10.00' }), /not available in US dollar|no account 1030/)
+    await assert.rejects(mk(tr1, { kind: 'bank-to-mobile', currency: 'ZAR', amountMajor: '10.00' }), /no account 1040/)
+    await assert.rejects(mk(tr1, { kind: 'vault-to-bank', currency: 'ZMW', amountMajor: '-5' }), /Enter the amount/)
+    await assert.rejects(mk(tr1, { kind: 'fx-deal', sellCurrency: 'ZMW', buyCurrency: 'ZMW', sellAmountMajor: '1', buyAmountMajor: '1' }), /another/)
+    await assert.rejects(mk(tr1, { kind: 'fx-deal', sellCurrency: 'ZMW', buyCurrency: 'USD', sellAmountMajor: '1', buyAmountMajor: '1', buyAccount: '1030' }), /cannot be bought into account 1030/)
+    // Vault to bank: K1 000.
+    const [v0, b0] = [await g('1010'), await g('1030')]
+    const x = await mk(tr1, { kind: 'vault-to-bank', currency: 'ZMW', amountMajor: '1000.00', status: 'posted', requestedBy: tr2.id })
+    assert.deepEqual([x.status, x.amount, String((x.requestedBy as { id?: number })?.id ?? x.requestedBy)], ['pending', 100_000, String(tr1.id)])
+    assert.equal((await payload.findByID({ collection: 'treasury-transfers', id: x.id, ...st(aud) })).id, x.id)
+    await denied(payload.findByID({ collection: 'treasury-transfers', id: x.id, ...st(hrT) }))
+    await assert.rejects(decide(tr1, x.id, 'approved'), /different staff member/)
+    await assert.rejects(decide(fin, x.id, 'rejected'), /why/)
+    await denied(decide(aud, x.id, 'approved'))
+    const done = await decide(fin, x.id, 'approved')
+    assert.equal(done.status, 'posted')
+    assert.deepEqual([await g('1010') - v0, await g('1030') - b0], [-100_000, 100_000])
+    const je = (await payload.find({ collection: 'journal-entries', overrideAccess: true, where: { reference: { equals: `JE-${x.reference}` } } })).docs[0]
+    assert.equal(je.source, 'treasury')
+    assert.deepEqual(je.lines.map(l => [l.code, l.debit ?? 0, l.credit ?? 0]), [['1030', 100_000, 0], ['1010', 0, 100_000]])
+    await assert.rejects(decide(tr2, x.id, 'rejected', 'changed my mind'), /already been decided/)
+    // Not enough money: refused at approval, nothing moves, still pending.
+    const big = await mk(tr1, { kind: 'bank-to-mobile', currency: 'ZMW', amountMajor: '9999999.00' })
+    await assert.rejects(decide(tr2, big.id, 'approved'), /Not enough on 1030/)
+    assert.equal((await payload.findByID({ collection: 'treasury-transfers', id: big.id, overrideAccess: true })).status, 'pending')
+    assert.equal(await g('1030') - b0, 100_000)
+    const scheme = await mk(tr1, { kind: 'scheme-settlement', currency: 'ZMW', amountMajor: '1.00' })
+    if ((await g('2400')) < 100) await assert.rejects(decide(tr2, scheme.id, 'approved'), /Not enough on 2400/)
+    await decide(tr2, big.id, 'rejected', 'Larger than the bank balance')
+    // Payouts paused: no treasury move.
+    const paused = await mk(tr1, { kind: 'bank-to-mobile', currency: 'ZMW', amountMajor: '10.00' })
+    process.env.PAYOUTS_PAUSED = 'true'
+    try { await assert.rejects(decide(tr2, paused.id, 'approved'), /paused/i) } finally { delete process.env.PAYOUTS_PAUSED }
+    const okMobile = await decide(tr2, paused.id, 'approved'); assert.equal(okMobile.status, 'posted')
+    // Exchange deal: sell K10 000 from the bank, buy US$365 into the vault.
+    const [z1970, u1970, uVault, zBank] = [await g('1970'), await g('1970', 'USD'), await g('1010', 'USD'), await g('1030')]
+    const deal = await mk(tr1, { kind: 'fx-deal', sellCurrency: 'ZMW', sellAmountMajor: '10000.00', sellAccount: '1030', buyCurrency: 'USD', buyAmountMajor: '365.00', buyAccount: '1010', counterparty: 'Dealing bank', externalReference: 'DT-77' })
+    assert.deepEqual([deal.sellAmount, deal.buyAmount, deal.rate], [1_000_000, 36_500, '0.0365'])
+    const posted = await decide(fin, deal.id, 'approved')
+    assert.equal(posted.journalReference, `JE-${deal.reference}-ZMW,JE-${deal.reference}-USD`)
+    assert.deepEqual([await g('1970') - z1970, await g('1970', 'USD') - u1970, await g('1010', 'USD') - uVault, await g('1030') - zBank], [1_000_000, -36_500, 36_500, -1_000_000])
+    const rec = await reconcile(payload); assert.deepEqual(rec.checks.filter(c => !c.ok).map(c => c.name), [])
+    await denied(payload.delete({ collection: 'treasury-transfers', id: deal.id, ...st(tr1) }))
+  })
   await check('Security incident register: who records and reads, append-only action log, required reports with deadlines from detection, reports fixed once made, closing needs root cause, resolution and every report; closed is final', async () => {
     const [co, au, hr, ops] = [await mkAdmin('compliance', 'inc-co'), await mkAdmin('audit', 'inc-au'), await mkAdmin('hr', 'inc-hr'), await mkAdmin('operations', 'inc-ops')]
     const st = (u: { id: number }) => as({ ...u, collection: 'admins' })

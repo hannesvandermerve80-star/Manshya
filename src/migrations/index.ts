@@ -45,6 +45,7 @@ import * as migration_20261218_214353_atm_fx_withdraw from './20261218_214353_at
 import * as migration_20261218_233923_atm_global_reports from './20261218_233923_atm_global_reports';
 import * as migration_20261219_072014_atm_integration from './20261219_072014_atm_integration';
 import * as migration_20261219_102403_security_incidents from './20261219_102403_security_incidents';
+import * as migration_20261219_115752_treasury_transfers from './20261219_115752_treasury_transfers';
 
 export const migrations = [
   {
@@ -280,6 +281,11 @@ export const migrations = [
   {
     up: migration_20261219_102403_security_incidents.up,
     down: migration_20261219_102403_security_incidents.down,
-    name: '20261219_102403_security_incidents'
+    name: '20261219_102403_security_incidents',
+  },
+  {
+    up: migration_20261219_115752_treasury_transfers.up,
+    down: migration_20261219_115752_treasury_transfers.down,
+    name: '20261219_115752_treasury_transfers'
   },
 ];

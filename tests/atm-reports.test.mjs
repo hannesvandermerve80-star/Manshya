@@ -85,6 +85,11 @@ test('CSV neutralises formulas', () => {
   assert.equal(f.toCsv(table).split('\r\n')[1], `"'=cmd()","12.5"`)
 })
 
+test('CSV writes negative numbers as numbers but still guards text that starts with a minus', () => {
+  const lines = f.toCsv({ title: 't', headers: ['A', 'B'], rows: [[-1000, '-1+cmd()']] }).split('\r\n')
+  assert.equal(lines[1], `"-1000","'-1+cmd()"`)
+})
+
 /** Reads a zip back: every entry's CRC and size must match. */
 function unzip(buf) {
   const end = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]))
