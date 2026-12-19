@@ -1262,6 +1262,77 @@ await check('the general ledger cut-over runs once only', async () => {
       for (const k of ['CARD_NETWORK', 'CARD_NETWORK_WEBHOOK_SECRET', 'NODE_ENV']) { if (prev[k] === undefined) delete process.env[k]; else (process.env as Record<string, string>)[k] = prev[k]! }
     }
   })
+  await check('ISO 8583 card messages (sandbox adapter): signed, card data refused, authorise/complete/refund/reverse through the same handlers, duplicates harmless, refused in production', async () => {
+    const isoLib = await import('../../src/lib/iso8583')
+    const { iso8583SandboxAdapter } = await import('../../src/lib/card-network')
+    const { handleCardMessage } = await import('../../src/lib/card-network-handler')
+    const prev = { CARD_NETWORK: process.env.CARD_NETWORK, CARD_NETWORK_WEBHOOK_SECRET: process.env.CARD_NETWORK_WEBHOOK_SECRET, NODE_ENV: process.env.NODE_ENV }
+    const secret = `iso-secret-${run}`.padEnd(40, 'z')
+    process.env.CARD_NETWORK_WEBHOOK_SECRET = secret
+    try {
+      const erin = await mkUser('iso-cardholder'), ea = await mkAccount(erin.id as number, 874)
+      await dep(payload, undefined, { accountId: ea.id, amount: 80_000, method: 'cash', externalReference: `IF-${run}` })
+      const isoCard = await mkCard(erin.id, ea.id, `tok_iso_${run}`)
+      const send = async (msg: { mti: string; fields: Record<number, string> } | string, sign = true) => {
+        const raw = typeof msg === 'string' ? msg : isoLib.encodeIso(msg), ts = Math.floor(Date.now() / 1000)
+        const headers = new Headers({ 'x-card-timestamp': String(ts), 'x-card-signature': sign ? signMockMessage(secret, ts, 'iso8583', raw) : '0'.repeat(64) })
+        const parsed = iso8583SandboxAdapter.parse('iso8583', raw, headers)
+        if (!parsed.ok) return { status: parsed.status, error: parsed.error }
+        const res = iso8583SandboxAdapter.reply!(parsed, await handleCardMessage(payload, parsed, 'iso8583-sandbox'))
+        return { status: res.status, iso: isoLib.decodeIso(await res.text()) }
+      }
+      const rrn = (k: string) => `I${run}${k}`.slice(0, 12)
+      const req = (mti: string, k: string, over: Record<number, string> = {}) => ({ mti, fields: { 3: '000000', 4: '000000020000', 7: '1219090000', 11: '000001', 22: '071', 32: '654321', 37: rrn(k), 41: 'POS00001', 43: 'Pick n Pay Arcades'.padEnd(25) + 'Lusaka'.padEnd(13) + 'ZM', 48: isoLib.writeTlv({ TK: isoCard.processorRef! }), 49: '967', ...over } })
+      // Unsigned: refused before decoding. Card data: refused even when signed. Echo answered.
+      assert.equal((await send(req('0100', 'A'), false)).status, 401)
+      const withPan = '0100' + '4000000000000000' + '164111111111111111'
+      const pan = await send(withPan)
+      assert.equal(pan.status, 400); assert.match(pan.error!, /Card data fields are not accepted/)
+      const echo = await send({ mti: '0800', fields: { 7: '1219090000', 11: '000009', 70: '301' } })
+      assert.deepEqual([echo.iso!.mti, echo.iso!.fields[39]], ['0810', '00'])
+      // Authorise K200: approved with an approval code, hold placed.
+      const a1 = await send(req('0100', 'A'))
+      assert.deepEqual([a1.iso!.mti, a1.iso!.fields[39], a1.iso!.fields[37]], ['0110', '00', rrn('A')])
+      assert.match(a1.iso!.fields[38], /^[A-Z0-9]{6}$/)
+      assert.equal(await heldAmount(payload, undefined, ea.id), 20_000)
+      // Duplicate: same answer, one hold.
+      assert.equal((await send(req('0100', 'A'))).iso!.fields[39], '00')
+      assert.equal(await heldAmount(payload, undefined, ea.id), 20_000)
+      // Too much: 51, nothing held.
+      assert.equal((await send(req('0100', 'B', { 4: '000000500000' }))).iso!.fields[39], '51')
+      // Unknown token: 14.
+      assert.equal((await send(req('0100', 'C', { 48: isoLib.writeTlv({ TK: 'tok_nobody_iso' }) }))).iso!.fields[39], '14')
+      // Completion for K150: debit posted, remainder freed.
+      const c1 = await send({ mti: '0220', fields: { 3: '000000', 4: '000000015000', 11: '000002', 32: '654321', 37: rrn('A') } })
+      assert.deepEqual([c1.iso!.mti, c1.iso!.fields[39]], ['0230', '00'])
+      assert.equal(await balance(ea.id as number), 65_000); assert.equal(await heldAmount(payload, undefined, ea.id), 0)
+      // Refund K50 of it, then a refund over the capture is refused.
+      const r1 = await send({ mti: '0200', fields: { 3: '200000', 4: '000000005000', 11: '000003', 32: '654321', 37: rrn('R'), 48: isoLib.writeTlv({ OR: rrn('A') }) } })
+      assert.deepEqual([r1.iso!.mti, r1.iso!.fields[39]], ['0210', '00'])
+      assert.equal(await balance(ea.id as number), 70_000)
+      const r2 = await send({ mti: '0200', fields: { 3: '200000', 4: '000000020000', 11: '000004', 32: '654321', 37: rrn('S'), 48: isoLib.writeTlv({ OR: rrn('A') }) } })
+      assert.notEqual(r2.iso!.fields[39], '00')
+      assert.equal(await balance(ea.id as number), 70_000)
+      // Authorise then reverse: hold released.
+      await send(req('0100', 'D', { 4: '000000001000' }))
+      assert.equal(await heldAmount(payload, undefined, ea.id), 1_000)
+      const v1 = await send({ mti: '0400', fields: { 3: '000000', 11: '000005', 32: '654321', 37: rrn('D') } })
+      assert.deepEqual([v1.iso!.mti, v1.iso!.fields[39]], ['0410', '00'])
+      assert.equal(await heldAmount(payload, undefined, ea.id), 0)
+      // Completion for a message that never existed: not approved, nothing moves.
+      const ghost = await send({ mti: '0220', fields: { 3: '000000', 4: '000000001000', 11: '000006', 32: '654321', 37: rrn('Z') } })
+      assert.notEqual(ghost.iso!.fields[39], '00')
+      assert.equal(await balance(ea.id as number), 70_000)
+      await recOk()
+      // Production refuses every sandbox adapter.
+      process.env.CARD_NETWORK = 'iso8583-sandbox'
+      assert.equal(activeCardNetwork()?.name, 'iso8583-sandbox')
+      ;(process.env as Record<string, string>).NODE_ENV = 'production'
+      assert.equal(activeCardNetwork(), null)
+    } finally {
+      for (const k of ['CARD_NETWORK', 'CARD_NETWORK_WEBHOOK_SECRET', 'NODE_ENV'] as const) { if (prev[k] === undefined) delete process.env[k]; else (process.env as Record<string, string>)[k] = prev[k]! }
+    }
+  })
 }
 
 // ---- Holds on withdrawal requests and bill payments (Phase 8a) ----

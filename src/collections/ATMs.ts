@@ -36,6 +36,10 @@ export const ATMs: CollectionConfig = {
   fields: [
     { name: 'terminalId', type: 'text', required: true, unique: true, index: true, maxLength: 24, admin: { description: 'Printed on the machine, for example MAN-0001.' } },
     { name: 'displayName', type: 'text', required: true, maxLength: 80, admin: { description: 'Shown to customers when they approve a session in the app.' } },
+    { name: 'languages', type: 'select', hasMany: true, defaultValue: ['en'], options: [
+      { label: 'English', value: 'en' }, { label: 'French', value: 'fr' }, { label: 'Portuguese', value: 'pt' }, { label: 'Afrikaans', value: 'af' },
+      { label: 'Bemba (draft: review before use)', value: 'bem' }, { label: 'Nyanja (draft: review before use)', value: 'ny' }, { label: 'isiZulu (draft: review before use)', value: 'zu' },
+    ], admin: { description: 'Languages the customer can choose on this machine. English is always offered. Bemba, Nyanja and isiZulu are draft translations: have a native speaker review them before offering them.' } },
     { name: 'country', type: 'select', required: true, defaultValue: 'ZM', index: true, options: [{ label: 'Zambia', value: 'ZM' }, { label: 'South Africa', value: 'ZA' }], admin: { description: 'Where the machine stands: decides its own currency and which foreign banknotes it may pay out (see Cash currency permissions).' } },
     { name: 'status', type: 'select', required: true, defaultValue: 'commissioning', index: true, options: ['commissioning', 'online', 'degraded', 'offline', 'maintenance', 'retired'] },
     { name: 'location', type: 'group', fields: [

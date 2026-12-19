@@ -108,6 +108,28 @@ dashboard; no hardware abstraction (XFS) or card-network (ISO 8583) adapters; En
   per report; a longer period must be split.
 - **Roles:** super admin, operations, finance, treasury, compliance and audit.
 
+## Step 5: what is built
+- **Hardware abstraction layer** (`src/components/atm/hal.ts`): the screen talks to the machine through CDM, CIM, PTR
+  services (XFS device classes). Three back ends: the vendor runtime (`window.manshyaAtmDevice`), the **device bridge**
+  (a local agent driving CEN/XFS, protocol in `docs/atm-device-bridge.md`, loopback only), and the simulator.
+- **Three payout outcomes:** paid, not paid (no note left the cassettes: refunded at once) and **unknown** (presented
+  but not taken and retracted, a jam, the device stopped answering). Unknown payouts are never refunded or completed on a
+  guess: the machine reports them and they wait as unconfirmed for staff, who settle them after a count. Before this
+  step a device error was treated as "not paid" and refunded.
+- **ISO 8583** (`src/lib/iso8583.ts`): codec for the 1987 ASCII format (MTI, primary and secondary bitmaps, fixed,
+  LLVAR and LLLVAR fields), mapping of 0100 authorisation, 0220 completion, 0400/0420 reversal, 0200 refund
+  (processing 20) and 0800 echo to the existing card operations, and response codes (00, 51, 61, 14…). Card data
+  fields (2, 14, 35, 36, 45, 52, 55) are refused; the card is identified by the processor token in field 48 (tag TK).
+- **ISO 8583 sandbox adapter** (`CARD_NETWORK=iso8583-sandbox`, `POST /card-network/iso8583`): same HMAC signing as the
+  mock adapter; answers with the ISO response. Refused in production. MACs (fields 64/128) and network key management
+  are not built: they come with a real network connection and a signed contract.
+- **Network simulator** (`scripts/iso8583-sim.mjs`): sends echo, authorisation, completion, refund, authorisation and
+  reversal to a sandbox deployment and prints each response.
+- **Languages:** each ATM lists the languages it offers (ATMs → Languages); English always. French, Portuguese and
+  Afrikaans are complete for the screen texts covered; Bemba, Nyanja and isiZulu are drafts for native-speaker review
+  before use. Covered: start screen, menu, withdrawal steps and summary, payout, receipt, balance, idle warning, screen
+  titles. Messages from the bank's server stay in English for now.
+
 ## Regulatory note
 Paying out banknotes other than the country's own currency requires exchange-control approval: in Zambia from the Bank of
 Zambia, in South Africa as or through an authorised dealer under the SARB's Financial Surveillance Department. The

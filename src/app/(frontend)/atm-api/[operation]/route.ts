@@ -78,7 +78,7 @@ async function flagUnconfirmed(payload: Payload, atmId: number) {
 }
 const config_ = (a: Atm) => ({
   terminal: { terminalId: a.terminalId, name: a.displayName, city: a.location?.city ?? '' },
-  acceptsDeposits: a.acceptsDeposits === true, cash: cassettes(a), banking: isBankingLive(),
+  acceptsDeposits: a.acceptsDeposits === true, cash: cassettes(a), banking: isBankingLive(), languages: Array.isArray(a.languages) ? a.languages : ['en'],
   limits: { perWithdrawal: atmLimits().perWithdrawal, perDay: atmLimits().perDayWithdrawal, minimum: atmLimits().minimumWithdrawal, perDeposit: atmLimits().perDeposit },
 })
 
@@ -168,6 +168,18 @@ export async function POST(request: Request, context: { params: Promise<{ operat
       const tx = (await payload.find({ collection: 'atm-transactions', overrideAccess: true, depth: 0, limit: 1, where: { and: [{ reference: { equals: reference } }, { terminal: { equals: atm.id } }, { status: { in: ['authorized', 'unconfirmed'] } }] } })).docs[0]
       if (!tx) return bad('Transaction not found.', 404)
       const plan = Object.fromEntries(Object.entries((tx.notes ?? {}) as Record<string, number>).map(([k, v]) => [Number(k), Number(v)]))
+      // The device could not tell whether the customer got the cash (communication lost, jam after presenting): never
+      // refund or complete on a guess. The payout waits as unconfirmed for staff, who settle it after a cash count.
+      if (body.outcome === 'unknown') {
+        const flagged = await inLedgerTransaction(payload, undefined, async req => {
+          const fresh = await payload.findByID({ collection: 'atm-transactions', id: tx.id, req: req as PayloadRequest, overrideAccess: true, depth: 0 })
+          if (fresh.status !== 'authorized' && fresh.status !== 'unconfirmed') return false
+          const detail = typeof body.detail === 'string' ? body.detail.replace(/[^\x20-\x7e]/g, '').slice(0, 120) : ''
+          await payload.update({ collection: 'atm-transactions', id: tx.id, req: req as PayloadRequest, overrideAccess: true, depth: 0, context: { atmSettlement: true }, data: { status: 'unconfirmed', note: `The machine could not confirm whether the cash was taken${detail ? ` (${detail})` : ''}. Count the cassettes before settling.` } })
+          return true
+        })
+        return flagged ? json({ ok: true, unconfirmed: true }) : bad('This payout was already settled.', 409)
+      }
       if (body.dispensed === true) {
         // Decided from a fresh read inside the transaction: a payout that staff (or an earlier report) already settled is
         // left as it is, and the sender is told only when this report completes it.

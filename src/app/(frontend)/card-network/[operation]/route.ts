@@ -1,7 +1,7 @@
 import { APIError, getPayload } from 'payload'
 import config from '@payload-config'
 import { activeCardNetwork } from '@/lib/card-network'
-import { authorizeCardPayment, captureCardPayment, refundCardPayment, reverseCardAuthorization, validAuthorize } from '@/lib/card-auth'
+import { handleCardMessage } from '@/lib/card-network-handler'
 import { rateLimit, readBody } from '@/lib/request-security'
 
 /**
@@ -25,22 +25,11 @@ export async function POST(request: Request, context: { params: Promise<{ operat
       return json({ error: parsed.error }, parsed.status)
     }
     const payload = await getPayload({ config })
-    const { message } = parsed
-    if (message.operation === 'authorize') {
-      if (!validAuthorize(message.data)) return json({ approved: false, code: 'invalid_request' }, 400)
-      return json(await authorizeCardPayment(payload, { ...message.data, adapter: adapter.name }))
-    }
-    const ref = (v: unknown) => typeof v === 'string' && /^[A-Za-z0-9._:-]{6,64}$/.test(v)
-    if (message.operation === 'capture') {
-      if (!ref(message.data.networkReference) || !Number.isSafeInteger(message.data.amount)) return json({ error: 'The message is not valid.' }, 400)
-      return json(await captureCardPayment(payload, message.data))
-    }
-    if (message.operation === 'reverse') {
-      if (!ref(message.data.networkReference)) return json({ error: 'The message is not valid.' }, 400)
-      return json(await reverseCardAuthorization(payload, message.data))
-    }
-    if (!ref(message.data.networkReference) || !ref(message.data.originalReference) || !Number.isSafeInteger(message.data.amount)) return json({ error: 'The message is not valid.' }, 400)
-    return json(await refundCardPayment(payload, { ...message.data, adapter: adapter.name }))
+    const answer = await handleCardMessage(payload, parsed, adapter.name)
+    if (adapter.reply) return adapter.reply(parsed, answer)
+    if ('error' in answer) return json({ error: answer.error }, answer.status)
+    const { httpStatus, ...outcome } = answer.outcome
+    return json(outcome, typeof httpStatus === 'number' ? httpStatus : 200)
   } catch (error) {
     if (error instanceof APIError) return json({ error: error.message }, error.status)
     console.error('Card network error', error instanceof Error ? error.message : error)
