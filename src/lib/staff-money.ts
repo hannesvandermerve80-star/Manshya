@@ -10,6 +10,7 @@ import { cashCodeMatches, cashOutLimitNgwee, cashSendHours, hashCashCode, isCash
 import { formatMoney } from './money'
 import { notifyEmail } from './notify'
 import type { Staff } from './staff-decisions'
+import { loanInstalment, loanInstalmentEarlier, loanInstalmentFloat } from './loans'
 
 /**
  * Staff workflows that move money, each in one ledger transaction: the checks, the posting and the record (deposit,
@@ -198,17 +199,18 @@ export async function decideLoan(payload: Payload, staff: Staff, input: { id: nu
     if (!Number.isFinite(rate) || rate < 0 || rate > 60) throw new APIError('Enter the yearly interest rate (0 to 60) before paying out.', 400)
     const signed = input.agreementSigned ?? loan.agreementSigned
     if (!signed) throw new APIError('Confirm the signed loan agreement is on file before paying out.', 400)
-    const principal = Number(loan.amount), n = Number(loan.termMonths), r = rate / 100 / 12
-    // Annuity instalment. expm1/log1p keep precision for very small rates, where 1 - (1 + r)^-n loses it.
-    let instalment = Math.ceil(r === 0 ? principal / n : (principal * r) / -Math.expm1(-n * Math.log1p(r)))
-    // Completing a payout that already committed (loan still approved): it may have been booked with the earlier
-    // formula, which can differ by a ngwee. Keep the terms actually booked when they match that formula exactly.
-    const earlier = Math.ceil(r === 0 ? principal / n : (principal * r) / (1 - (1 + r) ** -n))
-    if (earlier !== instalment) {
+    const principal = Number(loan.amount), n = Number(loan.termMonths)
+    // Annuity instalment (src/lib/loans.ts, checked against independent results in tests/golden).
+    let instalment = loanInstalment(principal, n, rate)
+    // Completing a payout that already committed (loan still approved): it may have been booked with an earlier
+    // floating-point formula, which can differ by a ngwee. Keep the terms actually booked when they match one exactly.
+    const older = [loanInstalmentFloat(principal, n, rate), loanInstalmentEarlier(principal, n, rate)].filter(x => x !== instalment)
+    if (older.length) {
       const paid = (await payload.find({ collection: 'transactions', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: `LOAN-${loan.reference}` } } })).docs[0]
       const journal = paid ? (await payload.find({ collection: 'journal-entries', req: req as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { transaction: { equals: paid.id } } })).docs[0] : undefined
       const booked = (journal?.lines ?? []).filter(l => l.code === '1200').reduce((t, l) => t + (l.debit ?? 0), 0)
-      if (journal && booked === earlier * n) instalment = earlier
+      const match = journal ? older.find(x => booked === x * n) : undefined
+      if (match !== undefined) instalment = match
     }
     if (!Number.isFinite(instalment) || instalment * n < principal) throw new APIError('These terms do not repay the amount lent. Check the rate and the term.', 400)
     await save({ agreementSigned: true, interestRatePct: rate })

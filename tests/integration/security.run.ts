@@ -246,9 +246,13 @@ await check('loan payout needs a different staff member, a rate and a signed agr
   await repay(11_348, `rp-${run}-1`); await repay(11_348, `rp-${run}-1`) // same key twice
   assert.equal(await balance(a.id as number), mid - 11_348)
   assert.equal(await loanOutstanding(payload, undefined, d.reference!, d.totalRepayable!), 11_348 * 11)
+  // The loan record moves with each repayment, in the same transaction.
+  assert.equal((await payload.findByID({ collection: 'loan-applications', id: l.id, overrideAccess: true })).outstanding, 11_348 * 11)
   await denied(repay(11_348 * 11 + 1, `rp-${run}-2`)) // more than owed
   await repay(11_348 * 11, `rp-${run}-3`)
   assert.equal(await loanOutstanding(payload, undefined, d.reference!, d.totalRepayable!), 0)
+  const closed = await payload.findByID({ collection: 'loan-applications', id: l.id, overrideAccess: true })
+  assert.deepEqual([closed.status, closed.outstanding], ['repaid', 0])
   await denied(repay(1, `rp-${run}-4`))
 })
 await check('savings interest is correct, off by default, and cannot be paid twice for a month', async () => {
@@ -3657,6 +3661,30 @@ await check('the general ledger cut-over runs once only', async () => {
     assert.equal((await payload.count({ collection: 'journal-entries', overrideAccess: true })).totalDocs, journalsBefore)
     const rec = await reconcile(payload); assert.deepEqual(rec.checks.filter(c => !c.ok).map(c => c.name), [])
     await denied(payload.delete({ collection: 'settlement-reconciliations', id: a.id, ...st(tr1) }))
+  })
+  await check('Books scenario: a dual-country day of business on its own throwaway database matches the hand-worked figures, and the independent SQL audit passes; the audit catches a tampered balance', async () => {
+    const { execFileSync } = await import('node:child_process')
+    const { copyFileSync, rmSync } = await import('node:fs')
+    const file = `/tmp/books-${run}-${process.pid}.db`
+    rmSync(file, { force: true })
+    const env: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: 'production', BANKING_LIVE: 'true', DATABASE_URL: `file:${file}`, PAYLOAD_SECRET: `test-${(await import('node:crypto')).randomBytes(24).toString('hex')}` }
+    try {
+      execFileSync('pnpm', ['payload', 'migrate'], { env, stdio: 'pipe', timeout: 300_000 })
+      const out = execFileSync('pnpm', ['payload', 'run', 'tests/integration/books-scenario.run.ts'], { env, encoding: 'utf8', stdio: 'pipe', timeout: 300_000 })
+      assert.match(out, /BOOKS SCENARIO OK/)
+      // The audit is not vacuous: one tampered balance on a copy is caught.
+      const bad = `${file}.tampered`
+      copyFileSync(file, bad)
+      const { DatabaseSync } = await import('node:sqlite')
+      const d = new DatabaseSync(bad)
+      d.exec(`UPDATE accounts SET balance = balance + 1 WHERE id = (SELECT MIN(id) FROM accounts)`)
+      d.close()
+      let failed = ''
+      try { execFileSync(process.execPath, ['--no-warnings', 'scripts/verify-books.mjs', bad], { encoding: 'utf8', stdio: 'pipe' }) } catch (e) { failed = String((e as { stdout?: string }).stdout ?? '') }
+      assert.match(failed, /FAIL {2}Every account balance equals its transactions/)
+      assert.match(failed, /BOOKS NOT OK/)
+      rmSync(bad, { force: true })
+    } finally { rmSync(file, { force: true }) }
   })
   await check('Security incident register: who records and reads, append-only action log, required reports with deadlines from detection, reports fixed once made, closing needs root cause, resolution and every report; closed is final', async () => {
     const [co, au, hr, ops] = [await mkAdmin('compliance', 'inc-co'), await mkAdmin('audit', 'inc-au'), await mkAdmin('hr', 'inc-hr'), await mkAdmin('operations', 'inc-ops')]

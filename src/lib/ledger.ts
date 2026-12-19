@@ -734,7 +734,12 @@ export async function postLoanRepayment(payload: Payload, req: Partial<PayloadRe
     if (dup.totalDocs) return null
     const owed = await loanOutstanding(payload, request, input.loanReference, input.totalRepayable)
     if (input.amount > owed) throw new APIError(`You owe ${formatMoney(owed)} on this loan.`, 409)
-    return post(payload, request, { accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'loan-repayment', contra: '1200', relatedReference: input.loanReference, narrative: `Repayment of loan ${input.loanReference}`, groupId: randomUUID(), reference })
+    const entry = await post(payload, request, { accountId: input.accountId, direction: 'debit', amount: input.amount, type: 'loan-repayment', contra: '1200', relatedReference: input.loanReference, narrative: `Repayment of loan ${input.loanReference}`, groupId: randomUUID(), reference })
+    // The loan record moves with the repayment, in the same transaction: what is owed, and repaid once nothing is.
+    const left = owed - input.amount
+    const loan = (await payload.find({ collection: 'loan-applications', req: request as PayloadRequest, depth: 0, limit: 1, overrideAccess: true, where: { reference: { equals: input.loanReference } } })).docs[0]
+    if (loan) await payload.update({ collection: 'loan-applications', id: loan.id, req: request as PayloadRequest, depth: 0, overrideAccess: true, context: { loanRepayment: true }, data: { outstanding: left, ...(left === 0 ? { status: 'repaid' as const } : {}) } })
+    return entry
   })
 }
 
