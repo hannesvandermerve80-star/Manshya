@@ -91,15 +91,13 @@ test('restore checks the manifest, decrypts, and keeps the file it replaces', ()
   assert.equal(existsSync(join(work, 'r3.db')), false)
 })
 
-test('one backup at a time: a fresh lock stops a second one; a lock over two hours old is taken over', () => {
-  const db = join(work, 'lock-bank.db'), dir = join(work, 'lock-backups')
+test('two backups at the same moment: the second stops cleanly and leaves no partial file', () => {
+  const db = join(work, 'lock-bank.db'), dir = join(work, 'lock-backups'), now = new Date(Date.UTC(2026, 11, 19, 12))
   bank(db)
-  core.makeBackup({ db, dir, key: randomBytes(32), keep: 3 })
-  writeFileSync(join(dir, '.backup.lock'), JSON.stringify({ pid: 999, at: Date.now() }))
-  assert.throws(() => core.makeBackup({ db, dir, key: randomBytes(32), keep: 3 }), /Another backup is running/)
-  writeFileSync(join(dir, '.backup.lock'), JSON.stringify({ pid: 999, at: Date.now() - 3 * 3_600_000 }))
-  assert.ok(core.makeBackup({ db, dir, key: randomBytes(32), keep: 3, now: new Date(Date.now() + 1000) }).manifest.content.ok)
-  assert.equal(existsSync(join(dir, '.backup.lock')), false)
+  core.makeBackup({ db, dir, key: randomBytes(32), keep: 3, now })
+  assert.throws(() => core.makeBackup({ db, dir, key: randomBytes(32), keep: 3, now }), /already exists/)
+  assert.deepEqual(readdirSync(dir).filter(f => f.startsWith('.')), [])
+  assert.equal(core.listBackups(dir).length, 1)
 })
 
 test('backups are for a local SQLite file only', () => {

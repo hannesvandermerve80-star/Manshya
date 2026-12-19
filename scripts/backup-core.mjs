@@ -12,7 +12,7 @@
  */
 import { DatabaseSync } from 'node:sqlite'
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
-import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
+import { closeSync, existsSync, fstatSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync } from 'node:fs'
@@ -146,23 +146,6 @@ export function auditBooks(file) {
   }
 }
 
-/**
- * Creates the lock file atomically (it records when it was taken). A lock taken over two hours ago belonged to a backup
- * that died, and is taken over; an unreadable lock counts as stale.
- */
-function takeLock(lock) {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try { const fd = openSync(lock, 'wx'); writeSync(fd, JSON.stringify({ pid: process.pid, at: Date.now() })); closeSync(fd); return } catch (e) {
-      if (e?.code !== 'EEXIST') throw e
-      let at = 0
-      try { at = Number(JSON.parse(readFileSync(lock, 'utf8')).at) || 0 } catch { at = 0 }
-      if (Date.now() - at < 2 * 3_600_000) throw new Error('Another backup is running (lock file present). If none is, remove .backup.lock.')
-      rmSync(lock, { force: true })
-    }
-  }
-  throw new Error('Could not take the backup lock.')
-}
-
 export const keyFingerprint = key => (key ? createHash('sha256').update(key).digest('hex').slice(0, 16) : null)
 
 /**
@@ -173,18 +156,20 @@ export const keyFingerprint = key => (key ? createHash('sha256').update(key).dig
 export function makeBackup({ db, dir, key, keep = 14, now = new Date() }) {
   const started = Date.now()
   mkdirSync(dir, { recursive: true })
-  const lock = join(dir, '.backup.lock')
-  takeLock(lock)
+  // No lock file: two backups at once are harmless. Each writes its own dot-prefixed partial file (never pruned) and
+  // its own timestamped backup; a second one in the same second stops at "already exists". latest.json is replaced
+  // atomically. The bank's scheduler runs one at a time anyway.
   const id = `manshya-${stamp(now)}`
-  const part = join(dir, `.${id}.db.part`)
+  const part = join(dir, `.${id}.${process.pid}.${randomBytes(4).toString('hex')}.db.part`)
   try {
-    rmSync(part, { force: true })
     snapshot(db, part)
     const content = inspect(part)
     if (!content.ok) throw new Error(`The snapshot failed its integrity check (${content.integrity}; ${content.foreignKeyProblems} foreign key problems). Nothing was kept.`)
     const books = auditBooks(part)
     const artifact = join(dir, key ? `${id}.db.enc` : `${id}.db`)
-    if (key) { encryptFile(part, artifact, key); rmSync(part) } else renameSync(part, artifact)
+    // Both paths create the backup file exclusively ('wx', or a hard link), so an existing backup is never overwritten.
+    try { if (key) encryptFile(part, artifact, key); else linkSync(part, artifact) } catch (e) { if (e?.code === 'EEXIST') throw new Error(`${basename(artifact)} already exists.`); throw e }
+    rmSync(part)
     const manifest = {
       format: 1, id, createdAt: now.toISOString(), host: hostname(), database: basename(db), artifact: basename(artifact),
       bytes: statSync(artifact).size, sha256: sha256File(artifact), encrypted: !!key, keyFingerprint: keyFingerprint(key),
@@ -194,7 +179,7 @@ export function makeBackup({ db, dir, key, keep = 14, now = new Date() }) {
     const removed = prune(dir, keep)
     writeJson(join(dir, 'latest.json'), { at: manifest.createdAt, artifact: manifest.artifact, bytes: manifest.bytes, sha256: manifest.sha256, encrypted: manifest.encrypted, integrity: content.integrity, books: books.ok, booksFailed: books.failed, kept: listBackups(dir).length, removed })
     return { artifact, manifest, removed }
-  } finally { rmSync(part, { force: true }); rmSync(lock, { force: true }) }
+  } finally { rmSync(part, { force: true }) }
 }
 
 /**
