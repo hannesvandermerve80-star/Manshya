@@ -12,7 +12,7 @@
  */
 import { DatabaseSync } from 'node:sqlite'
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync } from 'node:fs'
@@ -77,7 +77,7 @@ export function sha256File(file) {
 
 /** Encrypts `plain` to `out` (AES-256-GCM). */
 export function encryptFile(plain, out, key) {
-  const iv = randomBytes(12), cipher = createCipheriv('aes-256-gcm', key, iv)
+  const iv = randomBytes(12), cipher = createCipheriv('aes-256-gcm', key, iv, { authTagLength: 16 })
   cipher.setAAD(MAGIC)
   const src = openSync(plain, 'r'), dst = openSync(out, 'wx'), buf = Buffer.alloc(CHUNK)
   try {
@@ -89,13 +89,13 @@ export function encryptFile(plain, out, key) {
 
 /** Decrypts `enc` to `out`. Throws (and removes the partial output) if the key is wrong or the file was changed. */
 export function decryptFile(enc, out, key) {
-  const size = statSync(enc).size
-  if (size < MAGIC.length + 12 + 16) throw new Error('This is not a Manshya backup (too short).')
-  const src = openSync(enc, 'r')
+  // Size from the open file itself, so the file read is the file measured.
+  const src = openSync(enc, 'r'), size = fstatSync(src).size
+  if (size < MAGIC.length + 12 + 16) { closeSync(src); throw new Error('This is not a Manshya backup (too short).') }
   const head = Buffer.alloc(MAGIC.length + 12); readSync(src, head, 0, head.length, 0)
   if (!head.subarray(0, MAGIC.length).equals(MAGIC)) { closeSync(src); throw new Error('This is not an encrypted Manshya backup.') }
   const tag = Buffer.alloc(16); readSync(src, tag, 0, 16, size - 16)
-  const decipher = createDecipheriv('aes-256-gcm', key, head.subarray(MAGIC.length))
+  const decipher = createDecipheriv('aes-256-gcm', key, head.subarray(MAGIC.length), { authTagLength: 16 })
   decipher.setAAD(MAGIC); decipher.setAuthTag(tag)
   const dst = openSync(out, 'wx'), buf = Buffer.alloc(CHUNK)
   let pos = head.length, ok = false
@@ -146,6 +146,19 @@ export function auditBooks(file) {
   }
 }
 
+/** Creates the lock file atomically; a lock older than two hours is taken over (its backup died). */
+function takeLock(lock) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try { const fd = openSync(lock, 'wx'); writeSync(fd, String(process.pid)); closeSync(fd); return } catch (e) {
+      if (e?.code !== 'EEXIST') throw e
+      let fd
+      try { fd = openSync(lock, 'r'); if (Date.now() - fstatSync(fd).mtimeMs < 2 * 3_600_000) throw new Error('Another backup is running (lock file present). If none is, remove .backup.lock.') } finally { if (fd !== undefined) closeSync(fd) }
+      rmSync(lock, { force: true })
+    }
+  }
+  throw new Error('Could not take the backup lock.')
+}
+
 export const keyFingerprint = key => (key ? createHash('sha256').update(key).digest('hex').slice(0, 16) : null)
 
 /**
@@ -157,8 +170,7 @@ export function makeBackup({ db, dir, key, keep = 14, now = new Date() }) {
   const started = Date.now()
   mkdirSync(dir, { recursive: true })
   const lock = join(dir, '.backup.lock')
-  if (existsSync(lock) && Date.now() - statSync(lock).mtimeMs < 2 * 3_600_000) throw new Error('Another backup is running (lock file present). If none is, remove .backup.lock.')
-  writeFileSync(lock, String(process.pid))
+  takeLock(lock)
   const id = `manshya-${stamp(now)}`
   const part = join(dir, `.${id}.db.part`)
   try {
