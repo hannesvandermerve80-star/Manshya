@@ -5,6 +5,7 @@ import { roleOf } from '@/collections/banking-access'
 import { exportRange } from '@/lib/compliance-export'
 import { incidentsTable, type IncidentDoc } from '@/lib/incidents-report'
 import { toCsv, toPdf, toXlsx } from '@/lib/export-formats'
+import { mayOpen } from '@/lib/staff-access'
 
 export const dynamic = 'force-dynamic'
 const noStore = { 'Cache-Control': 'no-store' }
@@ -15,7 +16,7 @@ export async function GET(request: Request) {
   const payload = await getPayload({ config })
   const { user } = await payload.auth({ headers: await headers() })
   const role = roleOf({ user })
-  if (!role || !['super-admin', 'compliance', 'operations', 'audit'].includes(role)) return Response.json({ error: 'Not allowed.' }, { status: 403, headers: noStore })
+  if (!mayOpen('incidents', role)) return Response.json({ error: 'Not allowed.' }, { status: 403, headers: noStore })
   const url = new URL(request.url)
   const format = url.searchParams.get('format') as keyof typeof TYPES | null
   if (!format || !(format in TYPES)) return Response.json({ error: 'Choose a format (csv, xlsx or pdf).' }, { status: 400, headers: noStore })

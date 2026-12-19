@@ -2,9 +2,10 @@ import 'server-only'
 import type { Payload } from 'payload'
 import type { StaffRole } from '@/collections/banking-access'
 import type { RepTerminal, RepTx } from './atm-reports'
+import { rolesFor } from './staff-access'
 
 /** Roles that see the global ATM reports and may export them. */
-export const ATM_REPORT_ROLES: readonly StaffRole[] = ['super-admin', 'operations', 'finance', 'treasury', 'compliance', 'audit']
+export const ATM_REPORT_ROLES: readonly StaffRole[] = rolesFor('atmGlobal')
 /** Most transactions one report reads; a longer period must be split (the page says so). */
 export const ATM_REPORT_MAX_ROWS = 50_000
 

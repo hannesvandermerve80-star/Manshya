@@ -5,7 +5,7 @@ import { hasRole } from './banking-access'
 export const LoginEvents: CollectionConfig = {
   slug: 'login-events',
   admin: { group: 'Security', useAsTitle: 'label', defaultColumns: ['user', 'outcome', 'newDevice', 'label', 'ip', 'createdAt'], description: 'Customer sign-ins. Failed attempts for unknown emails keep only a keyed hash of the email.' },
-  access: { create: () => false, read: hasRole('support', 'compliance', 'operations', 'audit'), update: () => false, delete: () => false },
+  access: { create: () => false, read: hasRole('support', 'compliance', 'risk', 'operations', 'audit'), update: () => false, delete: () => false },
   fields: [
     { name: 'user', type: 'relationship', relationTo: 'users', index: true },
     { name: 'emailHash', type: 'text', index: true, admin: { hidden: true } },

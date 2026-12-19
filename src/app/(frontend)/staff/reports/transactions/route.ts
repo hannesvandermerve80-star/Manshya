@@ -2,6 +2,7 @@ import { headers } from 'next/headers'
 import { getPayload } from 'payload'
 import config from '@payload-config'
 import { roleOf } from '@/collections/banking-access'
+import { mayOpen } from '@/lib/staff-access'
 
 export const dynamic = 'force-dynamic'
 const cell = (value: unknown) => { const t = String(value ?? ''); return /^[=+\-@]/.test(t) ? `"'${t.replace(/"/g, '""')}"` : /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t }
@@ -10,7 +11,8 @@ export async function GET(request: Request) {
   const payload = await getPayload({ config })
   const { user } = await payload.auth({ headers: await headers() })
   const role = roleOf({ user })
-  if (!role || role === 'support') return new Response('Forbidden', { status: 403 })
+  // Every transaction with its account number: only roles that read customer money records (not HR, support, treasury).
+  if (!mayOpen('transactionsExport', role)) return new Response('Forbidden', { status: 403 })
   const url = new URL(request.url)
   const ok = (v: string | null) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null)
   const from = ok(url.searchParams.get('from')) ?? '1970-01-01', to = ok(url.searchParams.get('to')) ?? '2999-12-31'

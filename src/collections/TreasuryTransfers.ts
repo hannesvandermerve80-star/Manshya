@@ -28,7 +28,7 @@ export const TreasuryTransfers: CollectionConfig = {
   slug: 'treasury-transfers',
   labels: { singular: 'Treasury transfer', plural: 'Treasury transfers' },
   admin: { group: 'Treasury', useAsTitle: 'reference', defaultColumns: ['reference', 'kind', 'summary', 'status', 'requestedBy', 'createdAt'], description: 'Moves between the bank’s own accounts and foreign exchange deals. Recorded by treasury, approved by a second person.' },
-  access: { read: hasRole('treasury', 'finance', 'audit', 'compliance'), create: hasRole('treasury'), update: hasRole('treasury', 'finance'), delete: () => false },
+  access: { read: hasRole('treasury', 'finance', 'audit', 'compliance', 'bank-admin', 'risk'), create: hasRole('treasury'), update: hasRole('treasury', 'finance'), delete: () => false },
   hooks: {
     beforeChange: [async ({ data, operation, originalDoc, req, context }) => {
       if (context?.treasuryDecision === true) return data

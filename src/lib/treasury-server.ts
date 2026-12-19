@@ -2,8 +2,9 @@ import type { Payload } from 'payload'
 import { trialBalance } from './gl'
 import { ledgerCurrencies, type LedgerCurrency } from './currency'
 import { cashFlow, exposure, liquidity } from './treasury'
+import { rolesFor } from './staff-access'
 
-export const TREASURY_REPORT_ROLES = ['super-admin', 'treasury', 'finance', 'audit', 'compliance'] as const
+export const TREASURY_REPORT_ROLES = rolesFor('treasury')
 /** Minimum liquidity ratio (liquid assets ÷ deposits and payables, %), per currency: TREASURY_MIN_LIQUIDITY_PCT_ZMW etc. */
 export const minimumLiquidityPct = (c: LedgerCurrency) => { const n = Number(process.env[`TREASURY_MIN_LIQUIDITY_PCT_${c}`] ?? process.env.TREASURY_MIN_LIQUIDITY_PCT); return Number.isFinite(n) && n >= 0 && n <= 100 ? n : 20 }
 

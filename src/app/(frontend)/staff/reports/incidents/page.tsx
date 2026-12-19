@@ -4,6 +4,7 @@ import config from '@payload-config'
 import { staffRoleFor } from '@/lib/staff-page'
 import { AUTHORITIES } from '@/lib/incidents'
 import { incidentSummary, type IncidentDoc } from '@/lib/incidents-report'
+import { mayOpen } from '@/lib/staff-access'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Security incidents', robots: { index: false, follow: false } }
@@ -15,7 +16,7 @@ export default async function IncidentsPage() {
   const payload = await getPayload({ config })
   const { user } = await payload.auth({ headers: await headers() })
   const role = staffRoleFor(user)
-  if (!role || !['super-admin', 'compliance', 'operations', 'audit'].includes(role)) {
+  if (!mayOpen('incidents', role)) {
     return <main className="mx-auto max-w-3xl px-5 py-20"><h1 className="text-3xl font-semibold">Security incidents</h1><p className="mt-4 text-[var(--muted)]">Sign in to the <a className="underline" href="/admin">admin panel</a> with a compliance, operations or audit role.</p></main>
   }
   const now = Date.now()

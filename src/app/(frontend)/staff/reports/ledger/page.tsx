@@ -8,6 +8,7 @@ import { roleOf } from '@/collections/banking-access'
 import { cassettesOf, cassetteValues } from '@/lib/atm'
 import type { LedgerCurrency } from '@/lib/currency'
 import { ledgerReport } from '@/lib/ledger'
+import { mayOpen } from '@/lib/staff-access'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'General ledger', robots: { index: false, follow: false } }
@@ -17,7 +18,7 @@ export default async function LedgerReport() {
   const payload = await getPayload({ config })
   const { user } = await payload.auth({ headers: await headers() })
   const role = staffRoleFor(user)
-  if (!role || !['super-admin', 'operations', 'compliance', 'finance', 'treasury', 'audit'].includes(role)) {
+  if (!mayOpen('ledger', role)) {
     return <main className="mx-auto max-w-3xl px-5 py-20"><h1 className="text-3xl font-semibold">General ledger</h1><p className="mt-4 text-[var(--muted)]">Sign in to the <a className="underline" href="/admin">admin panel</a> with an operations, compliance or super-admin account, then open this page again.</p></main>
   }
   // One snapshot: no posting can land between the reads, so both sides of every check are from the same moment.
