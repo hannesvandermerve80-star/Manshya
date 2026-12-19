@@ -1,5 +1,6 @@
 'use client'
 import { useState, type FormEvent } from 'react'
+import { ConfirmThisDevice, useThisDevice } from './Devices'
 import { AmountField, amountNgwee, amountProblem, api, ApiError, Banner, card, PinField, primary, secondary, when } from './banking-ui'
 import { formatMoney } from '@/lib/money'
 import { useLoad } from './BankingExtras'
@@ -22,6 +23,10 @@ export default function CashSend({ accountNumber, accountLabel, onDone }: { acco
   const [step, setStep] = useState<'details' | 'confirm'>('details'), [busy, setBusy] = useState(false)
   const [err, setErr] = useState(''), [fe, setFe] = useState<Record<string, string>>({}), [created, setCreated] = useState<Created | null>(null), [copied, setCopied] = useState(false)
   const [requestKey, setRequestKey] = useState(() => crypto.randomUUID())
+  // Cash Send is limited on a device the customer has not confirmed: say so before any PIN is typed, and confirm here.
+  const device = useThisDevice()
+  const deviceReady = device.status !== 'new'
+  const confirmed = () => { device.setStatus('trusted'); setErr('') }
 
   function review(e: FormEvent) {
     e.preventDefault(); setErr('')
@@ -38,6 +43,8 @@ export default function CashSend({ accountNumber, accountLabel, onDone }: { acco
       setCreated(r); setAmount(''); setPin(''); setAppPin(''); setStep('details'); setRequestKey(crypto.randomUUID())
       await reload(); await onDone()
     } catch (er) {
+      // Refused because this device is new: show the confirmation in place of the error (the details are kept).
+      if (er instanceof Error && /limited on a new device/.test(er.message)) { device.setStatus('new'); setAppPin(''); return }
       setErr(er instanceof Error ? er.message : 'Cash Send failed.')
       const f = er instanceof ApiError ? er.errors : {}
       setFe(f); setAppPin('')
@@ -73,9 +80,10 @@ export default function CashSend({ accountNumber, accountLabel, onDone }: { acco
       <div><h2 className="text-2xl font-semibold">Cash Send</h2>
 </div>
       {(error || err) && <Banner tone="error">{error || err}</Banner>}
+      {!deviceReady && <ConfirmThisDevice action="Cash Send" onConfirmed={confirmed} />}
       <AmountField id="cs-amount" value={amount} onChange={setAmount} error={fe.amount} />
       <PinField id="cs-pin" label="Collector PIN (new)" value={pin} onChange={setPin} length={4} error={fe.withdrawalPin} />
-      <button type="submit" className={`${primary} w-full`} disabled={!amount || pin.length !== 4}>Continue</button>
+      <button type="submit" className={`${primary} w-full`} disabled={!amount || pin.length !== 4 || !deviceReady}>Continue</button>
     </form>
     : <form onSubmit={send} className={`${card} space-y-5`} noValidate>
       <h2 className="text-2xl font-semibold">Confirm Cash Send</h2>
@@ -85,8 +93,9 @@ export default function CashSend({ accountNumber, accountLabel, onDone }: { acco
         <div className="flex justify-between gap-4 py-3 text-sm"><dt className="text-[var(--muted)]">From</dt><dd>{accountLabel} <span className="font-mono text-[var(--muted)]">••••{accountNumber.slice(-4)}</span></dd></div>
         <div className="flex justify-between gap-4 py-3 text-sm"><dt className="text-[var(--muted)]">Collect within</dt><dd>{data?.hours ?? 24} hours</dd></div>
       </dl>
+      {!deviceReady && <ConfirmThisDevice action="Cash Send" onConfirmed={confirmed} />}
       <PinField id="cs-app-pin" label="App PIN" value={appPin} onChange={setAppPin} length={6} error={fe.appPin} />
-      <div className="flex flex-wrap gap-3"><button type="submit" className={primary} disabled={busy || appPin.length !== 6}>{busy ? 'Sending…' : `Send ${formatMoney(amountNgwee(amount) ?? 0)}`}</button><button type="button" className={secondary} onClick={() => { setStep('details'); setErr(''); setAppPin('') }} disabled={busy}>Back</button></div>
+      <div className="flex flex-wrap gap-3"><button type="submit" className={primary} disabled={busy || appPin.length !== 6 || !deviceReady}>{busy ? 'Sending…' : `Send ${formatMoney(amountNgwee(amount) ?? 0)}`}</button><button type="button" className={secondary} onClick={() => { setStep('details'); setErr(''); setAppPin('') }} disabled={busy}>Back</button></div>
     </form>}
 
     {!!data?.codes.length && <div className={card}><h3 className="text-lg font-semibold">Your Cash Sends</h3>

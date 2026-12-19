@@ -82,3 +82,20 @@ export async function recordFailedSignIn(payload: Payload, input: { email: strin
   await payload.create({ collection: 'login-events', depth: 0, overrideAccess: true, data: { user: user?.id, emailHash: user ? undefined : emailHash(payload, input.email), outcome: 'failed', label: describeAgent(input.userAgent), ip: input.ip ?? undefined } })
   return user?.id ?? null
 }
+
+/**
+ * A signed-in request from a browser this customer has no device record for: a session started before devices were
+ * recorded, or a cleared cookie. Without a record such a browser could never become trusted (no 24-hour clock, no
+ * code to confirm), so sensitive actions were refused for good. Record it now as a new device: it is never trusted
+ * automatically, because no password sign-in proved it, so the usual wait or a confirmation code applies.
+ * Returns the device id to keep in the cookie (a fresh one when the given id is missing or someone else's).
+ */
+export async function adoptDevice(payload: Payload, input: { userId: number | string; deviceId: string | undefined; userAgent: string | null; ip: string | null }): Promise<{ id: string; device: Found }> {
+  let id = validDeviceId(input.deviceId) ? input.deviceId : newDeviceId()
+  const existing = (await payload.find({ collection: 'devices', depth: 0, limit: 1, overrideAccess: true, where: { idHash: { equals: deviceHash(payload, id) } } })).docs[0] as Found | undefined
+  if (existing && ownerId(existing) === String(input.userId)) return { id, device: existing }
+  if (existing) id = newDeviceId()
+  const now = new Date().toISOString(), label = describeAgent(input.userAgent)
+  const device = await payload.create({ collection: 'devices', depth: 0, overrideAccess: true, data: { user: input.userId as number, idHash: deviceHash(payload, id), label, firstSeenAt: now, lastSeenAt: now, firstIp: input.ip ?? undefined, lastIp: input.ip ?? undefined, status: 'new' } }) as Found
+  return { id, device }
+}
