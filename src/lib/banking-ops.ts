@@ -394,8 +394,8 @@ export async function handlePost(operation: string, request: Request, payload: P
     if (!loan || !loan.totalRepayable) return json({ error: 'Loan not found.' }, 404)
     const accountId = typeof loan.account === 'object' ? loan.account.id : loan.account
     const posted = await postLoanRepayment(payload, undefined, { accountId, amount: amount!, loanReference: loan.reference ?? '', totalRepayable: loan.totalRepayable, idempotencyKey: key })
+    // The loan record (what is owed, repaid) is updated with the posting, in the same transaction (postLoanRepayment).
     const owed = await loanOutstanding(payload, undefined, loan.reference ?? '', loan.totalRepayable)
-    await payload.update({ collection: 'loan-applications', id: loan.id, overrideAccess: true, depth: 0, context: { loanRepayment: true }, data: { outstanding: owed, ...(owed === 0 ? { status: 'repaid' as const } : {}) } })
     if (posted && owed === 0) await addNotification(payload, undefined, user.id, 'Loan fully repaid', `Loan ${loan.reference} is fully repaid. Thank you.`, 'account')
     return json({ ok: true, message: owed === 0 ? 'Loan fully repaid. Thank you.' : `Repayment received. You still owe ${formatMoney(owed)}.` })
   }
