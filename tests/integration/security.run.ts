@@ -3509,6 +3509,57 @@ await check('the general ledger cut-over runs once only', async () => {
     await denied(payload.update({ collection: 'atm-quotes', id: (await payload.find({ collection: 'atm-quotes', overrideAccess: true, limit: 1 })).docs[0].id, ...asOps1(), data: { status: 'open' } as never }))
     await payload.find({ collection: 'atm-quotes', ...as({ ...owner, collection: 'users' }) }).then(r => assert.equal(r.docs.length, 0), (e: { status?: number }) => assert.equal(e.status, 403))
   })
+  await check('Security incident register: who records and reads, append-only action log, required reports with deadlines from detection, reports fixed once made, closing needs root cause, resolution and every report; closed is final', async () => {
+    const [co, au, hr, ops] = [await mkAdmin('compliance', 'inc-co'), await mkAdmin('audit', 'inc-au'), await mkAdmin('hr', 'inc-hr'), await mkAdmin('operations', 'inc-ops')]
+    const st = (u: { id: number }) => as({ ...u, collection: 'admins' })
+    const detectedAt = new Date(Date.now() - 30 * 3_600_000).toISOString()
+    const base = { title: 'Phishing site imitating Manshya', category: 'phishing', severity: 'high', owner: co.id, detectedAt, countries: ['ZM', 'ZA'], personalData: true, cyber: true, summary: 'Customers report a look-alike sign-in page.' }
+    // Who may record it.
+    await denied(payload.create({ collection: 'security-incidents', ...st(hr), data: base as never }))
+    await denied(payload.create({ collection: 'security-incidents', ...as({ ...(await mkUser('inc-cust')), collection: 'users' }), data: base as never }))
+    await assert.rejects(payload.create({ collection: 'security-incidents', ...st(ops), data: { ...base, owner: undefined } as never }), /needs an owner/)
+    await assert.rejects(payload.create({ collection: 'security-incidents', ...st(ops), data: { ...base, detectedAt: new Date(Date.now() + 86_400_000).toISOString() } as never }), /future/)
+    const inc = await payload.create({ collection: 'security-incidents', ...st(ops), data: { ...base, status: 'closed', reference: 'FAKE', timeline: [{ note: 'First look', at: '2001-01-01T00:00:00.000Z', by: co.id }] } as never })
+    assert.match(String(inc.reference), /^SEC-\d{8}-[0-9A-F]{6}$/)
+    assert.equal(inc.status, 'open', 'a new incident starts open')
+    assert.equal(String((inc.reportedBy as { id?: number })?.id ?? inc.reportedBy), String(ops.id))
+    assert.equal((inc.timeline as { by: unknown; at: string }[])[0].at !== '2001-01-01T00:00:00.000Z', true, 'the server stamps the time')
+    const rows = inc.notifications as { id: string; authority: string; dueAt: string }[]
+    assert.deepEqual(rows.map(r => r.authority), ['zm-dpc', 'zm-data-subjects', 'zm-boz', 'za-regulator', 'za-data-subjects', 'za-saps'])
+    assert.equal(rows[0].dueAt, new Date(Date.parse(detectedAt) + 24 * 3_600_000).toISOString())
+    // Readers: compliance, operations, audit; not HR.
+    assert.equal((await payload.findByID({ collection: 'security-incidents', id: inc.id, ...st(au) })).id, inc.id)
+    await denied(payload.findByID({ collection: 'security-incidents', id: inc.id, ...st(hr) }))
+    await denied(payload.update({ collection: 'security-incidents', id: inc.id, ...st(au), data: { title: 'x' } as never }))
+    // Action log: append only.
+    const tl = inc.timeline as { id: string; note: string; at: string; by: unknown }[]
+    await assert.rejects(payload.update({ collection: 'security-incidents', id: inc.id, ...st(co), data: { timeline: [{ ...tl[0], note: 'rewritten' }] } as never }), /cannot be changed/)
+    await assert.rejects(payload.update({ collection: 'security-incidents', id: inc.id, ...st(co), data: { timeline: [] } as never }), /cannot be changed/)
+    const step = await payload.update({ collection: 'security-incidents', id: inc.id, ...st(co), data: { status: 'contained', timeline: [...tl, { note: 'Takedown requested from host' }] } as never })
+    assert.deepEqual((step.timeline as { note: string }[]).map(e => e.note), ['First look', 'Takedown requested from host', 'Status changed from open to contained.'])
+    // Detection time fixed; reports can be made, then are fixed.
+    await assert.rejects(payload.update({ collection: 'security-incidents', id: inc.id, ...st(co), data: { detectedAt: new Date().toISOString() } as never }), /fixed/)
+    const made = (step.notifications as { id: string; authority: string }[]).map(r => r.authority === 'zm-dpc' ? { ...r, notifiedAt: new Date().toISOString(), reference: 'DPC-2026-77' } : r)
+    const s2 = await payload.update({ collection: 'security-incidents', id: inc.id, ...st(co), data: { notifications: made } as never })
+    const dpc = (s2.notifications as { authority: string; reference: string; by: unknown }[]).find(r => r.authority === 'zm-dpc')!
+    assert.equal(dpc.reference, 'DPC-2026-77'); assert.equal(String((dpc.by as { id?: number })?.id ?? dpc.by), String(co.id))
+    await assert.rejects(payload.update({ collection: 'security-incidents', id: inc.id, ...st(co), data: { notifications: (s2.notifications as { authority: string }[]).map(r => r.authority === 'zm-dpc' ? { ...r, reference: 'changed' } : r) } as never }), /already made/)
+    await assert.rejects(payload.update({ collection: 'security-incidents', id: inc.id, ...st(co), data: { notifications: (s2.notifications as { authority: string }[]).filter(r => r.authority !== 'za-saps') } as never }), /cannot be removed/)
+    await assert.rejects(payload.update({ collection: 'security-incidents', id: inc.id, ...st(co), data: { notifications: (s2.notifications as { authority: string; dueAt: string }[]).map(r => r.authority === 'za-saps' ? { ...r, dueAt: new Date(Date.now() + 9e8).toISOString() } : r) } as never }), /deadline/)
+    // Closing: operations cannot; compliance needs root cause, resolution and every report settled.
+    await assert.rejects(payload.update({ collection: 'security-incidents', id: inc.id, ...st(ops), data: { status: 'closed', rootCause: 'a', resolution: 'b' } as never }), /Only compliance/)
+    await assert.rejects(payload.update({ collection: 'security-incidents', id: inc.id, ...st(co), data: { status: 'closed' } as never }), /root cause/)
+    await assert.rejects(payload.update({ collection: 'security-incidents', id: inc.id, ...st(co), data: { status: 'closed', rootCause: 'Look-alike domain', resolution: 'Taken down' } as never }), /Record or mark as not required/)
+    const settled = (s2.notifications as { authority: string }[]).map(r => r.authority === 'zm-dpc' ? r : r.authority === 'za-saps' ? { ...r, notRequired: true } : { ...r, notifiedAt: new Date().toISOString(), reference: `REF-${r.authority}` })
+    await assert.rejects(payload.update({ collection: 'security-incidents', id: inc.id, ...st(co), data: { status: 'closed', rootCause: 'Look-alike domain', resolution: 'Taken down', notifications: settled } as never }), /reason/)
+    const closed = await payload.update({ collection: 'security-incidents', id: inc.id, ...st(co), data: { status: 'closed', rootCause: 'Look-alike domain', resolution: 'Taken down', notifications: settled.map(r => (r as { notRequired?: boolean }).notRequired ? { ...r, reason: 'No offence against the bank\u2019s systems: reported by the domain host' } : r) } as never })
+    assert.equal(closed.status, 'closed'); assert.ok(closed.closedAt)
+    assert.equal(String((closed.closedBy as { id?: number })?.id ?? closed.closedBy), String(co.id))
+    // Closed is final; nobody deletes.
+    await assert.rejects(payload.update({ collection: 'security-incidents', id: inc.id, ...st(co), data: { status: 'resolved' } as never }), /cannot be reopened/)
+    await assert.rejects(payload.update({ collection: 'security-incidents', id: inc.id, ...st(co), data: { lessons: 'x' } as never }), /cannot be changed/)
+    await denied(payload.delete({ collection: 'security-incidents', id: inc.id, ...st(co) }))
+  })
   await check('Staff roles: each role reaches only the records its job needs; customer data is closed to HR and treasury; only super admins delete customers or applications', async () => {
     const roles = ['operations', 'teller', 'compliance', 'support', 'hr', 'treasury', 'finance', 'audit', 'super-admin'] as const
     const staffOf = Object.fromEntries(await Promise.all(roles.map(async r => [r, await mkAdmin(r, `matrix-${r}`)]))) as Record<typeof roles[number], { id: number }>

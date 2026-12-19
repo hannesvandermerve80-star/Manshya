@@ -198,6 +198,7 @@ export interface Config {
     devices: Device;
     'login-events': LoginEvent;
     'staff-security-events': StaffSecurityEvent;
+    'security-incidents': SecurityIncident;
     leaders: Leader;
     vacancies: Vacancy;
     'job-applications': JobApplication;
@@ -259,6 +260,7 @@ export interface Config {
     devices: DevicesSelect<false> | DevicesSelect<true>;
     'login-events': LoginEventsSelect<false> | LoginEventsSelect<true>;
     'staff-security-events': StaffSecurityEventsSelect<false> | StaffSecurityEventsSelect<true>;
+    'security-incidents': SecurityIncidentsSelect<false> | SecurityIncidentsSelect<true>;
     leaders: LeadersSelect<false> | LeadersSelect<true>;
     vacancies: VacanciesSelect<false> | VacanciesSelect<true>;
     'job-applications': JobApplicationsSelect<false> | JobApplicationsSelect<true>;
@@ -2779,6 +2781,146 @@ export interface StaffSecurityEvent {
   createdAt: string;
 }
 /**
+ * Register of security incidents and the reports they need. See /staff/reports/incidents.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "security-incidents".
+ */
+export interface SecurityIncident {
+  id: number;
+  reference?: string | null;
+  title: string;
+  category:
+    | 'account-takeover'
+    | 'fraud'
+    | 'phishing'
+    | 'data-breach'
+    | 'card-compromise'
+    | 'atm-tampering'
+    | 'intrusion'
+    | 'outage'
+    | 'insider'
+    | 'supplier'
+    | 'lost-device'
+    | 'other';
+  severity: 'low' | 'medium' | 'high' | 'critical';
+  status: 'open' | 'investigating' | 'contained' | 'resolved' | 'closed';
+  /**
+   * When the bank became aware. Sets the reporting deadlines; fixed once recorded.
+   */
+  detectedAt: string;
+  /**
+   * When it started, if known.
+   */
+  occurredAt?: string | null;
+  /**
+   * Where customers, systems or data were affected.
+   */
+  countries: ('ZM' | 'ZA')[];
+  /**
+   * Unauthorised access to, loss or disclosure of personal data. Adds the data protection reports.
+   */
+  personalData?: boolean | null;
+  /**
+   * Unauthorised access to systems, malware, interception, or fraud through computer systems. Adds the central bank and police reports.
+   */
+  cyber?: boolean | null;
+  /**
+   * What happened, what is affected, what is known so far. No card numbers, PINs or passwords.
+   */
+  summary: string;
+  /**
+   * How many customers, best estimate.
+   */
+  affectedCustomers?: number | null;
+  /**
+   * Estimated loss, in ngwee or cents of the main currency.
+   */
+  financialImpact?: number | null;
+  /**
+   * Customers affected, where known.
+   */
+  customers?: (number | User)[] | null;
+  /**
+   * References of related records: risk flags, payments, ATM transactions, support requests.
+   */
+  related?: string | null;
+  /**
+   * Who leads the response. Required for high and critical.
+   */
+  owner?: (number | null) | Admin;
+  reportedBy?: (number | null) | Admin;
+  /**
+   * Append only. Time and staff member are recorded by the system.
+   */
+  timeline?:
+    | {
+        note: string;
+        at?: string | null;
+        by?: (number | null) | Admin;
+        id?: string | null;
+      }[]
+    | null;
+  /**
+   * Added automatically from the countries and the boxes above, with the deadline from detection. Record each report when made, or mark it not required with the reason. Deadlines are defaults: compliance confirms them.
+   */
+  notifications?:
+    | {
+        authority: 'zm-dpc' | 'zm-data-subjects' | 'zm-boz' | 'za-regulator' | 'za-data-subjects' | 'za-saps';
+        dueAt: string;
+        /**
+         * When the report was made.
+         */
+        notifiedAt?: string | null;
+        /**
+         * The authority’s reference or case number.
+         */
+        reference?: string | null;
+        notRequired?: boolean | null;
+        /**
+         * Why no report is required (needed to close).
+         */
+        reason?: string | null;
+        by?: (number | null) | Admin;
+        id?: string | null;
+      }[]
+    | null;
+  /**
+   * Needed to close.
+   */
+  rootCause?: string | null;
+  /**
+   * What was done to contain and fix it. Needed to close.
+   */
+  resolution?: string | null;
+  /**
+   * What changes to prevent it happening again.
+   */
+  lessons?: string | null;
+  closedAt?: string | null;
+  closedBy?: (number | null) | Admin;
+  createdBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null)
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
  * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "leaders".
  */
@@ -3650,6 +3792,10 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'staff-security-events';
         value: number | StaffSecurityEvent;
+      } | null)
+    | ({
+        relationTo: 'security-incidents';
+        value: number | SecurityIncident;
       } | null)
     | ({
         relationTo: 'leaders';
@@ -4835,6 +4981,58 @@ export interface StaffSecurityEventsSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "security-incidents_select".
+ */
+export interface SecurityIncidentsSelect<T extends boolean = true> {
+  reference?: T;
+  title?: T;
+  category?: T;
+  severity?: T;
+  status?: T;
+  detectedAt?: T;
+  occurredAt?: T;
+  countries?: T;
+  personalData?: T;
+  cyber?: T;
+  summary?: T;
+  affectedCustomers?: T;
+  financialImpact?: T;
+  customers?: T;
+  related?: T;
+  owner?: T;
+  reportedBy?: T;
+  timeline?:
+    | T
+    | {
+        note?: T;
+        at?: T;
+        by?: T;
+        id?: T;
+      };
+  notifications?:
+    | T
+    | {
+        authority?: T;
+        dueAt?: T;
+        notifiedAt?: T;
+        reference?: T;
+        notRequired?: T;
+        reason?: T;
+        by?: T;
+        id?: T;
+      };
+  rootCause?: T;
+  resolution?: T;
+  lessons?: T;
+  closedAt?: T;
+  closedBy?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "leaders_select".
  */
 export interface LeadersSelect<T extends boolean = true> {
@@ -5365,6 +5563,7 @@ export interface CollectionQueryWidget {
       | 'devices'
       | 'login-events'
       | 'staff-security-events'
+      | 'security-incidents'
       | 'leaders'
       | 'vacancies'
       | 'job-applications'
@@ -5438,6 +5637,7 @@ export interface ActivityWidget {
           | 'devices'
           | 'login-events'
           | 'staff-security-events'
+          | 'security-incidents'
           | 'leaders'
           | 'vacancies'
           | 'job-applications'

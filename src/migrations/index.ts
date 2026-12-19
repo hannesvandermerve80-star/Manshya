@@ -44,6 +44,7 @@ import * as migration_20261218_212014_atm_cassettes from './20261218_212014_atm_
 import * as migration_20261218_214353_atm_fx_withdraw from './20261218_214353_atm_fx_withdraw';
 import * as migration_20261218_233923_atm_global_reports from './20261218_233923_atm_global_reports';
 import * as migration_20261219_072014_atm_integration from './20261219_072014_atm_integration';
+import * as migration_20261219_102403_security_incidents from './20261219_102403_security_incidents';
 
 export const migrations = [
   {
@@ -274,6 +275,11 @@ export const migrations = [
   {
     up: migration_20261219_072014_atm_integration.up,
     down: migration_20261219_072014_atm_integration.down,
-    name: '20261219_072014_atm_integration'
+    name: '20261219_072014_atm_integration',
+  },
+  {
+    up: migration_20261219_102403_security_incidents.up,
+    down: migration_20261219_102403_security_incidents.down,
+    name: '20261219_102403_security_incidents'
   },
 ];
