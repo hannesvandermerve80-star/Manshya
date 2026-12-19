@@ -3726,6 +3726,31 @@ await check('the general ledger cut-over runs once only', async () => {
     await denied(payload.update({ collection: 'login-events', id: unknown.id, overrideAccess: false, user: asOps1().user, data: { outcome: 'success' } as never }))
     await denied(payload.delete({ collection: 'login-events', id: unknown.id, overrideAccess: false, user: asOps1().user }))
   })
+  await check('Devices: a signed-in browser with no device record is recorded as new (never trusted automatically), so the wait or a code can trust it; another customer\'s device id is not reused', async () => {
+    const dev = await import('../../src/lib/devices')
+    const legacy = await mkUser('devices-legacy'), stranger = await mkUser('devices-stranger')
+    // A session from before devices were recorded: no cookie, no record. Before, sensitive actions were refused for good.
+    await denied(dev.requireTrustedDevice(payload, legacy.id as number, undefined))
+    const a = await dev.adoptDevice(payload, { userId: legacy.id as number, deviceId: undefined, userAgent: 'Mozilla/5.0 (iPhone) Safari/604.1', ip: '41.2.2.2' })
+    assert.ok(dev.validDeviceId(a.id))
+    assert.equal(a.device.status, 'new')
+    await denied(dev.requireTrustedDevice(payload, legacy.id as number, a.id))
+    // Seen again: the same record, not a second one.
+    const again = await dev.adoptDevice(payload, { userId: legacy.id as number, deviceId: a.id, userAgent: null, ip: null })
+    assert.equal(String(again.device.id), String(a.device.id))
+    assert.equal((await payload.count({ collection: 'devices', overrideAccess: true, where: { user: { equals: legacy.id } } })).totalDocs, 1)
+    // A day later it is trusted (the usual rule); or a code confirms it at once.
+    await payload.update({ collection: 'devices', id: a.device.id, overrideAccess: true, data: { firstSeenAt: new Date(Date.now() - 25 * 3_600_000).toISOString() } as never })
+    await dev.requireTrustedDevice(payload, legacy.id as number, a.id)
+    // A cookie holding another customer's device id gets a fresh id and a new, untrusted record.
+    const theirs = dev.newDeviceId()
+    await dev.recordSignIn(payload, { userId: stranger.id as number, deviceId: theirs, userAgent: null, ip: null })
+    const b = await dev.adoptDevice(payload, { userId: legacy.id as number, deviceId: theirs, userAgent: null, ip: null })
+    assert.notEqual(b.id, theirs)
+    assert.equal(b.device.status, 'new')
+    await dev.requireTrustedDevice(payload, stranger.id as number, theirs)
+    await denied(dev.requireTrustedDevice(payload, legacy.id as number, theirs))
+  })
   await check('money goes to someone else only through a saved beneficiary; own accounts need none', async () => {
     const asUser = { ...sender, collection: 'users' } as never
     await assert.rejects(transferTarget(payload, asUser, { toAccountNumber: oAcc.accountNumber }), /beneficiary first/)

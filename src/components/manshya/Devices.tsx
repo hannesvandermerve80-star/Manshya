@@ -28,3 +28,28 @@ export function Devices() {
     </li>)}</ul>
   </section>
 }
+
+/** Whether the device in use is confirmed: 'trusted', 'new', or null while loading or unknown. */
+export function useThisDevice() {
+  const [status, setStatus] = useState<'trusted' | 'new' | null>(null)
+  const reload = useCallback(() => api<{ devices: Device[] }>('devices-list', {}).then(r => setStatus(r.devices.find(d => d.current)?.status ?? 'new'), () => setStatus(null)), [])
+  useEffect(() => { void reload() }, [reload])
+  return { status, reload, setStatus }
+}
+
+/**
+ * Inline confirmation of the device in use, for the places that refuse sensitive actions on a new device (Cash Send,
+ * payments to others): send a code to the customer's email and enter it here, without leaving the page.
+ */
+export function ConfirmThisDevice({ action, onConfirmed }: { action: string; onConfirmed: () => void }) {
+  const [sent, setSent] = useState(false), [code, setCode] = useState(''), [busy, setBusy] = useState(false), [err, setErr] = useState(''), [fe, setFe] = useState<Record<string, string>>({})
+  const run = async (fn: () => Promise<void>) => { setBusy(true); setErr(''); setFe({}); try { await fn() } catch (e) { setErr(e instanceof Error ? e.message : 'Something went wrong.'); if (e instanceof ApiError) setFe(e.errors) } finally { setBusy(false) } }
+  return <div className="space-y-3 rounded-xl border border-[var(--line)] bg-[var(--soft)] p-4">
+    <p className="text-sm leading-6"><b>Confirm this device first.</b> For your safety, {action} is limited on a device you have not used before. We will email you a 6-digit code (or it unlocks by itself 24 hours after this device was first used).</p>
+    {err && <Banner tone="error">{err}</Banner>}
+    {!sent ? <button type="button" className={primary} disabled={busy} onClick={() => void run(async () => { const r = await api<{ trusted?: boolean }>('device-confirm-send', {}); if (r.trusted) onConfirmed(); else setSent(true) })}>{busy ? 'Sending…' : 'Email me a code'}</button>
+      : <div className="space-y-3"><Field id="device-confirm-code" label="Code from your email" value={code} onChange={v => setCode(v.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" error={fe.code} />
+        <div className="flex flex-wrap gap-3"><button type="button" className={primary} disabled={busy || code.length !== 6} onClick={() => void run(async () => { await api('device-confirm-verify', { code }); onConfirmed() })}>{busy ? 'Checking…' : 'Confirm device'}</button>
+          <button type="button" className={secondary} disabled={busy} onClick={() => void run(async () => { await api('device-confirm-send', {}); setCode('') })}>Send a new code</button></div></div>}
+  </div>
+}

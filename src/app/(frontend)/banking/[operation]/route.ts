@@ -8,7 +8,7 @@ import { applicationFields, validateApplication, type ApplicationValues } from '
 import { randomUUID } from 'node:crypto'
 import { checkOrigin, clientIp, rateLimit, readJsonObject, readMultipart } from '@/lib/request-security'
 import { cookies } from 'next/headers'
-import { DEVICE_COOKIE, deviceFor, newDeviceId, recordFailedSignIn, recordSignIn, requireTrustedDevice, validDeviceId } from '@/lib/devices'
+import { adoptDevice, DEVICE_COOKIE, deviceFor, newDeviceId, recordFailedSignIn, recordSignIn, requireTrustedDevice, validDeviceId } from '@/lib/devices'
 import { addNotification } from '@/lib/alerts'
 import { validateSupport, type SupportValues, signedInFormProblem } from '@/lib/support-validation'
 import { otpRequired, sendOtp, verifyOtp, type Channel } from '@/lib/otp'
@@ -170,8 +170,18 @@ export async function POST(request: Request, context: Context) {
     }
     if (!user) return json({ error: 'Please sign in to continue.' }, 401)
     // A device the customer revoked is signed out on its next request.
-    const deviceId = (await cookies()).get(DEVICE_COOKIE)?.value
-    const device = await deviceFor(payload, user.id, deviceId)
+    const jar = await cookies()
+    let deviceId = jar.get(DEVICE_COOKIE)?.value
+    let device = await deviceFor(payload, user.id, deviceId)
+    // No record of this browser for this customer (a session from before devices were recorded, or a cleared cookie):
+    // record it as a new device, so the 24-hour wait or a confirmation code can make it trusted.
+    if (!device) {
+      try {
+        const adopted = await adoptDevice(payload, { userId: user.id, deviceId, userAgent: request.headers.get('user-agent'), ip: clientIp(request) })
+        if (adopted.id !== deviceId) jar.set(DEVICE_COOKIE, adopted.id, { httpOnly: true, secure: process.env.NODE_ENV === 'production' || Boolean(process.env.FIGMA_PUBLIC_URL?.startsWith('https://')), sameSite: 'lax', path: '/', maxAge: 2 * 365 * 24 * 3600 })
+        deviceId = adopted.id; device = adopted.device
+      } catch (error) { console.error('[devices] not recorded', error instanceof Error ? error.message : error) }
+    }
     if (device?.status === 'revoked') { await appAuth.logout(); return json({ error: 'This device was removed from your account. Sign in again.', signedOut: true }, 401) }
     if (device && Date.now() - Date.parse(String((device as { lastSeenAt?: string }).lastSeenAt ?? 0)) > 5 * 60_000) await payload.update({ collection: 'devices', id: device.id, overrideAccess: true, depth: 0, data: { lastSeenAt: new Date().toISOString(), lastIp: clientIp(request) ?? undefined } })
     if (postOperations.includes(operation)) return await handlePost(operation, request, payload, user, deviceId)
@@ -322,7 +332,9 @@ export async function POST(request: Request, context: Context) {
   } catch (error) {
     const operation = (await context.params).operation
     if (!(error instanceof APIError && error.status < 500)) console.error(`[banking/${operation}]`, error)
-    if (error instanceof APIError && error.status < 500) return json({ error: error.message }, error.status)
+    // APIError messages are written for customers; 503 says a service (email, text messages, money services) is
+    // unavailable, which the customer should see instead of a generic failure.
+    if (error instanceof APIError && (error.status < 500 || error.status === 503)) return json({ error: error.message }, error.status)
     if (operation === 'login') return json({ error: 'Email or password is incorrect, or sign-in is temporarily locked. Try again later.' }, 401)
     if (operation === 'signup') return json({ error: 'Unable to create this login. If you already registered, please log in.' }, 400)
     return json({ error: 'We could not save your changes. Please try again.' }, 500)
