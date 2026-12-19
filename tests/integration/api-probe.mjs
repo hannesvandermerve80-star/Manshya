@@ -129,6 +129,17 @@ await check('GET /staff/reports/ledger shows no ledger data without login', asyn
   expect(!/Trial balance|Reconciliation|Migration suspense/.test(r.text), 'ledger figures shown to an anonymous visitor')
 })
 
+// Operations dashboard: no figures for anonymous visitors.
+await check('GET /staff/reports/operations shows no figures without login', async () => {
+  const r = await call('/staff/reports/operations')
+  expect(r.status === 200 && /Sign in to the/.test(r.text), `expected the sign-in message, got ${r.status}`)
+  expect(!/New registrations|Kwacha balances|Revenue and expenses/.test(r.text), 'operations figures shown to an anonymous visitor')
+})
+await check('GET /staff/reports/operations/export is refused without login', async () => {
+  const r = await call('/staff/reports/operations/export?format=csv')
+  expect(r.status === 403, `expected 403, got ${r.status}`)
+})
+
 // Security incident register: nothing for anonymous visitors.
 await check('GET /staff/reports/incidents shows no incidents without login', async () => {
   const r = await call('/staff/reports/incidents')
