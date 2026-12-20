@@ -3691,6 +3691,22 @@ await check('the general ledger cut-over runs once only', async () => {
       rmSync(bad, { force: true })
     } finally { rmSync(file, { force: true }) }
   })
+  await check('Ledger under concurrent load: many customers posting at once on their own throwaway database lose and double nothing; money is conserved and the independent audit passes', async () => {
+    const { execFileSync } = await import('node:child_process')
+    const { rmSync } = await import('node:fs')
+    const file = `/tmp/ledger-load-${run}-${process.pid}.db`
+    rmSync(file, { force: true })
+    const env: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: 'production', BANKING_LIVE: 'true', DATABASE_URL: `file:${file}`, PAYLOAD_SECRET: `test-${(await import('node:crypto')).randomBytes(24).toString('hex')}`, LOAD_CUSTOMERS: '20', LOAD_OPERATIONS: '400', LOAD_CONCURRENCY: '20' }
+    try {
+      execFileSync('pnpm', ['payload', 'migrate'], { env, stdio: 'pipe', timeout: 300_000 })
+      const out = execFileSync('pnpm', ['payload', 'run', 'tests/integration/ledger-load.run.ts'], { env, encoding: 'utf8', stdio: 'pipe', timeout: 600_000 })
+      const line = out.split('\n').find(l => l.startsWith('LEDGER LOAD '))
+      assert.ok(line, 'no load result')
+      const r = JSON.parse(line!.slice('LEDGER LOAD '.length)) as { conserved: boolean; books: string; counts: { errors: number; transfer: number; retry: number } }
+      assert.deepEqual([r.conserved, r.books, r.counts.errors], [true, 'OK', 0])
+      assert.ok(r.counts.transfer > 100 && r.counts.retry > 10, 'the load ran transfers and retried requests')
+    } finally { rmSync(file, { force: true }) }
+  })
   await check('Security incident register: who records and reads, append-only action log, required reports with deadlines from detection, reports fixed once made, closing needs root cause, resolution and every report; closed is final', async () => {
     const [co, au, hr, ops] = [await mkAdmin('compliance', 'inc-co'), await mkAdmin('audit', 'inc-au'), await mkAdmin('hr', 'inc-hr'), await mkAdmin('operations', 'inc-ops')]
     const st = (u: { id: number }) => as({ ...u, collection: 'admins' })
