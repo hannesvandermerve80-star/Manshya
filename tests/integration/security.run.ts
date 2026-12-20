@@ -3662,7 +3662,7 @@ await check('the general ledger cut-over runs once only', async () => {
     const rec = await reconcile(payload); assert.deepEqual(rec.checks.filter(c => !c.ok).map(c => c.name), [])
     await denied(payload.delete({ collection: 'settlement-reconciliations', id: a.id, ...st(tr1) }))
   })
-  await check('Books scenario: a dual-country day of business on its own throwaway database matches the hand-worked figures, and the independent SQL audit passes; the audit catches a tampered balance', async () => {
+  await check('Books scenario: a dual-country day of business on its own throwaway database matches the hand-worked figures, the independent SQL audit passes, a recovery drill restores the same bank from an encrypted backup; the audit catches a tampered balance', async () => {
     const { execFileSync } = await import('node:child_process')
     const { copyFileSync, rmSync } = await import('node:fs')
     const file = `/tmp/books-${run}-${process.pid}.db`
@@ -3672,6 +3672,11 @@ await check('the general ledger cut-over runs once only', async () => {
       execFileSync('pnpm', ['payload', 'migrate'], { env, stdio: 'pipe', timeout: 300_000 })
       const out = execFileSync('pnpm', ['payload', 'run', 'tests/integration/books-scenario.run.ts'], { env, encoding: 'utf8', stdio: 'pipe', timeout: 300_000 })
       assert.match(out, /BOOKS SCENARIO OK/)
+      // Recovery drill on the same database: encrypted backup, restore to a new file, same bank.
+      const drill = execFileSync(process.execPath, ['--no-warnings', 'scripts/dr-drill.mjs', '--db', file, '--json'], { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, BACKUP_ENCRYPTION_KEY: (await import('node:crypto')).randomBytes(32).toString('hex') } })
+      const report = JSON.parse(drill) as { ok: boolean; steps: { name: string; ok: boolean }[] }
+      assert.deepEqual(report.steps.filter(x => !x.ok).map(x => x.name), [])
+      assert.equal(report.ok, true)
       // The audit is not vacuous: one tampered balance on a copy is caught.
       const bad = `${file}.tampered`
       copyFileSync(file, bad)
@@ -3684,6 +3689,22 @@ await check('the general ledger cut-over runs once only', async () => {
       assert.match(failed, /FAIL {2}Every account balance equals its transactions/)
       assert.match(failed, /BOOKS NOT OK/)
       rmSync(bad, { force: true })
+    } finally { rmSync(file, { force: true }) }
+  })
+  await check('Ledger under concurrent load: many customers posting at once on their own throwaway database lose and double nothing; money is conserved and the independent audit passes', async () => {
+    const { execFileSync } = await import('node:child_process')
+    const { rmSync } = await import('node:fs')
+    const file = `/tmp/ledger-load-${run}-${process.pid}.db`
+    rmSync(file, { force: true })
+    const env: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: 'production', BANKING_LIVE: 'true', DATABASE_URL: `file:${file}`, PAYLOAD_SECRET: `test-${(await import('node:crypto')).randomBytes(24).toString('hex')}`, LOAD_CUSTOMERS: '20', LOAD_OPERATIONS: '400', LOAD_CONCURRENCY: '20' }
+    try {
+      execFileSync('pnpm', ['payload', 'migrate'], { env, stdio: 'pipe', timeout: 300_000 })
+      const out = execFileSync('pnpm', ['payload', 'run', 'tests/integration/ledger-load.run.ts'], { env, encoding: 'utf8', stdio: 'pipe', timeout: 600_000 })
+      const line = out.split('\n').find(l => l.startsWith('LEDGER LOAD '))
+      assert.ok(line, 'no load result')
+      const r = JSON.parse(line!.slice('LEDGER LOAD '.length)) as { conserved: boolean; books: string; counts: { errors: number; transfer: number; retry: number } }
+      assert.deepEqual([r.conserved, r.books, r.counts.errors], [true, 'OK', 0])
+      assert.ok(r.counts.transfer > 100 && r.counts.retry > 10, 'the load ran transfers and retried requests')
     } finally { rmSync(file, { force: true }) }
   })
   await check('Security incident register: who records and reads, append-only action log, required reports with deadlines from detection, reports fixed once made, closing needs root cause, resolution and every report; closed is final', async () => {
