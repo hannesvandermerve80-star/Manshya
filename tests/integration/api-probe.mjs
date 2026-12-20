@@ -140,6 +140,13 @@ await check('GET /staff/reports/operations/export is refused without login', asy
   expect(r.status === 403, `expected 403, got ${r.status}`)
 })
 
+// Production readiness: nothing for anonymous visitors.
+await check('GET /staff/reports/readiness shows nothing without login', async () => {
+  const r = await call('/staff/reports/readiness')
+  expect(r.status === 200 && /Sign in to the/.test(r.text), `expected the sign-in message, got ${r.status}`)
+  expect(!/Blockers|Integrations|PAYLOAD_SECRET/.test(r.text), 'readiness details shown to an anonymous visitor')
+})
+
 // Settlement reconciliation: nothing for anonymous visitors, not even whether a reference exists.
 await check('GET /staff/reports/settlement shows nothing without login', async () => {
   const r = await call('/staff/reports/settlement')

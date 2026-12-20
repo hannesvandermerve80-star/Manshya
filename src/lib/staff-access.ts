@@ -22,6 +22,8 @@ export const PAGE_ACCESS = {
   atmGlobal: ['operations', 'compliance', 'risk', 'finance', 'treasury', 'audit', 'system-operator', 'bank-admin'],
   gateway: ['operations', 'compliance', 'system-operator'],
   compliance: ['compliance'],
+  /** Production readiness: settings and health, no customer data. */
+  readiness: ['bank-admin', 'system-operator', 'compliance', 'audit'],
   kycReviews: ['compliance', 'audit'],
 } as const satisfies Record<string, readonly StaffRole[]>
 
